@@ -41,12 +41,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence
             {
                 Assert.That(() => new ElementDaoProvider(null), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(provider.Resolve(ClassKind.Comment), Is.SameAs(commentDao.Object));
-                Assert.That(provider.Resolve(typeof(Comment)), Is.SameAs(commentDao.Object));
+                Assert.That(provider.Resolve(new Comment().GetType()), Is.SameAs(commentDao.Object));
                 Assert.That(provider.Resolve<Comment>(), Is.SameAs(commentDao.Object));
                 Assert.That(() => provider.Resolve(ClassKind.Element), Throws.TypeOf<ArgumentException>());
                 Assert.That(() => provider.Resolve(typeof(string)), Throws.TypeOf<ArgumentException>());
                 Assert.That(() => provider.Resolve((Type)null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => provider.Resolve(typeof(PartUsage)), Throws.TypeOf<InvalidOperationException>());
+                Assert.That(() => provider.Resolve(new PartUsage().GetType()), Throws.TypeOf<InvalidOperationException>());
                 Assert.That(provider.Resolve<PartUsage>, Throws.TypeOf<ArgumentException>());
             }
         }

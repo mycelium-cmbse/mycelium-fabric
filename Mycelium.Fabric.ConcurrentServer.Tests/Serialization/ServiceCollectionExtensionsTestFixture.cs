@@ -30,6 +30,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
 
     using Npgsql;
 
+    using SysML2.NET.Core;
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Systems.Parts;
@@ -80,8 +81,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
                 Assert.That(() => provider.GetRequiredService<IElementDaoProvider>(), Throws.TypeOf<InvalidOperationException>());
                 Assert.That(elementDataTypes, Has.All.Matches<Type>(type => elementDaoProvider.Resolve(type).DataType == type
                                                                             && elementDaoProvider.Resolve(type).ClassKind.ToString() == type.Name));
-                Assert.That(elementDaoProvider.Resolve(typeof(PartUsage)), Is.TypeOf<PartUsageDao>());
-                Assert.That(elementDaoProvider.Resolve<PartUsage>(), Is.SameAs(elementDaoProvider.Resolve(typeof(PartUsage))));
+                Assert.That(elementDaoProvider.Resolve<PartUsage>(), Is.TypeOf<PartUsageDao>());
+                Assert.That(elementDaoProvider.Resolve<PartUsage>(), Is.SameAs(elementDaoProvider.Resolve(ClassKind.PartUsage)));
             }
         }
 

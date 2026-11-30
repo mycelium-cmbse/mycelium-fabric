@@ -137,7 +137,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             await using var failingTransaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
 
-            var refused = await this.daoProvider.Resolve(typeof(Comment)).WriteAsync(failingTransaction, this.projectId,
+            var refused = await this.daoProvider.Resolve<Comment>().WriteAsync(failingTransaction, this.projectId,
                 [new DataVersion { Id = Guid.NewGuid(), Commit = commitId, Identity = new DataIdentity { Id = dangling.Id }, Payload = dangling }], CancellationToken.None);
 
             using (Assert.EnterMultipleScope())

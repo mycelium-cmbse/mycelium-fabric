@@ -90,6 +90,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence
         /// <exception cref="ArgumentException"><typeparamref name="TElement"/> is not a concrete SysML v2 or KerML data transfer object type.</exception>
         public IElementDao<TElement> Resolve<TElement>() where TElement : class, IElement =>
             this.ServiceProvider.GetService<IElementDao<TElement>>()
-            ?? throw new ArgumentException($"No element DAO stores {typeof(TElement).FullName}.", nameof(TElement));
+            ?? throw new ArgumentException($"No element DAO stores {typeof(TElement).FullName}.");
     }
 }
