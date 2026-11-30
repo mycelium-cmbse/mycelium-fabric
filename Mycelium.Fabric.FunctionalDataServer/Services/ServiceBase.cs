@@ -111,6 +111,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private const string UnexpectedTemplate = "Functional Data {Operation} on {ClassKind} failed unexpectedly";
 
         /// <summary>
+        /// The log template of a read by several identifiers that found no object for some of them.
+        /// </summary>
+        private const string MissingIdsTemplate = "Functional Data {Operation} on {ClassKind} found no object for the identifiers {MissingIds}";
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ServiceBase{TThing}"/> class.
         /// </summary>
         /// <param name="dao">The data access object that stores the objects of the class.</param>
@@ -145,6 +150,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         protected virtual bool RequiresOwner => false;
 
         /// <summary>
+        /// Gets the logger of the operations, through which the service of a concrete class and its hand-written partial log.
+        /// </summary>
+        protected ILogger Logger { get; }
+
+        /// <summary>
         /// Gets the data access object that stores the objects of the class.
         /// </summary>
         private IDao<TThing> Dao { get; }
@@ -175,11 +185,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private IManagedValueProvider ManagedValueProvider { get; }
 
         /// <summary>
-        /// Gets the logger of the operations.
-        /// </summary>
-        private ILogger Logger { get; }
-
-        /// <summary>
         /// Gets the class kind of the service, the modeled name of its concrete class.
         /// </summary>
         private string ClassKind => typeof(TThing).Name[1..];
@@ -198,17 +203,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             ArgumentNullException.ThrowIfNull(queryParameter);
 
             return this.ExecuteAsync(nameof(this.ReadByIdAsync), TransactionMode.ReadOnly,
-                transaction => this.ReadThingsAsync([id], queryParameter, transaction, cancellationToken), CountOf, cancellationToken);
+                transaction => this.ReadThingAsync(id, queryParameter, transaction, cancellationToken), CountOf, cancellationToken);
         }
 
         /// <summary>
         /// Reads the stored objects that have the specified identifiers, whatever their classes, with the objects <paramref name="queryParameter"/>
-        /// includes.
+        /// includes. This read serves internal business, not clients: an identifier with no object is skipped and logged as a warning, not an error.
         /// </summary>
         /// <param name="ids">The identifiers of the objects to read.</param>
         /// <param name="queryParameter">The include options of the read.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects and the included objects, or a not-found error listing every missing identifier.</returns>
+        /// <returns>The objects found and the included objects.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="ids"/> or <paramref name="queryParameter"/> is null.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> ReadByIdsAsync(IReadOnlyList<Guid> ids, QueryParameter queryParameter, CancellationToken cancellationToken)
@@ -1048,13 +1053,42 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Reads the stored objects that have the specified identifiers, whatever their classes, inside the transaction.
+        /// Reads the stored object that has the specified identifier, whatever its class, inside the transaction.
+        /// </summary>
+        /// <param name="id">The identifier of the object to read.</param>
+        /// <param name="queryParameter">The include options of the read.</param>
+        /// <param name="transaction">The transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>The object and the included objects, or a not-found error naming <paramref name="id"/>.</returns>
+        private async Task<ErrorOr<IReadOnlyList<IThing>>> ReadThingAsync(Guid id, QueryParameter queryParameter, IDataStoreTransaction transaction,
+            CancellationToken cancellationToken)
+        {
+            var before = await this.OnBeforeReadAsync(transaction, cancellationToken);
+
+            if (before.IsError)
+            {
+                return before.Errors;
+            }
+
+            var things = await this.ThingRepository.ReadByIdsAsync(transaction, [id], cancellationToken);
+
+            if (things.Count == 0)
+            {
+                return Error.NotFound(NotFoundCode, $"No object has the identifier {id}.");
+            }
+
+            return await this.CompleteReadAsync(things, queryParameter, transaction, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the stored objects that have the specified identifiers, whatever their classes, inside the transaction. The identifiers with no
+        /// object are skipped and logged in one warning.
         /// </summary>
         /// <param name="ids">The identifiers of the objects to read.</param>
         /// <param name="queryParameter">The include options of the read.</param>
         /// <param name="transaction">The transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects and the included objects, or a not-found error listing every missing identifier.</returns>
+        /// <returns>The objects found and the included objects.</returns>
         private async Task<ErrorOr<IReadOnlyList<IThing>>> ReadThingsAsync(IReadOnlyList<Guid> ids, QueryParameter queryParameter,
             IDataStoreTransaction transaction, CancellationToken cancellationToken)
         {
@@ -1071,9 +1105,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
             List<Guid> missingIds = [.. ids.Where(id => !foundIds.Contains(id)).Distinct()];
 
-            if (missingIds.Count > 0)
+            if (missingIds.Count > 0 && this.Logger.IsEnabled(LogLevel.Warning))
             {
-                return Error.NotFound(NotFoundCode, $"No object has the identifier(s) {string.Join(", ", missingIds)}.");
+                this.Logger.LogWarning(MissingIdsTemplate, nameof(this.ReadByIdsAsync), this.ClassKind, string.Join(", ", missingIds));
             }
 
             return await this.CompleteReadAsync(things, queryParameter, transaction, cancellationToken);

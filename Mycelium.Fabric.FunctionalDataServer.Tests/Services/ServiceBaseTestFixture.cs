@@ -320,13 +320,21 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             Guid[] missingIds = [Guid.NewGuid(), Guid.NewGuid()];
 
             var found = await this.service.ReadByIdsAsync([project.Id, policy.Id], new QueryParameter(), CancellationToken.None);
-            var missing = await this.service.ReadByIdsAsync([project.Id, .. missingIds], new QueryParameter(), CancellationToken.None);
+
+            this.logger.VerifyLogged(LogLevel.Warning, "ReadByIdsAsync", Times.Never());
+
+            var partlyFound = await this.service.ReadByIdsAsync([project.Id, .. missingIds], new QueryParameter(), CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(found.Value.Select(thing => thing.Id), Is.EquivalentTo(new[] { project.Id, policy.Id }));
-                Assert.That(missing.FirstError.Description, Does.Contain(missingIds[0].ToString()).And.Contain(missingIds[1].ToString()));
+                Assert.That(partlyFound.IsError, Is.False);
+                Assert.That(partlyFound.Value.Select(thing => thing.Id), Is.EqualTo(new[] { project.Id }));
             }
+
+            this.logger.VerifyLogged(LogLevel.Warning, "ReadByIdsAsync", Times.Once());
+            this.logger.VerifyLogged(LogLevel.Warning, $"{missingIds[0]}, {missingIds[1]}", Times.Once());
+            this.logger.VerifyLogged(LogLevel.Information, "ReadByIdsAsync", Times.Exactly(2));
         }
 
         [Test]
