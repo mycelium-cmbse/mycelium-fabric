@@ -21,6 +21,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
 
     using NUnit.Framework;
 
+    using ServiceLayer = Mycelium.Fabric.FunctionalDataServer.Services;
+
     [TestFixture]
     public class ServiceCollectionExtensionsTestFixture
     {
@@ -56,6 +58,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(services.Select(descriptor => descriptor.ServiceType).Where(IsDaoInterface), Is.EquivalentTo(ExpectedDaos.Keys));
+                Assert.That(services.Select(descriptor => descriptor.ServiceType),
+                    Has.None.EqualTo(typeof(ServiceLayer.IManagedValueProvider)).And.None.EqualTo(typeof(ServiceLayer.IActingUserSetter)));
                 Assert.That(services.Where(descriptor => SingletonServices.Contains(descriptor.ServiceType)).Select(descriptor => descriptor.Lifetime),
                     Is.EqualTo(new[] { ServiceLifetime.Singleton, ServiceLifetime.Singleton }));
 
@@ -78,8 +82,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                 Assert.That(provider.GetRequiredService<IDeSerializer>(), Is.TypeOf<DeSerializer>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IDaoProvider>(), Is.TypeOf<DaoProvider>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IThingRepository>(), Is.TypeOf<ThingRepository>());
-                Assert.That(scope.ServiceProvider.GetRequiredService<IManagedValueProvider>(),
-                    Is.TypeOf<ManagedValueProvider>().And.SameAs(scope.ServiceProvider.GetRequiredService<IActingUserSetter>()));
             }
 
             var daoProvider = scope.ServiceProvider.GetRequiredService<IDaoProvider>();

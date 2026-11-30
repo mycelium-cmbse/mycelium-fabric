@@ -7,7 +7,7 @@
 //  </copyright>
 //  ------------------------------------------------------------------------------------------------
 
-namespace Mycelium.Fabric.FunctionalDataServer.Persistence
+namespace Mycelium.Fabric.FunctionalDataServer.Services
 {
     using System;
 

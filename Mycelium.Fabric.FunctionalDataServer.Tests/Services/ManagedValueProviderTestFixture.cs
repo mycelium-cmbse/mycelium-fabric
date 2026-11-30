@@ -7,11 +7,11 @@
 //  </copyright>
 //  ------------------------------------------------------------------------------------------------
 
-namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
+namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 {
     using System;
 
-    using Mycelium.Fabric.FunctionalDataServer.Persistence;
+    using Mycelium.Fabric.FunctionalDataServer.Services;
 
     using NUnit.Framework;
 
