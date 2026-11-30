@@ -23,12 +23,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
     {
         private Mock<IDaoProvider> daoProvider;
 
+        private Mock<IDataStoreTransaction> foreignTransaction;
+
         private ThingRepository repository;
 
         [SetUp]
         public void SetUp()
         {
             this.daoProvider = new Mock<IDaoProvider>(MockBehavior.Strict);
+            this.foreignTransaction = new Mock<IDataStoreTransaction>(MockBehavior.Strict);
             this.repository = new ThingRepository(this.daoProvider.Object);
         }
 
@@ -45,8 +48,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
         [Test]
         public void VerifyReadByIdAsync()
         {
-            Assert.That(() => this.repository.ReadByIdAsync(null, Guid.NewGuid(), CancellationToken.None),
-                Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => this.repository.ReadByIdAsync(null, Guid.NewGuid(), CancellationToken.None),
+                    Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
+
+                Assert.That(() => this.repository.ReadByIdAsync(this.foreignTransaction.Object, Guid.NewGuid(), CancellationToken.None),
+                    Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
+            }
         }
 
         [Test]
@@ -59,6 +68,25 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
 
                 Assert.That(() => this.repository.ReadByIdsAsync(null, null, CancellationToken.None),
                     Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("ids"));
+
+                Assert.That(() => this.repository.ReadByIdsAsync(this.foreignTransaction.Object, [Guid.NewGuid()], CancellationToken.None),
+                    Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
+            }
+        }
+
+        [Test]
+        public void VerifyReadClassKindsAsync()
+        {
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => this.repository.ReadClassKindsAsync(null, [Guid.NewGuid()], CancellationToken.None),
+                    Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
+
+                Assert.That(() => this.repository.ReadClassKindsAsync(this.foreignTransaction.Object, null, CancellationToken.None),
+                    Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("ids"));
+
+                Assert.That(() => this.repository.ReadClassKindsAsync(this.foreignTransaction.Object, [], CancellationToken.None),
+                    Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
             }
         }
     }

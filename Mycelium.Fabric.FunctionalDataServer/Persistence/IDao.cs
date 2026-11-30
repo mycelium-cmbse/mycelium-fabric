@@ -11,12 +11,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Collections.Generic;
+    using System.Data.Common;
     using System.Threading;
     using System.Threading.Tasks;
 
     using Mycelium.SDK.DTO;
-
-    using Npgsql;
 
     /// <summary>
     /// Stores the objects of one concrete model class in the Functional Data database, inside the caller's transaction.
@@ -31,9 +30,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored objects, or an empty list when none exists.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
+        /// <exception cref="DbException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<IReadOnlyList<TDto>> ReadAllAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken);
+        Task<IReadOnlyList<TDto>> ReadAllAsync(IDataStoreTransaction transaction, CancellationToken cancellationToken);
 
         /// <summary>
         /// Reads the stored object of the exact concrete class that has the specified identifier.
@@ -43,9 +43,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored object, or <see langword="null"/> when no object of the class has <paramref name="id"/>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
+        /// <exception cref="DbException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<TDto> ReadByIdAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken);
+        Task<TDto> ReadByIdAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken);
 
         /// <summary>
         /// Reads the stored objects of the exact concrete class among the specified identifiers.
@@ -58,9 +59,28 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// gives an empty list.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
+        /// <exception cref="DbException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<IReadOnlyList<TDto>> ReadByIdsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
+        Task<IReadOnlyList<TDto>> ReadByIdsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the stored objects of the exact concrete class whose «index» property named <paramref name="indexName"/> has the stored text
+        /// <paramref name="value"/>, compared without conversion and ordered by identifier.
+        /// </summary>
+        /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
+        /// <param name="indexName">The modeled name of the «index» property searched.</param>
+        /// <param name="value">The stored text form of the searched value.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>The matching objects, or an empty list when none matches.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/>, <paramref name="indexName"/> or <paramref name="value"/> is null.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="transaction"/> is not a transaction opened by the Functional Data database handler, or the class has no index named
+        /// <paramref name="indexName"/>.
+        /// </exception>
+        /// <exception cref="DbException">The database rejects or fails the query.</exception>
+        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+        Task<IReadOnlyList<TDto>> ReadByIndexAsync(IDataStoreTransaction transaction, string indexName, string value, CancellationToken cancellationToken);
 
         /// <summary>
         /// Assigns the managed values of a new object, then stores it: its JSON document, one row per class of its inheritance chain and its
@@ -71,10 +91,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored object, read back in the same transaction with the values the database assigned.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
         /// <exception cref="InvalidOperationException">No acting user is known for the current unit of work.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="DbException">The database rejects or fails a statement.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<TDto> CreateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken);
+        Task<TDto> CreateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
 
         /// <summary>
         /// Assigns the managed values of a stored object, then writes its JSON document and only the scalar reference columns and link-table rows
@@ -88,10 +109,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// class has the identifier, in which case nothing is written.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
         /// <exception cref="InvalidOperationException">No acting user is known for the current unit of work.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="DbException">The database rejects or fails a statement.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<TDto> UpdateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken);
+        Task<TDto> UpdateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
 
         /// <summary>
         /// Deletes a stored object; the database removes its inheritance rows, link rows and contained objects.
@@ -103,8 +125,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <see langword="true"/> when the object was deleted; <see langword="false"/> when no object of the class has <paramref name="id"/>.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the statement.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
+        /// <exception cref="DbException">The database rejects or fails the statement.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<bool> DeleteAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken);
+        Task<bool> DeleteAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken);
     }
 }

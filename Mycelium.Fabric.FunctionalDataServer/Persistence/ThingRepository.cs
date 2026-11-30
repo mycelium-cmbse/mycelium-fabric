@@ -59,14 +59,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored object, or <see langword="null"/> when no object has <paramref name="id"/>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
-        /// <exception cref="ArgumentException">The stored class kind of the object is handled by no data access object.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="transaction"/> is not a transaction opened by the Functional Data database handler, or the stored class kind of the object is
+        /// handled by no data access object.
+        /// </exception>
         /// <exception cref="NpgsqlException">The database rejects or fails a query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IThing> ReadByIdAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
+        public async Task<IThing> ReadByIdAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
 
-            var classKinds = await ReadClassKindsAsync(transaction, [id], cancellationToken);
+            var classKinds = await QueryClassKindsAsync(npgsqlTransaction, [id], cancellationToken);
 
             return classKinds is [var (_, classKind)]
                 ? await this.DaoProvider.Resolve(classKind).ReadThingByIdAsync(transaction, id, cancellationToken)
@@ -84,20 +87,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// gives an empty list without a query.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
-        /// <exception cref="ArgumentException">The stored class kind of an object is handled by no data access object.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="transaction"/> is not a transaction opened by the Functional Data database handler, or the stored class kind of an object is
+        /// handled by no data access object.
+        /// </exception>
         /// <exception cref="NpgsqlException">The database rejects or fails a query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IReadOnlyList<IThing>> ReadByIdsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<IThing>> ReadByIdsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(ids);
-            ArgumentNullException.ThrowIfNull(transaction);
-
-            if (ids.Count == 0)
-            {
-                return [];
-            }
-
-            var classKinds = await ReadClassKindsAsync(transaction, ids, cancellationToken);
+            var classKinds = await this.ReadClassKindsAsync(transaction, ids, cancellationToken);
 
             List<IThing> things = [];
 
@@ -112,13 +110,37 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Reads the identifier and class kind of every stored object among the specified identifiers.
+        /// Reads the stored class kind, the modeled name of the concrete class, of each object among the specified identifiers.
+        /// </summary>
+        /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
+        /// <param name="ids">The identifiers whose class kinds are read.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// The identifier and class kind of each stored object found, in no guaranteed order; identifiers with no object are skipped, and an empty
+        /// list of identifiers gives an empty list without a query.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not a transaction opened by the Functional Data database handler.</exception>
+        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+        public async Task<IReadOnlyList<(Guid Id, string ClassKind)>> ReadClassKindsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(ids);
+
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
+
+            return ids.Count == 0 ? [] : await QueryClassKindsAsync(npgsqlTransaction, ids, cancellationToken);
+        }
+
+        /// <summary>
+        /// Queries the identifier and class kind of every stored object among the specified identifiers.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
         /// <param name="ids">The identifiers of the objects.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>One row per stored object found, each object once.</returns>
-        private static async Task<IReadOnlyList<(Guid Id, string ClassKind)>> ReadClassKindsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids,
+        private static async Task<IReadOnlyList<(Guid Id, string ClassKind)>> QueryClassKindsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids,
             CancellationToken cancellationToken)
         {
             await using var command = new NpgsqlCommand(ReadClassKindsSql, transaction.Connection, transaction);

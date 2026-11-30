@@ -23,6 +23,7 @@
         <PackageReference Include="Mycelium.SDK" />
         <PackageReference Include="Mycelium.SDK.Dal" />
         <PackageReference Include="Mycelium.SDK.Serializer.Json" />
+        <PackageReference Include="Mycelium.SDK.Validation" />
         <PackageReference Include="Npgsql" />
     </ItemGroup>
 
