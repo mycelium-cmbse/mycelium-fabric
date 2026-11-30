@@ -12,7 +12,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System;
 
     /// <summary>
-    /// Provides the values the data access objects assign to the managed properties of the objects they store. It supplies no time: the database
+    /// Provides the values the service layer assigns to the managed properties of the objects it creates or updates. It supplies no time: the database
     /// assigns the creation and update times.
     /// </summary>
     public interface IManagedValueProvider

@@ -30,8 +30,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             /// registers, as scoped so that no scope shares database access with another, every <see cref="IBaseDao"/> implementation of this assembly under
             /// its <see cref="IDao{TDto}"/> interface, <see cref="DaoProvider"/> under <see cref="IDaoProvider"/>, <see cref="ThingRepository"/> under
             /// <see cref="IThingRepository"/>, and <see cref="ManagedValueProvider"/> under <see cref="IManagedValueProvider"/> and
-            /// <see cref="IActingUserSetter"/>, both resolving the same instance of a scope, so that the acting user recorded in a scope is the one its data
-            /// access objects read.
+            /// <see cref="IActingUserSetter"/>, both resolving the same instance of a scope, so that the acting user recorded in a scope is the one its service
+            /// layer reads.
             /// </summary>
             /// <returns>The same service collection, so that registrations chain.</returns>
             /// <exception cref="ArgumentNullException">The service collection is null.</exception>

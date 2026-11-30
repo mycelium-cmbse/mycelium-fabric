@@ -12,7 +12,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System;
 
     /// <summary>
-    /// Records the acting user of the current unit of work, which the data access objects of the same scope assign to the managed user references
+    /// Records the acting user of the current unit of work, which the service layer of the same scope assigns to the managed user references
     /// of the objects they create or update.
     /// </summary>
     public interface IActingUserSetter

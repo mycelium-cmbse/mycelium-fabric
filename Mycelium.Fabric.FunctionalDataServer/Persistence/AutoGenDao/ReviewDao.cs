@@ -85,15 +85,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="deSerializer">
         /// The deserializer that turns a stored JSON document back into a DTO.
         /// </param>
-        /// <param name="managedValueProvider">
-        /// The provider of the acting user's identifier, which the server assigns to managed references.
-        /// </param>
         /// <exception cref="ArgumentNullException">
-        /// Thrown when <paramref name="serializer" />, <paramref name="deSerializer" /> or <paramref name="managedValueProvider" /> is
-        /// <see langword="null" />.
+        /// Thrown when <paramref name="serializer" /> or <paramref name="deSerializer" /> is <see langword="null" />.
         /// </exception>
-        public ReviewDao(ISerializer serializer, IDeSerializer deSerializer, IManagedValueProvider managedValueProvider)
-            : base(serializer, deSerializer, managedValueProvider)
+        public ReviewDao(ISerializer serializer, IDeSerializer deSerializer)
+            : base(serializer, deSerializer)
         {
         }
 
@@ -199,35 +195,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         {
             dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
             dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
-        }
-
-        /// <summary>
-        /// Assigns the acting user to the managed references that the server sets when an object of this class is created.
-        /// </summary>
-        /// <param name="dto">
-        /// The object about to be stored, whose managed references are assigned.
-        /// </param>
-        /// <param name="actingUserId">
-        /// The identifier of the acting user.
-        /// </param>
-        protected override void AssignManagedValuesOnCreate(IReview dto, Guid actingUserId)
-        {
-            dto.CreatedBy = actingUserId;
-            dto.UpdatedBy = actingUserId;
-        }
-
-        /// <summary>
-        /// Assigns the acting user to the managed references that the server sets when an object of this class is updated.
-        /// </summary>
-        /// <param name="dto">
-        /// The new state of the object, whose managed references are assigned.
-        /// </param>
-        /// <param name="actingUserId">
-        /// The identifier of the acting user.
-        /// </param>
-        protected override void AssignManagedValuesOnUpdate(IReview dto, Guid actingUserId)
-        {
-            dto.UpdatedBy = actingUserId;
         }
 
         /// <summary>

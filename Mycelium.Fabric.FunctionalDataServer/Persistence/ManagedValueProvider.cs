@@ -13,7 +13,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
     /// <summary>
     /// Holds the acting user of one scope, recorded by the caller of the unit of work through <see cref="IActingUserSetter"/> before its first create
-    /// or update, and provides it to the data access objects of that scope through <see cref="IManagedValueProvider"/>.
+    /// or update, and provides it to the service layer of that scope through <see cref="IManagedValueProvider"/>.
     /// </summary>
     public sealed class ManagedValueProvider : IManagedValueProvider, IActingUserSetter
     {
