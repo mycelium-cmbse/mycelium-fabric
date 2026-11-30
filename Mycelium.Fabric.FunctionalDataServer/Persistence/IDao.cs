@@ -69,7 +69,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="transaction">The caller's open transaction, whose connection executes the statements.</param>
         /// <param name="dto">The object to store, identified by its application-supplied <see cref="IThing.Id"/>; it receives the acting user.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The stored object, read back in the same transaction with the values the database assigned.</returns>
+        /// <returns><paramref name="dto"/>, with the managed date and time values the database assigned applied to it; nothing is read back.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="InvalidOperationException">No acting user is known for the current unit of work.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
@@ -84,8 +84,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>; it receives the acting user.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// The stored object, read back in the same transaction with the values the database assigned; <see langword="null"/> when no object of the
-        /// class has the identifier, in which case nothing is written.
+        /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it, nothing being read back; <see langword="null"/>
+        /// when no object of the class has the identifier, in which case nothing is written.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="InvalidOperationException">No acting user is known for the current unit of work.</exception>
