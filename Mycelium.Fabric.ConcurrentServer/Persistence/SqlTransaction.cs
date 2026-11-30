@@ -143,7 +143,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence
                     rows.Add(readRow(reader));
                 }
 
-                return ErrorOrFactory.From<IReadOnlyList<TRow>>(rows);
+                return rows;
             }
             catch (DbException exception)
             {

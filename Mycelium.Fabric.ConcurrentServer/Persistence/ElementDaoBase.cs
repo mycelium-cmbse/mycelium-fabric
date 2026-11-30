@@ -115,9 +115,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence
 
             if (versionIds.Count == 0)
             {
-                IReadOnlyList<TElement> none = [];
+                TElement[] none = [];
 
-                return ErrorOrFactory.From(none);
+                return none;
             }
 
             NpgsqlParameter[] parameters =
@@ -129,9 +129,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence
 
             var documents = await transaction.ExecuteReaderAsync(this.ReadSql, parameters, ReadDocument, cancellationToken);
 
-            return documents.IsError
-                ? documents.Errors
-                : ErrorOrFactory.From<IReadOnlyList<TElement>>([.. documents.Value.SelectMany(this.DeSerialize)]);
+            if (documents.IsError)
+            {
+                return documents.Errors;
+            }
+
+            TElement[] elements = [.. documents.Value.SelectMany(this.DeSerialize)];
+
+            return elements;
         }
 
         /// <summary>
@@ -208,7 +213,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence
         {
             var read = await this.ReadAsync(transaction, projectId, versionIds, cancellationToken);
 
-            return read.IsError ? read.Errors : ErrorOrFactory.From<IReadOnlyList<IElement>>(read.Value);
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
+            IElement[] elements = [.. read.Value];
+
+            return elements;
         }
 
         /// <summary>
