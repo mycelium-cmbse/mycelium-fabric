@@ -91,17 +91,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetBranchesByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/branches");
-
-            invocation.AssertNotYetImplemented("getBranchesByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getBranchesByProject");
-
             this.versioningService
                 .Setup(service => service.GetBranchesAsync(ProjectId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<Branch> { Records = [Record()] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/branches");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/branches");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getBranchesByProject");
 
             invocation.AssertPayload(StatusCodes.Status200OK, BranchId.ToString());
 
@@ -159,19 +155,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPostBranchByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/branches");
-
-            invocation.AssertNotYetImplemented("postBranchByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "postBranchByProject");
-
             this.versioningService
                 .Setup(service => service.CreateBranchAsync(It.Is<Branch>(branch => branch.OwningProject == ProjectId && branch.Name == "feature" && branch.Head == HeadId),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/branches",
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/branches",
                 $$"""{ "@type": "Branch", "name": "feature", "head": { "@id": "{{HeadId}}" } }""");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "postBranchByProject");
 
             invocation.AssertPayload(StatusCodes.Status201Created, BranchId.ToString());
 
@@ -201,17 +193,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetBranchesByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/branches/{BranchId}");
-
-            invocation.AssertNotYetImplemented("getBranchesByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getBranchesByProjectAndId");
-
             this.versioningService
                 .Setup(service => service.GetBranchByIdAsync(ProjectId, BranchId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/branches/{BranchId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/branches/{BranchId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getBranchesByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, BranchId.ToString());
 
@@ -227,12 +215,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyDeleteBranchByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Delete, $"/projects/{ProjectId}/branches/{BranchId}");
-
-            invocation.AssertNotYetImplemented("deleteBranchByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteBranchByProjectAndId");
-
             var deleted = Record();
             deleted.Deleted = new DateTime(2026, 10, 9, 0, 0, 0, DateTimeKind.Utc);
 
@@ -240,7 +222,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 .Setup(service => service.DeleteBranchAsync(ProjectId, BranchId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(deleted);
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/branches/{BranchId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/branches/{BranchId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteBranchByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, BranchId.ToString());
 

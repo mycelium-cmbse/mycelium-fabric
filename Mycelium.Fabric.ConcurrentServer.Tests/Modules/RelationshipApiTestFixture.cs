@@ -84,20 +84,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetRelationshipsByProjectCommitRelatedElement()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get,
-                $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships");
-
-            invocation.AssertNotYetImplemented("getRelationshipsByProjectCommitRelatedElement");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getRelationshipsByProjectCommitRelatedElement");
-
             this.navigationService
                 .Setup(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, It.IsAny<Direction>(), It.IsAny<QueryParameters>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<IRelationship> { Records = [Record()] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
                 $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships?direction=out");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getRelationshipsByProjectCommitRelatedElement");
 
             invocation.AssertPayload(StatusCodes.Status200OK, RelationshipId.ToString());
 

@@ -92,17 +92,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetElementsByProjectCommit()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements");
-
-            invocation.AssertNotYetImplemented("getElementsByProjectCommit");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getElementsByProjectCommit");
-
             this.navigationService
                 .Setup(service => service.GetElementsAsync(ProjectId, CommitId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<IElement> { Records = [Record().Value] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getElementsByProjectCommit");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
 
@@ -121,17 +117,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetElementByProjectCommitId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements/{ElementId}");
-
-            invocation.AssertNotYetImplemented("getElementByProjectCommitId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getElementByProjectCommitId");
-
             this.navigationService
                 .Setup(service => service.GetElementByIdAsync(ProjectId, CommitId, ElementId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements/{ElementId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements/{ElementId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getElementByProjectCommitId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
 
@@ -159,17 +151,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetRootsByProjectCommit()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/roots");
-
-            invocation.AssertNotYetImplemented("getRootsByProjectCommit");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getRootsByProjectCommit");
-
             this.navigationService
                 .Setup(service => service.GetRootElementsAsync(ProjectId, CommitId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<IElement> { Records = [Record().Value] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/roots");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/roots");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getRootsByProjectCommit");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
 

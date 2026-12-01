@@ -95,17 +95,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetTagsByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/tags");
-
-            invocation.AssertNotYetImplemented("getTagsByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getTagsByProject");
-
             this.versioningService
                 .Setup(service => service.GetTagsAsync(ProjectId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<Tag> { Records = [Record()], Previous = Page.FromCursor(2, TagId) });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/tags");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/tags");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getTagsByProject");
 
             invocation.AssertPayload(StatusCodes.Status200OK, TagId.ToString());
 
@@ -130,19 +126,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPostTagByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/tags");
-
-            invocation.AssertNotYetImplemented("postTagByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "postTagByProject");
-
             this.versioningService
                 .Setup(service => service.CreateTagAsync(It.Is<Tag>(tag => tag.OwningProject == ProjectId && tag.Name == "Release 1" && tag.TaggedCommit == TaggedCommitId),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/tags",
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/tags",
                 $$"""{ "@type": "Tag", "name": "Release 1", "taggedCommit": { "@id": "{{TaggedCommitId}}" } }""");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "postTagByProject");
 
             invocation.AssertPayload(StatusCodes.Status201Created, TagId.ToString());
 
@@ -163,17 +155,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetTagByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/tags/{TagId}");
-
-            invocation.AssertNotYetImplemented("getTagByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getTagByProjectAndId");
-
             this.versioningService
                 .Setup(service => service.GetTagByIdAsync(ProjectId, TagId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/tags/{TagId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/tags/{TagId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getTagByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, TagId.ToString());
 
@@ -189,17 +177,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyDeleteTagByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Delete, $"/projects/{ProjectId}/tags/{TagId}");
-
-            invocation.AssertNotYetImplemented("deleteTagByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteTagByProjectAndId");
-
             this.versioningService
                 .Setup(service => service.DeleteTagAsync(ProjectId, TagId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/tags/{TagId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/tags/{TagId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteTagByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, TagId.ToString());
 

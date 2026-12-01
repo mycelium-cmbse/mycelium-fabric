@@ -95,18 +95,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetProjects()
         {
-            // No service registered: the route still answers the generated surface's placeholder.
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, "/projects");
-
-            invocation.AssertNotYetImplemented("getProjects");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getProjects");
-
             this.projectService
                 .Setup(service => service.GetProjectsAsync(It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<Project> { Records = [Record()], Next = Page.FromCursor(1, ProjectId) });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/projects?page[size]=3");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/projects?page[size]=3");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getProjects");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ProjectId.ToString());
 
@@ -167,19 +162,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPostProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, "/projects");
-
-            invocation.AssertNotYetImplemented("postProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "postProject");
-
             this.projectService
                 .Setup(service => service.CreateProjectAsync(It.Is<Project>(project => project.Name == "SysML v2 API Start" && project.Description == "Getting started"),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, "/projects",
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, "/projects",
                 """{ "@type": "Project", "name": "SysML v2 API Start", "description": "Getting started" }""");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "postProject");
 
             invocation.AssertPayload(StatusCodes.Status201Created, ProjectId.ToString());
 
@@ -194,17 +185,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetProjectById()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}");
-
-            invocation.AssertNotYetImplemented("getProjectById");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getProjectById");
-
             this.projectService
                 .Setup(service => service.GetProjectByIdAsync(ProjectId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getProjectById");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ProjectId.ToString());
 
@@ -223,12 +210,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPutProjectById()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Put, $"/projects/{ProjectId}");
-
-            invocation.AssertNotYetImplemented("putProjectById");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "putProjectById");
-
             this.projectService
                 .Setup(service => service.UpdateProjectAsync(
                     It.Is<Project>(project => project.Id == ProjectId && project.Name == "Renamed" && project.Description == null && project.DefaultBranch == BranchId),
@@ -236,8 +217,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 .ReturnsAsync(Record());
 
             // The body also carries setDefaultBranch, which §8.1.3 maps onto this same endpoint.
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Put, $"/projects/{ProjectId}",
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Put, $"/projects/{ProjectId}",
                 $$"""{ "@type": "Project", "name": "Renamed", "defaultBranch": { "@id": "{{BranchId}}" } }""");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "putProjectById");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ProjectId.ToString());
 
@@ -251,17 +234,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyDeleteProjectById()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Delete, $"/projects/{ProjectId}");
-
-            invocation.AssertNotYetImplemented("deleteProjectById");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteProjectById");
-
             this.projectService
                 .Setup(service => service.DeleteProjectAsync(ProjectId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteProjectById");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ProjectId.ToString());
 

@@ -37,8 +37,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
         private static WebApplicationFactory<ApiBase> application;
 
-        private static WebApplicationFactory<ApiBase> bareApplication;
-
         internal static Mock<IProjectDataVersioningService> VersioningService { get; } = new();
 
         internal static Mock<IElementNavigationService> NavigationService { get; } = new();
@@ -48,8 +46,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         internal static Mock<IQueryService> QueryService { get; } = new();
 
         internal static HttpClient Client { get; private set; }
-
-        internal static HttpClient WithoutServices { get; private set; }
 
         internal static Mock<ILogger<TModule>> Logger<TModule>()
         {
@@ -83,19 +79,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 services.AddSingleton(QueryService.Object);
             }));
 
-            bareApplication = new FabricApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterLoggers));
-
             Client = application.CreateClient();
-            WithoutServices = bareApplication.CreateClient();
         }
 
         [OneTimeTearDown]
         public void Stop()
         {
             Client.Dispose();
-            WithoutServices.Dispose();
             application.Dispose();
-            bareApplication.Dispose();
         }
 
         private static void RegisterLoggers(IServiceCollection services)

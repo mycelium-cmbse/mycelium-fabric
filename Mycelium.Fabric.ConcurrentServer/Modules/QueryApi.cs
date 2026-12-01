@@ -41,7 +41,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -56,13 +56,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -82,7 +75,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="body">The <c>QueryRequest</c> from the request body.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -100,13 +93,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -137,7 +123,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="queryId">The query identifier.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -152,13 +138,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(QueryInvokedLogTemplate, operationId, projectId, queryId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -180,7 +159,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="queryId">The query identifier.</param>
         /// <param name="body">The <c>QueryRequest</c> from the request body.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -199,13 +178,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(QueryInvokedLogTemplate, operationId, projectId, queryId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -237,7 +209,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="queryId">The query identifier.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -258,13 +230,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 logger.LogInformation(QueryInvokedLogTemplate, operationId, projectId, queryId);
             }
 
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
-            }
-
             try
             {
                 var outcome = await queryService.DeleteQueryAsync(projectId, queryId, context.RequestAborted);
@@ -283,7 +248,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="queryId">The query identifier.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -303,13 +268,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(QueryInvokedLogTemplate, operationId, projectId, queryId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -347,7 +305,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="body">The <c>QueryRequest</c> from the request body.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -368,13 +326,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
             }
 
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
-            }
-
             try
             {
                 await ExecuteSuppliedQueryAsync(context, operationId, body, projectId, queryService);
@@ -391,7 +342,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="body">The <c>QueryRequest</c> from the request body.</param>
-        /// <param name="queryService">The <see cref="IQueryService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="queryService">The <see cref="IQueryService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -410,13 +361,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
-            }
-
-            if (queryService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try

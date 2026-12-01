@@ -34,7 +34,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
-        /// <param name="navigationService">The <see cref="IElementNavigationService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -50,13 +50,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(CommitInvokedLogTemplate, operationId, projectId, commitId);
-            }
-
-            if (navigationService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -77,7 +70,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="elementId">The element identifier.</param>
-        /// <param name="navigationService">The <see cref="IElementNavigationService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -93,13 +86,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ElementInvokedLogTemplate, operationId, projectId, commitId, elementId);
-            }
-
-            if (navigationService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -148,7 +134,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
-        /// <param name="navigationService">The <see cref="IElementNavigationService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -164,13 +150,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(CommitInvokedLogTemplate, operationId, projectId, commitId);
-            }
-
-            if (navigationService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try

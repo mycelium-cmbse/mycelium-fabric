@@ -34,7 +34,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -50,13 +50,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -76,7 +69,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="body">The <c>BranchRequest</c> from the request body.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status201Created)]
@@ -91,13 +84,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(ProjectInvokedLogTemplate, operationId, projectId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -128,7 +114,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="branchId">The branch identifier.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -144,13 +130,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(BranchInvokedLogTemplate, operationId, projectId, branchId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -171,7 +150,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="branchId">The branch identifier.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -191,13 +170,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(BranchInvokedLogTemplate, operationId, projectId, branchId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try

@@ -36,7 +36,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="relatedElementId">The identifier of the element the relationships relate to.</param>
-        /// <param name="navigationService">The <see cref="IElementNavigationService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -56,13 +56,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             {
                 logger.LogInformation("{OperationId} invoked for project {ProjectId}, commit {CommitId} and related element {RelatedElementId}", operationId,
                     projectId, commitId, relatedElementId);
-            }
-
-            if (navigationService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
