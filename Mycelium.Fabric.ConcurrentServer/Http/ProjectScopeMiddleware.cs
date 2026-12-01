@@ -16,6 +16,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
     using Microsoft.AspNetCore.Routing;
     using Microsoft.AspNetCore.Routing.Patterns;
 
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>

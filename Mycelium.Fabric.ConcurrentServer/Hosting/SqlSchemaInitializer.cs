@@ -15,6 +15,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>

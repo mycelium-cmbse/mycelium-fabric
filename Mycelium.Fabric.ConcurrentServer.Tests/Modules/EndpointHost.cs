@@ -24,8 +24,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
+    using Mycelium.Fabric.ConcurrentServer.Services;
 
     [SetUpFixture]
     [NonParallelizable]

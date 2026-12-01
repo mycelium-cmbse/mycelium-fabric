@@ -13,18 +13,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
     using System.Linq;
     using System.Threading;
 
+    using Microsoft.AspNetCore.Hosting;
     using Microsoft.AspNetCore.Mvc.Testing;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
+    using Microsoft.Extensions.Options;
 
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Hosting;
+    using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using Npgsql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ProgramTestFixture

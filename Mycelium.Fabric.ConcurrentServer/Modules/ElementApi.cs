@@ -16,9 +16,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using Microsoft.AspNetCore.Mvc;
     using Microsoft.Extensions.Logging;
 
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
+    using Mycelium.Fabric.ConcurrentServer.Services;
 
     /// <summary>
     /// Handlers of the Element routes.

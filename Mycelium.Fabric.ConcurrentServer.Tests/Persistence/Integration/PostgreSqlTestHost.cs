@@ -18,13 +18,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.Logging.Testing;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using Npgsql;
 
     using SysML2.NET.Core;
 
     using Testcontainers.PostgreSql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [SetUpFixture]
     public class PostgreSqlTestHost

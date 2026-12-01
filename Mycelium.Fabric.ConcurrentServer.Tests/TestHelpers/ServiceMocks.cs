@@ -16,9 +16,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
     using Moq;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.PIM.DTO;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     public sealed class ServiceMocks
     {

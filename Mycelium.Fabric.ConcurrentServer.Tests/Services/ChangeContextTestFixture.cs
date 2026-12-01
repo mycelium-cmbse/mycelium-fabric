@@ -19,12 +19,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
     using Moq;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM.DTO;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ChangeContextTestFixture

@@ -17,10 +17,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
     using Mycelium.Fabric.Common.DependencyInjection;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Dao;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
 
     using SysML2.NET.Serializer.Json;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Registers the services of the concurrent server with the dependency injection container.

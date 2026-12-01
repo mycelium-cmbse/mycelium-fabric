@@ -17,10 +17,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
     using ErrorOr;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The <see cref="IChangeContext"/> of a change resolved against the state at the previous commits.

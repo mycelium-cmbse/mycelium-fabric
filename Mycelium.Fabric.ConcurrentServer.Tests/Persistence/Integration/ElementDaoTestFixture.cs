@@ -23,7 +23,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.DependencyInjection;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Dao;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
@@ -34,6 +35,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.Serializer.Json;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     [Category("Integration")]

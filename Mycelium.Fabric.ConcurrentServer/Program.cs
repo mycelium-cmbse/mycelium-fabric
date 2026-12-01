@@ -20,13 +20,15 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Microsoft.AspNetCore.WebUtilities;
     using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Http;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Entry class of this application
