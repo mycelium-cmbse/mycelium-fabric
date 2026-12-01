@@ -10,7 +10,6 @@
 namespace Mycelium.Fabric.Agent.Hypha
 {
     using System;
-    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Linq;
     using System.Runtime.CompilerServices;
@@ -20,32 +19,28 @@ namespace Mycelium.Fabric.Agent.Hypha
     using Microsoft.Agents.AI;
     using Microsoft.Agents.AI.Compaction;
     using Microsoft.Extensions.AI;
+    using Microsoft.Extensions.Caching.Memory;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Options;
 
     /// <summary>
     /// Hypha, the assistant of Bloom: a <see cref="ChatClientAgent"/> of the Microsoft Agent Framework, which calls the tools of
-    /// Fabric until the LLM gives its answer, keeps one session per conversation in memory, and has the LLM summarize the
-    /// older messages of a conversation once it fills what <see cref="HyphaOptions.ReservedTokens"/> leaves of the context
-    /// window. The instructions and the tools come first and stay the same from one answer to the next, so that the LLM
-    /// server reads them once and keeps them in its cache: the context of an answer goes with the message of the user.
+    /// Fabric until the LLM gives its answer, keeps one session per conversation in memory until the conversation has been idle
+    /// for <see cref="HyphaOptions.ConversationIdleTimeout"/>, and has the LLM summarize the older messages of a conversation
+    /// once it fills what <see cref="HyphaOptions.ReservedTokens"/> leaves of the context window. The instructions and the tools
+    /// come first and stay the same from one answer to the next, so that the LLM server reads them once and keeps them in its
+    /// cache: the context of an answer goes with the message of the user.
     /// </summary>
-    public class HyphaAgent : IHyphaAgent
+    public sealed class HyphaAgent : IHyphaAgent, IDisposable
     {
-        /// <summary>
-        /// The conversations, by their identifier.
-        /// </summary>
-        private readonly ConcurrentDictionary<string, Conversation> conversations = new();
-
         /// <summary>
         /// Initializes a new instance of the <see cref="HyphaAgent"/> class.
         /// </summary>
         /// <param name="chatClient">The <see cref="IChatClient"/> of the LLM, which also writes the summaries.</param>
         /// <param name="toolbox">The <see cref="IFabricToolbox"/> that gives the tools of Fabric.</param>
-        /// <param name="options">The <see cref="HyphaOptions"/>.</param>
+        /// <param name="options">The <see cref="HyphaOptions"/>, checked at the start of the host.</param>
         /// <param name="loggerFactory">The <see cref="ILoggerFactory"/> of the agent.</param>
         /// <exception cref="ArgumentNullException">Thrown when an argument is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException">Thrown when <see cref="HyphaOptions.ReservedTokens"/> leaves no room for the conversation.</exception>
         public HyphaAgent(IChatClient chatClient, IFabricToolbox toolbox, IOptions<HyphaOptions> options, ILoggerFactory loggerFactory)
         {
             ArgumentNullException.ThrowIfNull(chatClient);
@@ -57,12 +52,6 @@ namespace Mycelium.Fabric.Agent.Hypha
             this.Options = options.Value;
 
             var conversationTokens = this.Options.ContextSize - this.Options.ReservedTokens;
-
-            if (conversationTokens <= 0)
-            {
-                throw new ArgumentException($"{HyphaOptions.SectionName}:{nameof(HyphaOptions.ContextSize)} ({this.Options.ContextSize}) must be larger than {HyphaOptions.SectionName}:{nameof(HyphaOptions.ReservedTokens)} ({this.Options.ReservedTokens}).", nameof(options));
-            }
-
             var compaction = new CompactionProvider(new SummarizationCompactionStrategy(chatClient, CompactionTriggers.TokensExceed(conversationTokens)), loggerFactory: loggerFactory);
 
             this.History = new InMemoryChatHistoryProvider();
@@ -83,6 +72,12 @@ namespace Mycelium.Fabric.Agent.Hypha
         private ChatClientAgent Agent { get; }
 
         /// <summary>
+        /// Gets the conversations, by their identifier: a conversation leaves the memory once it has been idle for
+        /// <see cref="HyphaOptions.ConversationIdleTimeout"/>, with no message and no reading of its history.
+        /// </summary>
+        private MemoryCache Conversations { get; } = new(new MemoryCacheOptions());
+
+        /// <summary>
         /// Gets the history of the conversations that the agent gives to the LLM, kept in the sessions.
         /// </summary>
         private InMemoryChatHistoryProvider History { get; }
@@ -98,16 +93,21 @@ namespace Mycelium.Fabric.Agent.Hypha
         private HyphaOptions Options { get; }
 
         /// <summary>
+        /// Removes every conversation from the memory.
+        /// </summary>
+        public void Dispose() => this.Conversations.Dispose();
+
+        /// <summary>
         /// Gets every message of a conversation, with the calls of tools and their results, even those already summarized for the LLM.
         /// </summary>
         /// <param name="threadId">The identifier of the conversation.</param>
-        /// <returns>The messages in their order, or an empty list for a conversation that has none.</returns>
-        public IReadOnlyList<ChatMessage> GetHistory(string threadId) => !string.IsNullOrWhiteSpace(threadId) && this.conversations.TryGetValue(threadId, out var conversation) ? conversation.GetMessages() : [];
+        /// <returns>The messages in their order, or an empty list for a conversation that has none or that has left the memory.</returns>
+        public IReadOnlyList<ChatMessage> GetHistory(string threadId) => !string.IsNullOrWhiteSpace(threadId) && this.Conversations.TryGetValue(threadId, out Conversation conversation) ? conversation.GetMessages() : [];
 
         /// <summary>
         /// Answers a message of a conversation, once the previous answer of the same conversation is over: the messages of a
         /// conversation wait for their turn, in their order. The answer fails when the LLM stays silent for longer than
-        /// <see cref="HyphaOptions.SilenceTimeout"/>; the time spent waiting for the turn does not count.
+        /// <see cref="HyphaOptions.SilenceTimeout"/>; the time spent waiting for the turn, or for a tool of Fabric, does not count.
         /// </summary>
         /// <param name="threadId">The identifier of the conversation, one per user and project.</param>
         /// <param name="message">The message of the user.</param>
@@ -136,10 +136,11 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <exception cref="TimeoutException">Thrown when the LLM stays silent for longer than <see cref="HyphaOptions.SilenceTimeout"/>.</exception>
         private async IAsyncEnumerable<ChatResponseUpdate> RunCheckedAsync(string threadId, ChatMessage message, string context, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var conversation = this.conversations.GetOrAdd(threadId, static _ => new Conversation());
+            var conversation = this.GetConversation(threadId);
             await conversation.Turn.WaitAsync(cancellationToken);
             var request = string.IsNullOrWhiteSpace(context) ? message : new ChatMessage(ChatRole.User, [new TextContent($"{context}\n\n"), .. message.Contents]);
             var answer = new List<ChatResponseUpdate>();
+            var runningCalls = new HashSet<string>();
             var isComplete = false;
 
             try
@@ -151,10 +152,17 @@ namespace Mycelium.Fabric.Agent.Hypha
                 var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = tools.Tools });
                 await using var updates = this.Agent.RunStreamingAsync(request, conversation.Session, runOptions, silence.Token).GetAsyncEnumerator(silence.Token);
 
-                while (await this.MoveNextAsync(updates, silence, cancellationToken))
+                while (await this.MoveNextAsync(updates, silence, runningCalls.Count > 0, cancellationToken))
                 {
                     var update = updates.Current.AsChatResponseUpdate();
                     answer.Add(update);
+
+                    // The agent framework gives the call of a tool before it runs the tool, and its result once the tool is over.
+                    runningCalls.UnionWith(update.Contents.OfType<FunctionCallContent>().Select(call => call.CallId));
+                    runningCalls.ExceptWith(update.Contents.OfType<FunctionResultContent>().Select(result => result.CallId));
+
+                    // Each part of the answer counts as activity: a conversation does not leave the memory during a long answer.
+                    this.Conversations.TryGetValue(threadId, out _);
 
                     yield return update;
                 }
@@ -174,16 +182,37 @@ namespace Mycelium.Fabric.Agent.Hypha
         }
 
         /// <summary>
-        /// Waits for the next part of an answer, for <see cref="HyphaOptions.SilenceTimeout"/> at most.
+        /// Gets the conversation of an identifier, created at its first message.
+        /// </summary>
+        /// <param name="threadId">The identifier of the conversation.</param>
+        /// <returns>The conversation.</returns>
+        private Conversation GetConversation(string threadId)
+        {
+            // Two first messages of a conversation at once must get the same conversation, so that the second waits for its turn.
+            lock (this.Conversations)
+            {
+                return this.Conversations.GetOrCreate(threadId, entry =>
+                {
+                    entry.SlidingExpiration = this.Options.ConversationIdleTimeout;
+
+                    return new Conversation();
+                });
+            }
+        }
+
+        /// <summary>
+        /// Waits for the next part of an answer: for <see cref="HyphaOptions.SilenceTimeout"/> at most while the LLM works, for as
+        /// long as it takes while a tool of Fabric runs, since the LLM then has nothing to say.
         /// </summary>
         /// <param name="updates">The parts of the answer.</param>
         /// <param name="silence">Cancels the answer once the LLM has been silent for too long.</param>
+        /// <param name="isToolRunning">Whether a tool has been called and has not given its result yet.</param>
         /// <param name="cancellationToken">The cancellation asked by the caller.</param>
         /// <returns><c>true</c> when a part has come, <c>false</c> at the end of the answer.</returns>
         /// <exception cref="TimeoutException">Thrown when no part has come in time.</exception>
-        private async Task<bool> MoveNextAsync(IAsyncEnumerator<AgentResponseUpdate> updates, CancellationTokenSource silence, CancellationToken cancellationToken)
+        private async Task<bool> MoveNextAsync(IAsyncEnumerator<AgentResponseUpdate> updates, CancellationTokenSource silence, bool isToolRunning, CancellationToken cancellationToken)
         {
-            silence.CancelAfter(this.Options.SilenceTimeout);
+            silence.CancelAfter(isToolRunning ? Timeout.InfiniteTimeSpan : this.Options.SilenceTimeout);
 
             try
             {
@@ -197,7 +226,8 @@ namespace Mycelium.Fabric.Agent.Hypha
 
         /// <summary>
         /// Adds to the history that the LLM reads a message whose answer has stopped before its end, cancelled or failed, with
-        /// the tools that the answer had already called: they may have changed the model.
+        /// the tools that the answer had already called: they may have changed the model. A tool stopped before its result
+        /// may have run all the same, as <c>apply_changes</c>, which the server does not stop half-way.
         /// </summary>
         /// <param name="session">The session of the conversation.</param>
         /// <param name="message">The message of the user.</param>
@@ -206,11 +236,17 @@ namespace Mycelium.Fabric.Agent.Hypha
         {
             var contents = answer.SelectMany(update => update.Contents).ToList();
             var resultIds = contents.OfType<FunctionResultContent>().Select(result => result.CallId).ToHashSet();
-            var calledTools = contents.OfType<FunctionCallContent>().Where(call => resultIds.Contains(call.CallId)).Select(call => call.Name).ToList();
+            var calls = contents.OfType<FunctionCallContent>().ToList();
+            var calledTools = string.Join(", ", calls.Where(call => resultIds.Contains(call.CallId)).Select(call => call.Name));
+            var stoppedTools = string.Join(", ", calls.Where(call => !resultIds.Contains(call.CallId)).Select(call => call.Name));
 
-            var note = calledTools.Count == 0
-                ? "(This answer stopped before its end, before any tool was called.)"
-                : $"(This answer stopped before its end, after calling: {string.Join(", ", calledTools)}.)";
+            var note = (calledTools.Length, stoppedTools.Length) switch
+            {
+                (0, 0) => "(This answer stopped before its end, before any tool was called.)",
+                (_, 0) => $"(This answer stopped before its end, after calling: {calledTools}.)",
+                (0, _) => $"(This answer stopped before its end, while calling: {stoppedTools}, whose result never came: it may have run.)",
+                _ => $"(This answer stopped before its end, after calling: {calledTools}, and while calling: {stoppedTools}, whose result never came: it may have run.)"
+            };
 
             // A failed answer may already have stored its message: it is not added twice.
             var stored = this.History.GetMessages(session);

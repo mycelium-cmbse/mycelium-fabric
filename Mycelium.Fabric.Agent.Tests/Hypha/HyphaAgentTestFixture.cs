@@ -41,7 +41,6 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             var chatClient = new Mock<IChatClient>();
             var toolbox = new Mock<IFabricToolbox>();
             var options = Options.Create(new HyphaOptions());
-            var optionsWithoutRoom = Options.Create(new HyphaOptions { ContextSize = 16384, ReservedTokens = 20000 });
             var loggerFactory = new Mock<ILoggerFactory>();
 
             using (Assert.EnterMultipleScope())
@@ -50,7 +49,6 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(() => new HyphaAgent(chatClient.Object, null, options, loggerFactory.Object), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new HyphaAgent(chatClient.Object, toolbox.Object, null, loggerFactory.Object), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new HyphaAgent(chatClient.Object, toolbox.Object, options, null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new HyphaAgent(chatClient.Object, toolbox.Object, optionsWithoutRoom, loggerFactory.Object), Throws.TypeOf<ArgumentException>().With.Message.Contains(nameof(HyphaOptions.ReservedTokens)));
             }
         }
 
@@ -229,6 +227,84 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(callCount, Is.EqualTo(2));
                 Assert.That(agent.GetHistory(Conversation).Select(message => message.Text), Is.EqualTo(["First question.", "Second question.", "Second answer."]));
                 Assert.That(secondCallMessages.Where(message => message.Role != ChatRole.System).Select(message => message.Text), Is.EqualTo(["First question.", "(This answer stopped before its end, before any tool was called.)", "Second question."]));
+            }
+        }
+
+        [Test]
+        public async Task RunAsync_WithAToolSlowerThanTheSilenceTimeout_WaitsForTheTool()
+        {
+            var chatClient = new Mock<IChatClient>();
+            var calls = chatClient.SetupAnswers(
+                ChatClientMockExtensions.ToolCall("call-1", "slow_tool", []),
+                ChatClientMockExtensions.Text("The tool is done."),
+                ChatClientMockExtensions.ToolCall("call-2", "slow_tool", []),
+                ChatClientMockExtensions.Text("Hello."));
+            var slowTool = AIFunctionFactory.Create(async (CancellationToken cancellationToken) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+
+                return "done";
+            }, "slow_tool");
+            var toolbox = new Mock<IFabricToolbox>();
+            var loggerFactory = new Mock<ILoggerFactory> { DefaultValue = DefaultValue.Mock };
+
+            toolbox.Setup(box => box.OpenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [slowTool]));
+
+            using var agent = new HyphaAgent(chatClient.Object, toolbox.Object, Options.Create(new HyphaOptions { SilenceTimeout = TimeSpan.FromMilliseconds(300) }), loggerFactory.Object);
+
+            // The tool runs for longer than the silence timeout: the answer waits for its result.
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the slow tool."), null, CancellationToken.None).ToListAsync();
+
+            Assert.That(string.Concat(answer.Select(update => update.Text)), Is.EqualTo("The tool is done."));
+
+            // Cut while the tool runs: the LLM is told that the tool may have run.
+            using var cancellation = new CancellationTokenSource();
+            var cutAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run it again."), null, cancellation.Token).ToListAsync().AsTask();
+
+            await WaitUntil(() => calls.Count == 3);
+            await Task.Delay(200);
+            await cancellation.CancelAsync();
+
+            Assert.That(() => cutAnswer, Throws.InstanceOf<OperationCanceledException>());
+
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(calls, Has.Count.EqualTo(4));
+                Assert.That(calls[3].Messages.Select(message => message.Text), Does.Contain("(This answer stopped before its end, while calling: slow_tool, whose result never came: it may have run.)"));
+                toolbox.Verify(box => box.OpenAsync(It.IsAny<CancellationToken>()), Times.Exactly(3));
+            }
+        }
+
+        [Test]
+        public async Task RunAsync_WithAConversationIdleForTooLong_ForgetsIt()
+        {
+            using var application = new AgentApplicationFactory { ConversationIdleTimeout = TimeSpan.FromSeconds(1) };
+            var calls = application.ChatClient.SetupAnswers(ChatClientMockExtensions.Text("First answer."), ChatClientMockExtensions.Text("Second answer."), ChatClientMockExtensions.Text("Third answer."));
+            var agent = application.Services.GetRequiredService<IHyphaAgent>();
+
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "First question."), null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Second question."), null, CancellationToken.None).ToListAsync();
+
+            // Used within the idle time: the conversation goes on.
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(UserTexts(calls[1]), Is.EqualTo(["First question.", "Second question."]));
+                Assert.That(agent.GetHistory(Conversation), Has.Count.EqualTo(4));
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2));
+
+            // Idle for longer: the conversation has left the memory, and the next message starts a new one.
+            Assert.That(agent.GetHistory(Conversation), Is.Empty);
+
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Third question."), null, CancellationToken.None).ToListAsync();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(UserTexts(calls[2]), Is.EqualTo(["Third question."]));
+                Assert.That(agent.GetHistory(Conversation), Has.Count.EqualTo(2));
             }
         }
 

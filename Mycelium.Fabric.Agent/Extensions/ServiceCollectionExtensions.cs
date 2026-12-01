@@ -43,9 +43,10 @@ namespace Mycelium.Fabric.Agent.Extensions
         {
             /// <summary>
             /// Registers the Fabric MCP server over Streamable HTTP, with the model of the <see cref="ModelPathKey"/> setting, and
-            /// Hypha: the <see cref="HyphaOptions"/> of the <c>Hypha</c> section, the <see cref="IChatClient"/> of the
-            /// OpenAI-compatible API of the LLM unless the host has registered its own, the <see cref="FabricToolbox"/> with its
-            /// <see cref="System.Net.Http.HttpClient"/>, the <see cref="HyphaAgent"/> and the Carter module of its routes.
+            /// Hypha: the <see cref="HyphaOptions"/> of the <c>Hypha</c> section, checked at the start of the host, the
+            /// <see cref="IChatClient"/> of the OpenAI-compatible API of the LLM unless the host has registered its own, the
+            /// <see cref="FabricToolbox"/> with its <see cref="System.Net.Http.HttpClient"/>, the <see cref="HyphaAgent"/> and the
+            /// Carter module of its routes.
             /// </summary>
             /// <param name="configuration">The <see cref="IConfiguration"/> of the host.</param>
             /// <param name="contentRootPath">The folder against which a relative path of the model is resolved.</param>
@@ -68,7 +69,15 @@ namespace Mycelium.Fabric.Agent.Extensions
                     // Stateful: each MCP session keeps the capabilities of its client (MCP Apps or not), which the tools read.
                     .WithHttpTransport(options => options.Stateless = false);
 
-                services.AddOptions<HyphaOptions>().Bind(configuration.GetSection(HyphaOptions.SectionName));
+                services.AddOptions<HyphaOptions>()
+                    .Bind(configuration.GetSection(HyphaOptions.SectionName))
+                    .Validate(options => options.Endpoint is not null, Required(nameof(HyphaOptions.Endpoint)))
+                    .Validate(options => !string.IsNullOrWhiteSpace(options.Model), Required(nameof(HyphaOptions.Model)))
+                    .Validate(options => options.McpEndpoint is not null, Required(nameof(HyphaOptions.McpEndpoint)))
+                    .Validate(options => options.ContextSize > options.ReservedTokens, $"The setting {HyphaOptions.SectionName}:{nameof(HyphaOptions.ContextSize)} must be larger than {HyphaOptions.SectionName}:{nameof(HyphaOptions.ReservedTokens)}.")
+                    .Validate(options => options.SilenceTimeout > TimeSpan.Zero && options.ConversationIdleTimeout > TimeSpan.Zero, $"The settings {HyphaOptions.SectionName}:{nameof(HyphaOptions.SilenceTimeout)} and {HyphaOptions.SectionName}:{nameof(HyphaOptions.ConversationIdleTimeout)} must be positive.")
+                    .ValidateOnStart();
+
                 services.TryAddSingleton(CreateChatClient);
                 services.AddHttpClient(FabricToolbox.HttpClientName);
                 services.AddSingleton<IFabricToolbox, FabricToolbox>();
@@ -85,16 +94,9 @@ namespace Mycelium.Fabric.Agent.Extensions
         /// </summary>
         /// <param name="serviceProvider">The <see cref="IServiceProvider"/> that gives the <see cref="HyphaOptions"/>.</param>
         /// <returns>The <see cref="IChatClient"/>.</returns>
-        /// <exception cref="InvalidOperationException">Thrown when the endpoint or the model of the LLM is not set.</exception>
         private static IChatClient CreateChatClient(IServiceProvider serviceProvider)
         {
             var options = serviceProvider.GetRequiredService<IOptions<HyphaOptions>>().Value;
-
-            if (options.Endpoint is null || string.IsNullOrWhiteSpace(options.Model))
-            {
-                throw new InvalidOperationException($"The settings {HyphaOptions.SectionName}:{nameof(HyphaOptions.Endpoint)} and {HyphaOptions.SectionName}:{nameof(HyphaOptions.Model)} are required.");
-            }
-
             var clientOptions = new OpenAIClientOptions { Endpoint = options.Endpoint, NetworkTimeout = Timeout.InfiniteTimeSpan, RetryPolicy = new ClientRetryPolicy(0) };
 
             // A local LLM asks for no key, but the OpenAI client needs one.
@@ -102,5 +104,12 @@ namespace Mycelium.Fabric.Agent.Extensions
 
             return new OpenAIClient(new ApiKeyCredential(key), clientOptions).GetChatClient(options.Model).AsIChatClient();
         }
+
+        /// <summary>
+        /// Writes the failure of a setting of Hypha that is missing.
+        /// </summary>
+        /// <param name="settingName">The name of the setting in its section.</param>
+        /// <returns>The failure, which names the setting.</returns>
+        private static string Required(string settingName) => $"The setting {HyphaOptions.SectionName}:{settingName} is required.";
     }
 }

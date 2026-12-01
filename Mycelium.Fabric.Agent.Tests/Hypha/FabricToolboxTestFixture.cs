@@ -45,12 +45,6 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(() => new FabricToolbox(httpClientFactory.Object, options, null), Throws.TypeOf<ArgumentNullException>());
             }
 
-            var toolboxWithoutEndpoint = new FabricToolbox(httpClientFactory.Object, options, loggerFactory.Object);
-
-            Assert.That(() => toolboxWithoutEndpoint.OpenAsync(CancellationToken.None), Throws.TypeOf<InvalidOperationException>().With.Message.Contains(nameof(HyphaOptions.McpEndpoint)));
-
-            httpClientFactory.Verify(factory => factory.CreateClient(It.IsAny<string>()), Times.Never);
-
             using var application = new AgentApplicationFactory();
             var registeredTools = application.Services.GetServices<McpServerTool>().Select(tool => tool.ProtocolTool.Name).ToList();
 

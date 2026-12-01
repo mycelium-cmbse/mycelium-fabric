@@ -13,8 +13,10 @@ namespace Mycelium.Fabric.Agent.Tests
     using System.Linq;
     using System.Threading.Tasks;
 
+    using Microsoft.AspNetCore.Hosting;
     using Microsoft.AspNetCore.Mvc.Testing;
     using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Options;
 
     using ModelContextProtocol.Client;
     using ModelContextProtocol.Server;
@@ -27,12 +29,34 @@ namespace Mycelium.Fabric.Agent.Tests
     [TestFixture]
     public class ProgramTestFixture
     {
+        private static readonly string[] SettingFailures =
+        [
+            "The setting Hypha:Endpoint is required.",
+            "The setting Hypha:Model is required.",
+            "The setting Hypha:McpEndpoint is required.",
+            "The setting Hypha:ContextSize must be larger than Hypha:ReservedTokens.",
+            "The settings Hypha:SilenceTimeout and Hypha:ConversationIdleTimeout must be positive."
+        ];
+
         [Test]
         public async Task VerifyMain()
         {
             using (var unconfiguredApplication = new WebApplicationFactory<HyphaOptions>())
             {
                 Assert.That(() => unconfiguredApplication.Services, Throws.InstanceOf<InvalidOperationException>().With.Message.Contains(ServiceCollectionExtensions.ModelPathKey));
+            }
+
+            using (var wronglyConfiguredApplication = new AgentApplicationFactory())
+            {
+                using var applicationWithWrongSettings = wronglyConfiguredApplication.WithWebHostBuilder(builder => builder
+                    .UseSetting("Hypha:Endpoint", string.Empty)
+                    .UseSetting("Hypha:Model", " ")
+                    .UseSetting("Hypha:McpEndpoint", string.Empty)
+                    .UseSetting("Hypha:ContextSize", "100")
+                    .UseSetting("Hypha:SilenceTimeout", "00:00:00"));
+
+                // Every wrong setting is told at start, at once.
+                Assert.That(() => applicationWithWrongSettings.Services, Throws.TypeOf<OptionsValidationException>().With.Property(nameof(OptionsValidationException.Failures)).EquivalentTo(SettingFailures));
             }
 
             using var application = new AgentApplicationFactory();

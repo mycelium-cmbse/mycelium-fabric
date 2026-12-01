@@ -50,6 +50,8 @@ namespace Mycelium.Fabric.Agent.Tests.TestHelpers
 
         public FakeLogger<HyphaApi> ApiLogger { get; } = new();
 
+        public TimeSpan ConversationIdleTimeout { get; init; } = TimeSpan.FromHours(8);
+
         private TimeSpan SilenceTimeout { get; }
 
         private int ContextSize { get; }
@@ -69,6 +71,7 @@ namespace Mycelium.Fabric.Agent.Tests.TestHelpers
                 .UseSetting("FabricMcp:LibraryDirectory", Path.Combine(dataDirectory, "StandardLibrary"))
                 .UseSetting("Hypha:McpEndpoint", $"http://localhost{Program.McpRoute}")
                 .UseSetting("Hypha:SilenceTimeout", this.SilenceTimeout.ToString())
+                .UseSetting("Hypha:ConversationIdleTimeout", this.ConversationIdleTimeout.ToString())
                 .UseSetting("Hypha:ContextSize", this.ContextSize.ToString(CultureInfo.InvariantCulture))
                 .UseSetting("Hypha:ReservedTokens", "100")
                 .ConfigureTestServices(services =>

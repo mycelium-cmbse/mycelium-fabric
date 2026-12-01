@@ -12,7 +12,8 @@ namespace Mycelium.Fabric.Agent.Hypha
     using System;
 
     /// <summary>
-    /// The settings of Hypha, the assistant of Bloom, read from the <c>Hypha</c> section of the configuration.
+    /// The settings of Hypha, the assistant of Bloom, read from the <c>Hypha</c> section of the configuration and checked at
+    /// the start of the host.
     /// </summary>
     public class HyphaOptions
     {
@@ -22,12 +23,12 @@ namespace Mycelium.Fabric.Agent.Hypha
         public const string SectionName = "Hypha";
 
         /// <summary>
-        /// Gets or sets the base address of the OpenAI-compatible API of the LLM, such as the <c>/v1</c> address of llama.cpp.
+        /// Gets or sets the base address of the OpenAI-compatible API of the LLM, such as the <c>/v1</c> address of llama.cpp. Required.
         /// </summary>
         public Uri Endpoint { get; set; }
 
         /// <summary>
-        /// Gets or sets the name of the model that the API serves.
+        /// Gets or sets the name of the model that the API serves. Required.
         /// </summary>
         public string Model { get; set; }
 
@@ -37,8 +38,8 @@ namespace Mycelium.Fabric.Agent.Hypha
         public string ApiKey { get; set; }
 
         /// <summary>
-        /// Gets or sets the size, in tokens, of the context window of the model: the older messages of a conversation are
-        /// summarized once the conversation fills what <see cref="ReservedTokens"/> leaves of it.
+        /// Gets or sets the size, in tokens, of the context window of the model, larger than <see cref="ReservedTokens"/>: the
+        /// older messages of a conversation are summarized once the conversation fills what <see cref="ReservedTokens"/> leaves of it.
         /// </summary>
         public int ContextSize { get; set; } = 32768;
 
@@ -49,12 +50,19 @@ namespace Mycelium.Fabric.Agent.Hypha
         public int ReservedTokens { get; set; } = 20000;
 
         /// <summary>
-        /// Gets or sets how long an answer may stay silent, with no text and no tool call, before it fails.
+        /// Gets or sets how long the LLM may stay silent during an answer, with no text and no tool call, before the answer
+        /// fails; the time that a tool of Fabric takes to run does not count.
         /// </summary>
         public TimeSpan SilenceTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
-        /// Gets or sets the address of the Fabric MCP server whose tools the assistant calls.
+        /// Gets or sets how long a conversation stays in memory with no message and no reading of its history; it then leaves
+        /// the memory, and its next message starts a new conversation.
+        /// </summary>
+        public TimeSpan ConversationIdleTimeout { get; set; } = TimeSpan.FromHours(8);
+
+        /// <summary>
+        /// Gets or sets the address of the Fabric MCP server whose tools the assistant calls. Required.
         /// </summary>
         public Uri McpEndpoint { get; set; }
     }

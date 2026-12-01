@@ -79,11 +79,9 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// </summary>
         /// <param name="cancellationToken">Cancels the opening of the session.</param>
         /// <returns>The <see cref="FabricToolSession"/>, which the caller disposes once the answer is over.</returns>
-        /// <exception cref="InvalidOperationException">Thrown when <see cref="HyphaOptions.McpEndpoint"/> is not set.</exception>
         public async Task<FabricToolSession> OpenAsync(CancellationToken cancellationToken)
         {
-            var endpoint = this.Options.McpEndpoint ?? throw new InvalidOperationException($"The setting {HyphaOptions.SectionName}:{nameof(HyphaOptions.McpEndpoint)} is required.");
-            var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = endpoint, Name = "Fabric MCP" }, this.HttpClientFactory.CreateClient(HttpClientName), this.LoggerFactory, true);
+            var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = this.Options.McpEndpoint, Name = "Fabric MCP" }, this.HttpClientFactory.CreateClient(HttpClientName), this.LoggerFactory, true);
             var client = await McpClient.CreateAsync(transport, ClientOptions, this.LoggerFactory, cancellationToken);
 
             try
