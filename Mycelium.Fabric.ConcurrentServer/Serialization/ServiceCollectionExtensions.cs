@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.Serializer.Json;
 
@@ -78,6 +79,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
                 services.AddSingleton<ICoreDataServiceProvider, CoreDataServiceProvider>();
                 services.AddSingleton<IChangeExpander, ChangeExpander>();
                 services.AddSingleton<IChangeValidator, ChangeValidator>();
+
+                return services;
+            }
+
+            /// <summary>
+            /// Registers per request every PIM service of Systems Modeling API and Services 1.0 §7.2, which the API modules resolve.
+            /// </summary>
+            /// <returns>The same service collection, so that registrations chain.</returns>
+            /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
+            public IServiceCollection AddPimServices()
+            {
+                ArgumentNullException.ThrowIfNull(services);
+
+                services.AddImplementationsOf<IBaseService>();
 
                 return services;
             }

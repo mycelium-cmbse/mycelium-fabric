@@ -46,7 +46,7 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
-            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices();
+            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices();
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
