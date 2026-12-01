@@ -21,7 +21,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
 
         /// <summary>
         /// Gets or sets the number of records of a page whose request names no <c>page[size]</c>, which Systems Modeling API and Services 1.0
-        /// §8.1.3 leaves to the provider.
+        /// §8.1.3 leaves to the provider; zero reads every record.
         /// </summary>
         public int DefaultPageSize { get; set; }
     }

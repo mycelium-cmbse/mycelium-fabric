@@ -19,7 +19,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
     public sealed class PaginationOptionsValidator : IValidateOptions<PaginationOptions>
     {
         /// <summary>
-        /// Validates that the default page size is from 1 to <c>int.MaxValue</c> − 1.
+        /// Validates that the default page size is from 0, which reads every record, to <c>int.MaxValue</c> − 1.
         /// </summary>
         /// <param name="name">The name of the options instance.</param>
         /// <param name="options">The <see cref="PaginationOptions"/> to validate.</param>
@@ -29,10 +29,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
         {
             ArgumentNullException.ThrowIfNull(options);
 
-            return options.DefaultPageSize is > 0 and < int.MaxValue
+            return options.DefaultPageSize is >= 0 and < int.MaxValue
                 ? ValidateOptionsResult.Success
                 : ValidateOptionsResult.Fail(
-                    $"The '{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}' setting must be an integer from 1 to {int.MaxValue - 1}.");
+                    $"The '{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}' setting must be an integer from 0 to {int.MaxValue - 1}.");
         }
     }
 }

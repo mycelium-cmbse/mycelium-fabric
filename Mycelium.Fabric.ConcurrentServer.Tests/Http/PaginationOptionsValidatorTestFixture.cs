@@ -24,9 +24,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(() => validator.Validate(null, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(validator.Validate(null, new PaginationOptions()).Succeeded, Is.True);
                 Assert.That(validator.Validate(null, new PaginationOptions { DefaultPageSize = 1 }).Succeeded, Is.True);
                 Assert.That(validator.Validate(null, new PaginationOptions { DefaultPageSize = int.MaxValue - 1 }).Succeeded, Is.True);
-                Assert.That(validator.Validate(null, new PaginationOptions()).Failed, Is.True);
                 Assert.That(validator.Validate(null, new PaginationOptions { DefaultPageSize = -1 }).Failed, Is.True);
                 Assert.That(validator.Validate(null, new PaginationOptions { DefaultPageSize = int.MaxValue }).Failed, Is.True);
             }

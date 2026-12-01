@@ -43,7 +43,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
             using (var configuredApplication = new FabricApplicationFactory())
             {
                 using var misconfiguredApplication = configuredApplication.WithWebHostBuilder(builder =>
-                    builder.UseSetting($"{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}", "0"));
+                    builder.UseSetting($"{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}", "-1"));
 
                 Assert.That(() => misconfiguredApplication.Services,
                     Throws.TypeOf<OptionsValidationException>().With.Message.Contains($"{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}"));
