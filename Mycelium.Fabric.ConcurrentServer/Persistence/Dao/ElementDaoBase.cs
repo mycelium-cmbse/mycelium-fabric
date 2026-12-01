@@ -175,7 +175,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
                         array.WriteByte((byte)',');
                     }
 
-                    array.Write(payloads[position]);
+                    await array.WriteAsync(payloads[position], cancellationToken);
                 }
 
                 array.WriteByte((byte)']');
