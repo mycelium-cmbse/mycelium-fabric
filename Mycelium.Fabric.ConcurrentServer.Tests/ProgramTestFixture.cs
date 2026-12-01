@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using Npgsql;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ProgramTestFixture
@@ -39,6 +38,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
             using (var unconfiguredApplication = new WebApplicationFactory<ApiBase>())
             {
                 Assert.That(() => unconfiguredApplication.Services, Throws.InstanceOf<InvalidOperationException>().With.Message.Contains(SqlSchemaMigrator.ConnectionStringName));
+            }
+
+            using (var configuredApplication = new FabricApplicationFactory())
+            {
+                using var misconfiguredApplication = configuredApplication.WithWebHostBuilder(builder =>
+                    builder.UseSetting($"{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}", "0"));
+
+                Assert.That(() => misconfiguredApplication.Services,
+                    Throws.TypeOf<OptionsValidationException>().With.Message.Contains($"{PaginationOptions.SectionName}:{nameof(PaginationOptions.DefaultPageSize)}"));
             }
 
             using var application = new FabricApplicationFactory();

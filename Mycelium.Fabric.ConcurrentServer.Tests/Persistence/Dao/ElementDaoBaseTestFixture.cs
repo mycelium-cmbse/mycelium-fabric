@@ -32,7 +32,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.Serializer.Json;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ElementDaoBaseTestFixture

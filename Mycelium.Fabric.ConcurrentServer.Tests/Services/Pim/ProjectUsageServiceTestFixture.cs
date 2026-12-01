@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ProjectUsageServiceTestFixture
@@ -63,8 +62,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.logger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
             this.dataRepository = new Mock<IDataRepository>();
 
-            this.dataRepository.Setup(repository => repository.ReadIdentityOwnerAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Error.NotFound("dataIdentity.notFound"));
             this.versioningService = new Mock<IProjectDataVersioningService>();
             this.projectUsageRepository = new Mock<IProjectUsageRepository>();
 
@@ -208,17 +205,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             commitGraphRepository.Setup(repository => repository.MoveHeadAsync(It.IsAny<IDataStoreTransaction>(), branchId, OwnCommitId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(branch);
 
-            var dataIdentityRepository = new Mock<IDataIdentityRepository>();
-
-            dataIdentityRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Error.NotFound("dataIdentity.notFound"));
-
-            dataIdentityRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<DataIdentity>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IDataStoreTransaction _, DataIdentity created, CancellationToken _) => created);
-
             var dataVersionRepository = new Mock<IDataVersionRepository>();
 
-            dataVersionRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<DataVersion>(), It.IsAny<CancellationToken>()))
+            dataVersionRepository.Setup(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
+                It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Unexpected("store.failed"));
 
             var changeValidator = new Mock<IChangeValidator>(MockBehavior.Strict);
@@ -234,7 +224,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             versioningLogger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
             var versioning = new ProjectDataVersioningService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
-                branchRepository.Object, new Mock<ITagRepository>().Object, commitRepository.Object, dataVersionRepository.Object, dataIdentityRepository.Object,
+                branchRepository.Object, new Mock<ITagRepository>().Object, commitRepository.Object, dataVersionRepository.Object,
                 commitGraphRepository.Object, this.dataRepository.Object, changeExpander.Object, changeValidator.Object, versioningLogger.Object);
 
             var usageService = new ProjectUsageService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
@@ -253,8 +243,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 versioningLogger.VerifyLogged(LogLevel.Error, "failed with", Times.Never());
             }
 
-            dataVersionRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<DataVersion>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IDataStoreTransaction _, DataVersion created, CancellationToken _) => created);
+            dataVersionRepository.Setup(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
+                It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
 
             var succeeded = await usageService.CreateProjectUsageAsync(ProjectId, null, new ProjectUsage { UsedProjectCommit = UsedCommitId }, CancellationToken.None);
 

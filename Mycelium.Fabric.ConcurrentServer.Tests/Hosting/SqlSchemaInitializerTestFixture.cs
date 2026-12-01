@@ -20,7 +20,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Hosting
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class SqlSchemaInitializerTestFixture

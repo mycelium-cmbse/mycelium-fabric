@@ -26,7 +26,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using SysML2.NET.Core;
 
     using Testcontainers.PostgreSql;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [SetUpFixture]
     public class PostgreSqlTestHost

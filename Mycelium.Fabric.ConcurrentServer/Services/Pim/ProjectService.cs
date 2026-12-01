@@ -22,7 +22,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The ProjectService of Systems Modeling API and Services 1.0 §7.2.1.
@@ -198,7 +197,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return this.WriteAsync(async transaction =>
             {
-                var existing = await this.ProjectRepository.ReadByIdAsync(transaction, project.Id, cancellationToken);
+                var existing = await this.ProjectRepository.ReadForUpdateAsync(transaction, project.Id, cancellationToken);
 
                 if (existing.IsError)
                 {

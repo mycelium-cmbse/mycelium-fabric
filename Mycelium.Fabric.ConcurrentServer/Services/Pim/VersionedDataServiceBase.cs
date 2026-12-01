@@ -20,7 +20,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Runs the operations of a PIM service over the data versioned at the commits of the project of the request.

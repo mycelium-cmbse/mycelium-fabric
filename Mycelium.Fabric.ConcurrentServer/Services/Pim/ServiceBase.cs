@@ -26,7 +26,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using SysML2.NET.PIM;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Runs the operations of a PIM service inside the transaction of the current request and confines them to its project.
@@ -398,7 +397,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Logs the errors of an operation, as a warning when the caller caused all of them and as an error otherwise.
+        /// Logs the errors of an operation, as a warning when the caller caused all of them and as an error otherwise, with the exception one carries.
         /// </summary>
         /// <param name="operationName">The name of the operation.</param>
         /// <param name="errors">The errors of the operation.</param>
@@ -408,8 +407,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             if (this.Logger.IsEnabled(level))
             {
-                this.Logger.Log(level, "{Operation} failed with {ErrorCodes}: {ErrorDescriptions}", operationName, string.Join(", ", errors.Select(error => error.Code)),
-                    string.Join(" ", errors.Select(error => error.Description)));
+                var exception = errors.Where(error => error.Metadata != null).SelectMany(error => error.Metadata.Values).OfType<Exception>().FirstOrDefault();
+
+                this.Logger.Log(level, exception, "{Operation} failed with {ErrorCodes}: {ErrorDescriptions}", operationName,
+                    string.Join(", ", errors.Select(error => error.Code)), string.Join(" ", errors.Select(error => error.Description)));
             }
         }
 

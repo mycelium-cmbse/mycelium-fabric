@@ -57,6 +57,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
         private IServiceProvider ServiceProvider { get; }
 
         /// <summary>
+        /// Gives the kinds of the concrete metaclasses whose data transfer object type is a given type.
+        /// </summary>
+        /// <param name="dataType">The type, such as <see cref="IElement"/> or one of its subtypes.</param>
+        /// <returns>The <see cref="SysML2.NET.Core.ClassKind"/>s, in ascending order, none when no concrete metaclass is of the type.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="dataType"/> is <c>null</c>.</exception>
+        public IReadOnlyList<ClassKind> ClassKindsOf(Type dataType)
+        {
+            ArgumentNullException.ThrowIfNull(dataType);
+
+            return [.. this.DataTypes.Where(entry => dataType.IsAssignableFrom(entry.Value)).Select(entry => entry.Key).Order()];
+        }
+
+        /// <summary>
         /// Resolves the data access object of the metaclass a <c>class_kind</c> stands for.
         /// </summary>
         /// <param name="classKind">The <see cref="SysML2.NET.Core.ClassKind"/> of the metaclass.</param>

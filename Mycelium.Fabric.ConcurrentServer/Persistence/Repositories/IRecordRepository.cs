@@ -29,7 +29,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
     /// The type of record that is read and written.
     /// </typeparam>
     /// <remarks>
-    /// The generated interfaces under <c>Persistence/AutoGenRepositories/</c> bind this contract to one
+    /// The generated interfaces under <c>AutoGenRepositories/</c> bind this contract to one
     /// record each, so a store implements these six members per record and nothing else. The surface is
     /// deliberately uniform rather than narrowed to the operations the API exposes.
     /// </remarks>

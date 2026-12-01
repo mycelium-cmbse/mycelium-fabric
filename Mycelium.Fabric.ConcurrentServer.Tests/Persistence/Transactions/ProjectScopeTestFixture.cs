@@ -12,7 +12,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Transactions
     using System;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ProjectScopeTestFixture

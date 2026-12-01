@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Services;
 
     [TestFixture]
     public class ElementApiTestFixture

@@ -18,7 +18,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Transactions
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class DatabaseHandlerTestFixture

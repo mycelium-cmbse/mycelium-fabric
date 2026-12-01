@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
 {
     using System;
+    using System.Collections.Generic;
     using System.Data.Common;
 
     using ErrorOr;
@@ -47,6 +48,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         /// </summary>
         private const string TransactionRollbackClass = "40";
 
+        /// <summary>
+        /// The metadata key under which an unexpected error carries the exception it was translated from.
+        /// </summary>
+        private const string ExceptionMetadataKey = "exception";
+
         /// <param name="exception">The <see cref="DbException"/> that is translated.</param>
         extension(DbException exception)
         {
@@ -55,7 +61,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
             /// </summary>
             /// <returns>
             /// A <see cref="ErrorType.Conflict"/> for a uniqueness or concurrency failure, a <see cref="ErrorType.Validation"/> for a broken
-            /// integrity constraint or an invalid value, and an <see cref="ErrorType.Unexpected"/> error otherwise.
+            /// integrity constraint or an invalid value, and an <see cref="ErrorType.Unexpected"/> error otherwise, which carries the exception in its
+            /// metadata so that the failure is logged with it.
             /// </returns>
             /// <exception cref="ArgumentNullException">The exception is <c>null</c>.</exception>
             public Error ToError()
@@ -69,7 +76,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
                     { } sqlState when sqlState.StartsWith(TransactionRollbackClass, StringComparison.Ordinal) => Error.Conflict("store.concurrency", exception.Message),
                     { } sqlState when sqlState.StartsWith(IntegrityConstraintViolationClass, StringComparison.Ordinal)
                                       || sqlState.StartsWith(DataExceptionClass, StringComparison.Ordinal) => Error.Validation("store.constraint", exception.Message),
-                    _ => Error.Unexpected("store.failure", exception.Message)
+                    _ => Error.Unexpected("store.failure", exception.Message, new Dictionary<string, object> { [ExceptionMetadataKey] = exception })
                 };
             }
         }

@@ -23,7 +23,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The ProjectUsageService of Systems Modeling API and Services 1.0 §7.2.6, confined to the project of the request.

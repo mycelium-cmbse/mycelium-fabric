@@ -35,7 +35,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.Serializer.Json;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     [Category("Integration")]
@@ -80,6 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 .AddSingleton<DbDataSource>(PostgreSqlTestHost.DataSource)
                 .AddSingleton<ISerializer, Serializer>()
                 .AddSingleton<IDeSerializer, DeSerializer>()
+                .AddFakeLogging()
                 .AddCoreDataAccess()
                 .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 

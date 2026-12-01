@@ -20,7 +20,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
     using SysML2.NET.Core;
     using SysML2.NET.Core.DTO.Root.Annotations;
     using SysML2.NET.Core.DTO.Systems.Parts;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ElementDaoProviderTestFixture

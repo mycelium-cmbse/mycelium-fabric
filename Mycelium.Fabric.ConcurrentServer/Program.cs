@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Entry class of this application
@@ -40,6 +39,7 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// </summary>
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
+        /// <exception cref="OptionsValidationException">The <see cref="PaginationOptions"/> are not valid when the host starts.</exception>
         public static void Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
@@ -47,6 +47,9 @@ namespace Mycelium.Fabric.ConcurrentServer
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
             builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices();
+
+            builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
 

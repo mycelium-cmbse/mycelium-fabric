@@ -17,7 +17,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class DbExceptionExtensionsTestFixture
@@ -26,6 +25,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
         public void VerifyToError()
         {
             Assert.That(() => ((DbException)null).ToError(), Throws.TypeOf<ArgumentNullException>());
+
+            var unexpected = CreateException("25006");
 
             using (Assert.EnterMultipleScope())
             {
@@ -39,6 +40,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
                 Assert.That(Translate("25006"), Is.EqualTo((ErrorType.Unexpected, "store.failure")));
                 Assert.That(Translate(null), Is.EqualTo((ErrorType.Unexpected, "store.failure")));
                 Assert.That(CreateException("23505").ToError().Description, Is.EqualTo("the message"));
+                Assert.That(unexpected.ToError().Metadata.Values, Has.Member(unexpected));
             }
         }
 

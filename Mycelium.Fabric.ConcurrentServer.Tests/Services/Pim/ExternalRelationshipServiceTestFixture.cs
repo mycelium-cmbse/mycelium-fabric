@@ -29,8 +29,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
-    using Mycelium.Fabric.ConcurrentServer.Services;
 
     [TestFixture]
     public class ExternalRelationshipServiceTestFixture

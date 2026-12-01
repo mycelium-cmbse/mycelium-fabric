@@ -19,7 +19,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using Npgsql;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     [Category("Integration")]

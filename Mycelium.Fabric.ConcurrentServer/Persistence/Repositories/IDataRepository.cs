@@ -95,19 +95,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
         /// </remarks>
         Task<ErrorOr<IReadOnlyList<Guid>>> ReadDependentDataClosureAsync(IDataStoreTransaction transaction, Guid commitId, IReadOnlyList<Guid> elementIds,
             CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Reads the identifier of the project that owns a data identity.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
-        /// <param name="identityId">The identifier of the data identity.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifier of the owning project, or <see cref="ErrorType.NotFound"/> when no data identity has the identifier.</returns>
-        /// <remarks>
-        /// The model gives a data identity no project of its own while the store keeps one; a creation reuses only an identity of its own project.
-        /// </remarks>
-        Task<ErrorOr<Guid>> ReadIdentityOwnerAsync(IDataStoreTransaction transaction, Guid identityId, CancellationToken cancellationToken);
-
         /// <summary>
         /// Reads one page of the relationships that relate to an element at a commit.
         /// </summary>

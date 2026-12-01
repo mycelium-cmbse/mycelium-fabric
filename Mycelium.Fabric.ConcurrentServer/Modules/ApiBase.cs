@@ -19,7 +19,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using ErrorOr;
 
     using Microsoft.AspNetCore.Http;
+    using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Http;
 
@@ -253,7 +255,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             ArgumentNullException.ThrowIfNull(operation);
             ArgumentNullException.ThrowIfNull(map);
 
-            var queryParameters = context.Request.ReadQueryParameters();
+            var paginationOptions = context.RequestServices.GetRequiredService<IOptions<PaginationOptions>>().Value;
+            var queryParameters = context.Request.ReadQueryParameters(paginationOptions.DefaultPageSize);
 
             if (queryParameters.IsError)
             {

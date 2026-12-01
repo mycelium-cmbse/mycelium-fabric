@@ -27,7 +27,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Services;
 
     [TestFixture]
     public class BranchApiTestFixture

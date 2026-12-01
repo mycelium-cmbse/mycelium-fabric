@@ -27,7 +27,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Services;
 
     [TestFixture]
     public class ProjectApiTestFixture
@@ -128,6 +127,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status400BadRequest, "getProjects");
 
             this.projectService.Verify(service => service.GetProjectsAsync(It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/projects");
+
+            invocation.AssertPayload(StatusCodes.Status200OK, ProjectId.ToString());
+
+            this.projectService.Verify(service => service.GetProjectsAsync(It.Is<QueryParameters>(parameters => parameters.PageSize == FabricApplicationFactory.DefaultPageSize),
+                It.IsAny<CancellationToken>()), Times.Once);
 
             // A failure the handler did not anticipate is answered 500 rather than escaping to the host.
             this.projectService

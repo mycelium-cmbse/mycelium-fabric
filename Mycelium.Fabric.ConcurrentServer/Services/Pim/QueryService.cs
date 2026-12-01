@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using SysML2.NET.PSM;
 
     using ConstraintValue = SysML2.NET.PSM.DTO.ConstraintValue;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The QueryService of Systems Modeling API and Services 1.0 §7.2.4, confined to the project of the request.

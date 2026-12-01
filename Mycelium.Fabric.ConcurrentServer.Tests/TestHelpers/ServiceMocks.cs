@@ -20,7 +20,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.PIM.DTO;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     public sealed class ServiceMocks
     {

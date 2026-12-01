@@ -22,7 +22,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
     using SysML2.NET.Common;
     using SysML2.NET.PSM.DTO;
-    using Mycelium.Fabric.ConcurrentServer.Services;
 
     /// <summary>
     /// Handlers of the Query routes.

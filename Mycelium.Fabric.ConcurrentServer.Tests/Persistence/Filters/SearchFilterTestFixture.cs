@@ -15,7 +15,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Filters
 
     using SysML2.NET.PIM;
     using SysML2.NET.PSM.DTO;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// Suite of tests for the <see cref="SearchFilter"/> class.

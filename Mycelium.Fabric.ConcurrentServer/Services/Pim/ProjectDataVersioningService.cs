@@ -28,7 +28,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The ProjectDataVersioningService of Systems Modeling API and Services 1.0 §7.2.3, confined to the project of the request.
@@ -60,7 +59,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="tagRepository">The <see cref="ITagRepository"/> of the tags.</param>
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> of the commits.</param>
         /// <param name="dataVersionRepository">The <see cref="IDataVersionRepository"/> of the data versions.</param>
-        /// <param name="dataIdentityRepository">The <see cref="IDataIdentityRepository"/> of the data identities.</param>
         /// <param name="commitGraphRepository">The <see cref="ICommitGraphRepository"/> that walks the commit graph.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> of the versioned payload.</param>
         /// <param name="changeExpander">The <see cref="IChangeExpander"/> that adds the effects of a change to it before it is validated.</param>
@@ -68,7 +66,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectDataVersioningService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
-            ITagRepository tagRepository, ICommitRepository commitRepository, IDataVersionRepository dataVersionRepository, IDataIdentityRepository dataIdentityRepository,
+            ITagRepository tagRepository, ICommitRepository commitRepository, IDataVersionRepository dataVersionRepository,
             ICommitGraphRepository commitGraphRepository, IDataRepository dataRepository, IChangeExpander changeExpander, IChangeValidator changeValidator,
             ILogger<ProjectDataVersioningService> logger)
             : base(databaseHandler, projectScope, projectRepository, logger)
@@ -79,7 +77,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             this.TagRepository = tagRepository ?? throw new ArgumentNullException(nameof(tagRepository));
             this.CommitRepository = commitRepository ?? throw new ArgumentNullException(nameof(commitRepository));
             this.DataVersionRepository = dataVersionRepository ?? throw new ArgumentNullException(nameof(dataVersionRepository));
-            this.DataIdentityRepository = dataIdentityRepository ?? throw new ArgumentNullException(nameof(dataIdentityRepository));
             this.CommitGraphRepository = commitGraphRepository ?? throw new ArgumentNullException(nameof(commitGraphRepository));
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));
         }
@@ -108,11 +105,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Gets the <see cref="ICommitRepository"/> of the commits.
         /// </summary>
         private ICommitRepository CommitRepository { get; }
-
-        /// <summary>
-        /// Gets the <see cref="IDataIdentityRepository"/> of the data identities.
-        /// </summary>
-        private IDataIdentityRepository DataIdentityRepository { get; }
 
         /// <summary>
         /// Gets the <see cref="IDataRepository"/> of the versioned payload.
@@ -309,6 +301,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             return this.WriteInProjectAsync(projectId, async transaction =>
             {
+                var project = await this.ProjectRepository.ReadForUpdateAsync(transaction, projectId, cancellationToken);
+
+                if (project.IsError)
+                {
+                    return project.Errors;
+                }
+
                 var branch = await this.ReadBranchAsync(transaction, projectId, branchId, cancellationToken);
 
                 if (branch.IsError)
@@ -316,21 +315,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return branch.Errors;
                 }
 
-                var project = await this.ProjectRepository.ReadByIdAsync(transaction, projectId, cancellationToken);
-
-                if (project.IsError)
-                {
-                    return project.Errors;
-                }
-
                 if (project.Value.DefaultBranch == branchId)
                 {
                     return Error.Conflict("branch.default", $"Branch {branchId} is the default branch of project {projectId}; set another default branch before deleting it.");
                 }
 
-                var deleted = await this.BranchRepository.DeleteAsync(transaction, branchId, cancellationToken);
-
-                return deleted.IsError ? deleted.Errors : branch;
+                return await this.BranchRepository.MarkDeletedAsync(transaction, branchId, cancellationToken);
             }, cancellationToken);
         }
 
@@ -353,9 +343,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return tag.Errors;
                 }
 
-                var deleted = await this.TagRepository.DeleteAsync(transaction, tagId, cancellationToken);
-
-                return deleted.IsError ? deleted.Errors : tag;
+                return await this.TagRepository.MarkDeletedAsync(transaction, tagId, cancellationToken);
             }, cancellationToken);
         }
 
@@ -688,18 +676,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             return this.WriteInProjectAsync(projectId, async transaction =>
             {
+                var project = await this.ProjectRepository.ReadForUpdateAsync(transaction, projectId, cancellationToken);
+
+                if (project.IsError)
+                {
+                    return project.Errors;
+                }
+
                 var branch = await this.ReadBranchAsync(transaction, projectId, branchId, cancellationToken);
 
                 if (branch.IsError)
                 {
                     return branch.Errors;
-                }
-
-                var project = await this.ProjectRepository.ReadByIdAsync(transaction, projectId, cancellationToken);
-
-                if (project.IsError)
-                {
-                    return project.Errors;
                 }
 
                 project.Value.DefaultBranch = branchId;
@@ -864,13 +852,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return validated.Errors;
             }
 
-            var heldIdentities = await this.VerifyNewIdentitiesAsync(transaction, projectId, versions.Value, previousState.Value, cancellationToken);
-
-            if (heldIdentities.IsError)
-            {
-                return heldIdentities.Errors;
-            }
-
             var commit = new Commit
             {
                 Id = Guid.NewGuid(),
@@ -890,7 +871,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return created.Errors;
             }
 
-            var written = await this.WriteVersionsAsync(transaction, commit.Id, versions.Value, previousState.Value, heldIdentities.Value, cancellationToken);
+            var written = await this.WriteVersionsAsync(transaction, commit.Id, versions.Value, cancellationToken);
 
             if (written.IsError)
             {
@@ -1417,86 +1398,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Verifies that the data a change creates comes with identities no other project owns.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
-        /// <param name="projectId">The identifier of the project.</param>
-        /// <param name="versions">The versions that are written.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identities of created data the project already holds, or <see cref="ErrorType.Validation"/> when another project owns one.</returns>
-        /// <remarks>
-        /// Systems Modeling API and Services 1.0 §7.2.3 only requires the identity of created data to be new to the previous commits, so data
-        /// deleted earlier, or created on another branch of the project, keeps its identity.
-        /// </remarks>
-        private async Task<ErrorOr<HashSet<Guid>>> VerifyNewIdentitiesAsync(IDataStoreTransaction transaction, Guid projectId, IEnumerable<DataVersion> versions,
-            Dictionary<Guid, DataVersion> previousState, CancellationToken cancellationToken)
-        {
-            var heldIdentityIds = new HashSet<Guid>();
-
-            foreach (var identityId in versions.Where(version => version.Payload != null && !previousState.ContainsKey(version.Identity.Id)).Select(version => version.Identity.Id))
-            {
-                var owner = await this.DataRepository.ReadIdentityOwnerAsync(transaction, identityId, cancellationToken);
-
-                if (owner.IsError && owner.FirstError.Type == ErrorType.NotFound)
-                {
-                    continue;
-                }
-
-                if (owner.IsError)
-                {
-                    return owner.Errors;
-                }
-
-                if (owner.Value != projectId)
-                {
-                    return Error.Validation("change.identity.taken", $"The identity {identityId} belongs to another project, so it cannot identify created data.");
-                }
-
-                heldIdentityIds.Add(identityId);
-            }
-
-            return heldIdentityIds;
-        }
-
-        /// <summary>
-        /// Writes the data versions of a commit, creating the identities the project does not hold yet.
+        /// Writes the data versions of a commit, the store creating the identities it does not hold yet.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the writes take part in.</param>
         /// <param name="commitId">The identifier of the commit.</param>
         /// <param name="versions">The versions that are written.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
-        /// <param name="heldIdentityIds">The identities of created data the project already holds.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>Success, or the errors that prevented writing.</returns>
-        private async Task<ErrorOr<Success>> WriteVersionsAsync(IDataStoreTransaction transaction, Guid commitId, IEnumerable<DataVersion> versions,
-            Dictionary<Guid, DataVersion> previousState, HashSet<Guid> heldIdentityIds, CancellationToken cancellationToken)
+        private Task<ErrorOr<Success>> WriteVersionsAsync(IDataStoreTransaction transaction, Guid commitId, IReadOnlyList<DataVersion> versions,
+            CancellationToken cancellationToken)
         {
             foreach (var version in versions)
             {
                 version.Commit = commitId;
-
-                if (version.Payload != null && !previousState.ContainsKey(version.Identity.Id) && !heldIdentityIds.Contains(version.Identity.Id))
-                {
-                    version.Identity.Version = [version.Id];
-
-                    var createdIdentity = await this.DataIdentityRepository.CreateAsync(transaction, version.Identity, cancellationToken);
-
-                    if (createdIdentity.IsError)
-                    {
-                        return createdIdentity.Errors;
-                    }
-                }
-
-                var created = await this.DataVersionRepository.CreateAsync(transaction, version, cancellationToken);
-
-                if (created.IsError)
-                {
-                    return created.Errors;
-                }
             }
 
-            return Result.Success;
+            return this.DataVersionRepository.CreateChangeAsync(transaction, versions, cancellationToken);
         }
 
         /// <summary>

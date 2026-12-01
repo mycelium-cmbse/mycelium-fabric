@@ -22,7 +22,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The <see cref="IChangeContext"/> of a change resolved against the state at the previous commits.

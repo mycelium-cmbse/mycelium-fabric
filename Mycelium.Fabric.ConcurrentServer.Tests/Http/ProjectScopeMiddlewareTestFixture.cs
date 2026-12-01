@@ -25,7 +25,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
     using Mycelium.Fabric.ConcurrentServer.Modules;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     [TestFixture]
     public class ProjectScopeMiddlewareTestFixture

@@ -25,7 +25,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The ExternalRelationshipService of Systems Modeling API and Services 1.0 §7.2.5, confined to the project of the request.

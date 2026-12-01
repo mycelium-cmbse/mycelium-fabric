@@ -23,7 +23,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.PIM;
     using SysML2.NET.PSM;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
 
     /// <summary>
     /// The ElementNavigationService of Systems Modeling API and Services 1.0 §7.2.2, confined to the project of the request.

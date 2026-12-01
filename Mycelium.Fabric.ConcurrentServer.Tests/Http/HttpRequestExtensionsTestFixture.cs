@@ -23,6 +23,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
     [TestFixture]
     public class HttpRequestExtensionsTestFixture
     {
+        private const int DefaultPageSize = 25;
+
         private static readonly Guid Identifier = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
         private static readonly Guid OtherIdentifier = Guid.Parse("22222222-2222-2222-2222-222222222222");
@@ -42,22 +44,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
         [Test]
         public void VerifyReadQueryParameters()
         {
-            Assert.That(() => HttpRequestExtensions.ReadQueryParameters(null), Throws.TypeOf<ArgumentNullException>());
+            Assert.That(() => HttpRequestExtensions.ReadQueryParameters(null, DefaultPageSize), Throws.TypeOf<ArgumentNullException>());
 
-            // An absent page[size] leaves the page size to the API provider, modelled as zero.
-            var outcome = Request().ReadQueryParameters();
+            var outcome = Request().ReadQueryParameters(DefaultPageSize);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(outcome.IsError, Is.False);
-                Assert.That(outcome.Value.PageSize, Is.EqualTo(0));
+                Assert.That(outcome.Value.PageSize, Is.EqualTo(DefaultPageSize));
                 Assert.That(outcome.Value.PageAfter, Is.Null);
                 Assert.That(outcome.Value.PageBefore, Is.Null);
             }
 
             var cursor = Page.FromCursor(7, Identifier).Token;
 
-            outcome = Request($"?page[size]=3&page[after]={Uri.EscapeDataString(cursor)}").ReadQueryParameters();
+            outcome = Request($"?page[size]=3&page[after]={Uri.EscapeDataString(cursor)}").ReadQueryParameters(DefaultPageSize);
 
             using (Assert.EnterMultipleScope())
             {
@@ -65,17 +66,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
                 Assert.That(outcome.Value.PageAfter!.Value.Token, Is.EqualTo(cursor));
             }
 
-            outcome = Request($"?page[before]={Uri.EscapeDataString(cursor)}").ReadQueryParameters();
+            outcome = Request($"?page[before]={Uri.EscapeDataString(cursor)}").ReadQueryParameters(DefaultPageSize);
 
             Assert.That(outcome.Value.PageBefore!.Value.Token, Is.EqualTo(cursor));
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(Request("?page[size]=0").ReadQueryParameters().FirstError.Type, Is.EqualTo(ErrorType.Validation));
-                Assert.That(Request("?page[size]=-1").ReadQueryParameters().IsError, Is.True);
-                Assert.That(Request("?page[size]=many").ReadQueryParameters().IsError, Is.True);
-                Assert.That(Request("?page[after]=zzz").ReadQueryParameters().IsError, Is.True);
-                Assert.That(Request("?page[before]=zzz").ReadQueryParameters().IsError, Is.True);
+                Assert.That(Request("?page[size]=0").ReadQueryParameters(DefaultPageSize).FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(Request("?page[size]=-1").ReadQueryParameters(DefaultPageSize).IsError, Is.True);
+                Assert.That(Request("?page[size]=many").ReadQueryParameters(DefaultPageSize).IsError, Is.True);
+                Assert.That(Request("?page[after]=zzz").ReadQueryParameters(DefaultPageSize).IsError, Is.True);
+                Assert.That(Request("?page[before]=zzz").ReadQueryParameters(DefaultPageSize).IsError, Is.True);
             }
         }
 
