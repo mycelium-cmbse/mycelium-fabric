@@ -199,7 +199,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
                 }
             }
 
-            return ErrorOrFactory.From<IReadOnlyList<TData>>(data);
+            return data;
         }
 
         /// <summary>

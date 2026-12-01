@@ -42,6 +42,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
             /// The SQL condition, or <see cref="ErrorType.Validation"/> when the filter names a property, an operator or a value the columns do not support.
             /// </returns>
             /// <exception cref="ArgumentNullException">The filter, <paramref name="columns"/> or <paramref name="parameters"/> is <c>null</c>.</exception>
+            /// <exception cref="NotSupportedException">The filter is of a kind that has no SQL translation.</exception>
             /// <remarks>
             /// An inverse condition holds wherever the condition does not, including where the column is <c>NULL</c>.
             /// </remarks>
@@ -55,7 +56,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
                 {
                     PrimitiveSearchFilter primitive => TranslatePrimitive(primitive, columns, parameters),
                     CompositeSearchFilter composite => TranslateComposite(composite, columns, parameters),
-                    _ => throw new ArgumentException($"A {filter.GetType().Name} has no SQL translation.", nameof(filter))
+                    _ => throw new NotSupportedException($"A {filter.GetType().Name} has no SQL translation.")
                 };
             }
         }
@@ -162,9 +163,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         /// <returns>The SQL membership condition.</returns>
         private static string Contain(FilterColumn column, List<object> values, string parameterName, ICollection<NpgsqlParameter> parameters)
         {
-            Array array = column.Type == NpgsqlDbType.Uuid ? values.Cast<Guid>().ToArray() : values.Cast<string>().ToArray();
+            NpgsqlParameter parameter = column.Type == NpgsqlDbType.Uuid
+                ? new NpgsqlParameter<Guid[]>(parameterName, [.. values.Cast<Guid>()])
+                : new NpgsqlParameter<string[]>(parameterName, [.. values.Cast<string>()]);
 
-            parameters.Add(new NpgsqlParameter(parameterName, NpgsqlDbType.Array | column.Type) { Value = array });
+            parameters.Add(parameter);
 
             return $"{column.Sql} = ANY(@{parameterName})";
         }

@@ -178,7 +178,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var first = await this.context.CommitAsync(project.Id, [root.Id], RepositoryTestContext.Version(element));
             var second = await this.context.CommitAsync(project.Id, [first.Id], RepositoryTestContext.Version(element));
 
-            var versions = await this.context.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("identity", element.Id),
+            var versions = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("identity", element.Id),
                 new QueryParameters(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -215,6 +215,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         private Task<ErrorOr<DataVersion>> ReadAsync(Guid versionId) =>
-            this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, versionId, CancellationToken.None));
+            RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, versionId, CancellationToken.None));
     }
 }

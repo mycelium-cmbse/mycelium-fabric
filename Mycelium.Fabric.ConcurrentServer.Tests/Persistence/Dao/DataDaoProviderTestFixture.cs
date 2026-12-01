@@ -36,7 +36,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
             this.namespaceDao = new Mock<IElementDao>();
             this.elementDaoProvider = new Mock<IElementDaoProvider>(MockBehavior.Strict);
             this.elementDaoProvider.Setup(daoProvider => daoProvider.Resolve(ClassKind.Namespace)).Returns(this.namespaceDao.Object);
-            this.elementDaoProvider.Setup(daoProvider => daoProvider.Resolve(typeof(Namespace))).Returns(this.namespaceDao.Object);
+            this.elementDaoProvider.Setup(daoProvider => daoProvider.Resolve(It.Is<Type>(type => type == typeof(Namespace)))).Returns(this.namespaceDao.Object);
             this.elementDaoProvider.Setup(daoProvider => daoProvider.ClassKindsOf(typeof(IData))).Returns([ClassKind.Namespace]);
             this.elementDaoProvider.Setup(daoProvider => daoProvider.ClassKindsOf(typeof(ProjectUsage))).Returns([]);
 

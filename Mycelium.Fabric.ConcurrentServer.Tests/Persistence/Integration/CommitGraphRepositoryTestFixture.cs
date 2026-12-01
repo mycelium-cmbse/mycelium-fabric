@@ -92,9 +92,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadVersionedDataAsync()
         {
-            var atMerge = await this.context.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, this.merge.Id, CancellationToken.None));
-            var atRoot = await this.context.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, this.root.Id, CancellationToken.None));
-            var missing = await this.context.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, Guid.NewGuid(), CancellationToken.None));
+            var atMerge = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, this.merge.Id, CancellationToken.None));
+            var atRoot = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, this.root.Id, CancellationToken.None));
+            var missing = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadVersionedDataAsync(transaction, Guid.NewGuid(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
@@ -109,8 +109,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadAncestryAsync()
         {
-            var ancestry = await this.context.ReadAsync(transaction => this.repository.ReadAncestryAsync(transaction, this.merge.Id, CancellationToken.None));
-            var missing = await this.context.ReadAsync(transaction => this.repository.ReadAncestryAsync(transaction, Guid.NewGuid(), CancellationToken.None));
+            var ancestry = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAncestryAsync(transaction, this.merge.Id, CancellationToken.None));
+            var missing = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAncestryAsync(transaction, Guid.NewGuid(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
@@ -124,9 +124,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         {
             var (_, otherRoot, _) = await this.context.CreateProjectAsync();
 
-            var mergeBase = await this.context.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.left.Id, this.right.Id], CancellationToken.None));
-            var ancestor = await this.context.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.merge.Id, this.left.Id], CancellationToken.None));
-            var unrelated = await this.context.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.left.Id, otherRoot.Id], CancellationToken.None));
+            var mergeBase = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.left.Id, this.right.Id], CancellationToken.None));
+            var ancestor = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.merge.Id, this.left.Id], CancellationToken.None));
+            var unrelated = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadMergeBaseAsync(transaction, [this.left.Id, otherRoot.Id], CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
@@ -194,7 +194,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             ErrorOr<Branch> stale = default;
             ErrorOr<Branch> missing = default;
 
-            await this.context.WriteAsync(async transaction =>
+            await RepositoryTestContext.WriteAsync(async transaction =>
             {
                 moved = await this.repository.MoveHeadAsync(transaction, branch.Id, otherRoot.Id, next.Id, CancellationToken.None);
                 stale = await this.repository.MoveHeadAsync(transaction, branch.Id, otherRoot.Id, next.Id, CancellationToken.None);
@@ -211,10 +211,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         private Task<ErrorOr<PagedResult<DataVersion>>> ReadChangeAsync(Guid commitId, ChangeType[] changeTypes, QueryParameters queryParameters) =>
-            this.context.ReadAsync(transaction => this.repository.ReadChangeAsync(transaction, commitId, changeTypes, queryParameters, CancellationToken.None));
+            RepositoryTestContext.ReadAsync(transaction => this.repository.ReadChangeAsync(transaction, commitId, changeTypes, queryParameters, CancellationToken.None));
 
         private Task<ErrorOr<PagedResult<DataDifference>>> ReadDifferencesAsync(Guid baseCommitId, Guid compareCommitId, ChangeType[] changeTypes) =>
-            this.context.ReadAsync(transaction => this.repository.ReadDifferencesAsync(transaction, baseCommitId, compareCommitId, changeTypes, new QueryParameters(),
+            RepositoryTestContext.ReadAsync(transaction => this.repository.ReadDifferencesAsync(transaction, baseCommitId, compareCommitId, changeTypes, new QueryParameters(),
                 CancellationToken.None));
     }
 }

@@ -110,13 +110,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadByIdAsync()
         {
-            var element = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<IElement>(transaction, this.commit.Id, this.client.Id,
+            var element = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<IElement>(transaction, this.commit.Id, this.client.Id,
                 CancellationToken.None));
-            var usageRead = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<ProjectUsage>(transaction, this.commit.Id, this.usage.Id,
+            var usageRead = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<ProjectUsage>(transaction, this.commit.Id, this.usage.Id,
                 CancellationToken.None));
-            var wrongType = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<ProjectUsage>(transaction, this.commit.Id, this.client.Id,
+            var wrongType = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<ProjectUsage>(transaction, this.commit.Id, this.client.Id,
                 CancellationToken.None));
-            var unknownCommit = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<IData>(transaction, Guid.NewGuid(), this.client.Id,
+            var unknownCommit = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<IData>(transaction, Guid.NewGuid(), this.client.Id,
                 CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -138,13 +138,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 RepositoryTestContext.Version(new Namespace { Id = element.Id, ElementId = element.ElementId, DeclaredName = "second" }));
             var deleted = await this.context.CommitAsync(versionedProject.Id, [renamed.Id], RepositoryTestContext.Deletion(element.Id));
 
-            var atCreation = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, created.Id, element.Id,
+            var atCreation = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, created.Id, element.Id,
                 CancellationToken.None));
-            var atRenaming = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, renamed.Id, element.Id,
+            var atRenaming = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, renamed.Id, element.Id,
                 CancellationToken.None));
-            var atDeletion = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, deleted.Id, element.Id,
+            var atDeletion = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync<Namespace>(transaction, deleted.Id, element.Id,
                 CancellationToken.None));
-            var allAtDeletion = await this.context.ReadAsync(transaction => this.repository.ReadAsync<IElement>(transaction, deleted.Id, new QueryParameters(),
+            var allAtDeletion = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAsync<IElement>(transaction, deleted.Id, new QueryParameters(),
                 CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -159,11 +159,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadByIdsAsync()
         {
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdsAsync<IData>(transaction, this.commit.Id,
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdsAsync<IData>(transaction, this.commit.Id,
                 [this.client.Id, this.usage.Id, this.client.Id, Guid.NewGuid()], CancellationToken.None));
-            var elements = await this.context.ReadAsync(transaction => this.repository.ReadByIdsAsync<IElement>(transaction, this.commit.Id,
+            var elements = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdsAsync<IElement>(transaction, this.commit.Id,
                 [this.client.Id, this.usage.Id], CancellationToken.None));
-            var unknownCommit = await this.context.ReadAsync(transaction => this.repository.ReadByIdsAsync<IData>(transaction, Guid.NewGuid(), [this.client.Id],
+            var unknownCommit = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdsAsync<IData>(transaction, Guid.NewGuid(), [this.client.Id],
                 CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -196,7 +196,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadRootElementsAsync()
         {
-            var roots = await this.context.ReadAsync(transaction => this.repository.ReadRootElementsAsync(transaction, this.commit.Id, new QueryParameters(),
+            var roots = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadRootElementsAsync(transaction, this.commit.Id, new QueryParameters(),
                 CancellationToken.None));
 
             Assert.That(roots.Value.Records.Select(element => element.Id),
@@ -225,9 +225,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadExternalRelationshipsByElementAsync()
         {
-            var relationships = await this.context.ReadAsync(transaction => this.repository.ReadExternalRelationshipsByElementAsync(transaction, this.commit.Id,
+            var relationships = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadExternalRelationshipsByElementAsync(transaction, this.commit.Id,
                 this.supplier.Id, new QueryParameters(), CancellationToken.None));
-            var none = await this.context.ReadAsync(transaction => this.repository.ReadExternalRelationshipsByElementAsync(transaction, this.commit.Id,
+            var none = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadExternalRelationshipsByElementAsync(transaction, this.commit.Id,
                 this.client.Id, new QueryParameters(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -240,11 +240,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReadDependentDataClosureAsync()
         {
-            var closure = await this.context.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, this.commit.Id, [this.supplier.Id],
+            var closure = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, this.commit.Id, [this.supplier.Id],
                 CancellationToken.None));
-            var none = await this.context.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, this.commit.Id, [this.client.Id],
+            var none = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, this.commit.Id, [this.client.Id],
                 CancellationToken.None));
-            var unknownCommit = await this.context.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, Guid.NewGuid(), [this.client.Id],
+            var unknownCommit = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadDependentDataClosureAsync(transaction, Guid.NewGuid(), [this.client.Id],
                 CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -272,7 +272,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             do
             {
-                page = (await this.context.ReadAsync(transaction => this.repository.ReadAsync<TData>(transaction, this.commit.Id, queryParameters, CancellationToken.None))).Value;
+                page = (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAsync<TData>(transaction, this.commit.Id, queryParameters, CancellationToken.None))).Value;
                 data.AddRange(page.Records);
                 queryParameters = new QueryParameters { PageSize = 2, PageAfter = page.Next };
             }
@@ -282,7 +282,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         private async Task<IReadOnlyList<IRelationship>> ReadRelationshipsAsync(Guid elementId, Direction direction) =>
-            (await this.context.ReadAsync(transaction => this.repository.ReadRelationshipsAsync(transaction, this.commit.Id, elementId, direction, new QueryParameters(),
+            (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadRelationshipsAsync(transaction, this.commit.Id, elementId, direction, new QueryParameters(),
                 CancellationToken.None))).Value.Records;
     }
 }

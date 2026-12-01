@@ -128,7 +128,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
         {
             var read = await this.ReadAsync(transaction, projectId, versionIds, cancellationToken);
 
-            return read.IsError ? read.Errors : ErrorOrFactory.From<IReadOnlyList<IData>>(read.Value);
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
+            IData[] data = [.. read.Value];
+
+            return data;
         }
 
         /// <summary>

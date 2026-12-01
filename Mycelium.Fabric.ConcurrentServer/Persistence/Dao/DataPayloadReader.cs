@@ -83,7 +83,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
                 }
             }
 
-            return ErrorOrFactory.From<IReadOnlyDictionary<Guid, IData>>(payloads);
+            return payloads;
         }
     }
 }

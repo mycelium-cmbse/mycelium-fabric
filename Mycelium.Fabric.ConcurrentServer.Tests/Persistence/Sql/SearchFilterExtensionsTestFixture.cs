@@ -26,6 +26,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
     [TestFixture]
     public class SearchFilterExtensionsTestFixture
     {
+        private static readonly string[] Names = ["a", "b"];
+
         private static readonly Guid ProjectId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
         private static readonly Dictionary<string, FilterColumn> Columns = new()
@@ -56,8 +58,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
                 Assert.That(composite.Value,
                     Is.EqualTo("(branch.project_id = @filter_0 AND (branch.name = @filter_1 OR (branch.name = ANY(@filter_2)) IS NOT TRUE))"));
                 Assert.That(parameters[0].Value, Is.EqualTo(ProjectId));
-                Assert.That(parameters[2].NpgsqlDbType, Is.EqualTo(NpgsqlDbType.Array | NpgsqlDbType.Text));
-                Assert.That(parameters[2].Value, Is.EqualTo(new[] { "a", "b" }));
+                Assert.That(parameters[2], Is.TypeOf<NpgsqlParameter<string[]>>().With.Property(nameof(NpgsqlParameter<string[]>.TypedValue)).EqualTo(Names));
                 Assert.That(textParameters[0].Value, Is.EqualTo(ProjectId));
                 Assert.That(parsedIdentifier.Value, Is.EqualTo("branch.project_id = @filter_0"));
                 Assert.That(unnamed.Value, Is.EqualTo("branch.name IS NULL"));

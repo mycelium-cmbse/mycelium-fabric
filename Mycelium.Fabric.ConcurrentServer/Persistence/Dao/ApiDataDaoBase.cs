@@ -62,9 +62,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
 
             if (versionIds.Count == 0)
             {
-                IReadOnlyList<TData> none = [];
+                TData[] none = [];
 
-                return ErrorOrFactory.From(none);
+                return none;
             }
 
             List<NpgsqlParameter> parameters = [.. this.CreateKindParameters(projectId), CreateIdentifiersParameter("version_ids", versionIds)];

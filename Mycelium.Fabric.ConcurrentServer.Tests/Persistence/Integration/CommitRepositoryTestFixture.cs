@@ -53,7 +53,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var element = RepositoryTestContext.CreateNamespace("package");
             var merge = await this.context.CommitAsync(project.Id, [right.Id, left.Id], RepositoryTestContext.Version(element));
 
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, merge.Id, CancellationToken.None));
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, merge.Id, CancellationToken.None));
 
             await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
 
@@ -75,7 +75,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var next = await this.context.CommitAsync(project.Id, [root.Id]);
             await this.context.CreateProjectAsync();
 
-            var commits = await this.context.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("owningProject", project.Id),
+            var commits = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("owningProject", project.Id),
                 new QueryParameters(), CancellationToken.None));
 
             Assert.That(commits.Value.Records.Select(commit => commit.Id), Is.EqualTo([root.Id, next.Id]));

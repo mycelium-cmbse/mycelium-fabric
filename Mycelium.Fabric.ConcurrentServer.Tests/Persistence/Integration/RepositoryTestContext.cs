@@ -55,9 +55,27 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
         public static Namespace CreateNamespace(string name) => new() { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = name };
 
+        public static DataVersion Deletion(Guid identityId) => new() { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = identityId } };
+
+        public static async Task<T> ReadAsync<T>(Func<ISqlTransaction, Task<T>> read)
+        {
+            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadOnly);
+
+            return await read(transaction);
+        }
+
         public static DataVersion Version(IData payload) => new() { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = payload.Id }, Payload = payload };
 
-        public static DataVersion Deletion(Guid identityId) => new() { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = identityId } };
+
+        public static async Task WriteAsync(Func<ISqlTransaction, Task> write)
+        {
+            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+
+            await write(transaction);
+
+            var committed = await transaction.CommitAsync(CancellationToken.None);
+            Assert.That(committed.IsError, Is.False, () => committed.FirstError.Description);
+        }
 
         public T Get<T>() => this.scope.ServiceProvider.GetRequiredService<T>();
 
@@ -78,7 +96,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var branch = new Branch { Id = Guid.NewGuid(), Name = "main", OwningProject = project.Id, Head = root.Id, Created = this.NextCreated() };
             project.DefaultBranch = branch.Id;
 
-            await this.WriteAsync(async transaction =>
+            await WriteAsync(async transaction =>
             {
                 await this.Get<IProjectRepository>().CreateAsync(transaction, project, CancellationToken.None);
                 await this.Get<ICommitRepository>().CreateAsync(transaction, root, CancellationToken.None);
@@ -100,7 +118,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Change = [.. versions.Select(version => version.Id)]
             };
 
-            await this.WriteAsync(async transaction =>
+            await WriteAsync(async transaction =>
             {
                 var created = await this.Get<ICommitRepository>().CreateAsync(transaction, commit, CancellationToken.None);
                 Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
@@ -115,23 +133,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             });
 
             return commit;
-        }
-
-        public async Task WriteAsync(Func<ISqlTransaction, Task> write)
-        {
-            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
-
-            await write(transaction);
-
-            var committed = await transaction.CommitAsync(CancellationToken.None);
-            Assert.That(committed.IsError, Is.False, () => committed.FirstError.Description);
-        }
-
-        public async Task<T> ReadAsync<T>(Func<ISqlTransaction, Task<T>> read)
-        {
-            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadOnly);
-
-            return await read(transaction);
         }
 
         public async ValueTask DisposeAsync()

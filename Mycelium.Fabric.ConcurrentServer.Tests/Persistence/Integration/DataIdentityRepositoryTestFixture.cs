@@ -51,8 +51,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var first = await this.context.CommitAsync(project.Id, [root.Id], created);
             await this.context.CommitAsync(project.Id, [first.Id], deleted);
 
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, element.Id, CancellationToken.None));
-            var missing = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, Guid.NewGuid(), CancellationToken.None));
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, element.Id, CancellationToken.None));
+            var missing = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, Guid.NewGuid(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {

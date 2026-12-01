@@ -216,7 +216,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
                 return payloads.Errors;
             }
 
-            return ErrorOrFactory.From<IReadOnlyList<DataVersion>>(
+            DataVersion[] versions =
             [
                 .. rows.Value.Select(row => new DataVersion
                 {
@@ -225,7 +225,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
                     Identity = new DataIdentity { Id = row.Version.IdentityId },
                     Payload = payloads.Value.GetValueOrDefault(row.Version.VersionId)
                 })
-            ]);
+            ];
+
+            return versions;
         }
     }
 }

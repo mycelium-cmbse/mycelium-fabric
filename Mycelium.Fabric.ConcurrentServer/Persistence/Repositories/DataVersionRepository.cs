@@ -261,7 +261,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Repositories
                 record.Payload = record.Payload == null ? null : payloads.Value.GetValueOrDefault(record.Id);
             }
 
-            return ErrorOrFactory.From(records);
+            DataVersion[] completed = [.. records];
+
+            return completed;
         }
 
         /// <summary>

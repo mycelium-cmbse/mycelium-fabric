@@ -151,7 +151,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         {
             var (project, _, branch) = await this.context.CreateProjectAsync();
 
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
@@ -169,8 +169,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         {
             var (project, _, _) = await this.context.CreateProjectAsync();
 
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
-            var missing = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, Guid.NewGuid(), CancellationToken.None));
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
+            var missing = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, Guid.NewGuid(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
@@ -197,7 +197,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             do
             {
-                page = (await this.context.ReadAsync(transaction => this.repository.ReadAsync(transaction, queryParameters, CancellationToken.None))).Value;
+                page = (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAsync(transaction, queryParameters, CancellationToken.None))).Value;
                 forward.AddRange(page.Records.Select(record => record.Id));
                 queryParameters = new QueryParameters { PageSize = 2, PageAfter = page.Next };
             }
@@ -209,14 +209,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             while (previous.HasValue)
             {
                 var before = previous;
-                var earlier = (await this.context.ReadAsync(transaction => this.repository.ReadAsync(transaction, new QueryParameters { PageSize = 2, PageBefore = before },
+                var earlier = (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAsync(transaction, new QueryParameters { PageSize = 2, PageBefore = before },
                     CancellationToken.None))).Value;
 
                 backward.InsertRange(0, earlier.Records.Select(record => record.Id));
                 previous = earlier.Previous;
             }
 
-            var invalid = await this.context.ReadAsync(transaction => this.repository.ReadAsync(transaction, new QueryParameters { PageAfter = new Page("not a cursor") },
+            var invalid = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadAsync(transaction, new QueryParameters { PageAfter = new Page("not a cursor") },
                 CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -233,14 +233,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         {
             var (project, _, _) = await this.context.CreateProjectAsync();
 
-            var byName = await this.context.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("name", project.Name),
+            var byName = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, SearchFilter.EqualTo("name", project.Name),
                 new QueryParameters(), CancellationToken.None));
-            var notNamed = await this.context.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction,
+            var notNamed = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction,
                 SearchFilter.And(SearchFilter.EqualTo("id", project.Id), SearchFilter.EqualTo("name", project.Name).Negate()), new QueryParameters(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.context.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, null, new QueryParameters(), CancellationToken.None)),
+                Assert.That(() => RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByFilterAsync(transaction, null, new QueryParameters(), CancellationToken.None)),
                     Throws.TypeOf<ArgumentNullException>());
                 Assert.That(byName.Value.Records.Select(record => record.Id), Is.EqualTo([project.Id]));
                 Assert.That(notNamed.Value.Records, Is.Empty);
@@ -253,18 +253,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var (project, root, _) = await this.context.CreateProjectAsync();
             var otherBranch = new Branch { Id = Guid.NewGuid(), Name = "other", OwningProject = project.Id, Head = root.Id, Created = this.context.NextCreated() };
 
-            await this.context.WriteAsync(transaction => this.context.Get<IBranchRepository>().CreateAsync(transaction, otherBranch, CancellationToken.None));
+            await RepositoryTestContext.WriteAsync(transaction => this.context.Get<IBranchRepository>().CreateAsync(transaction, otherBranch, CancellationToken.None));
 
             project.Name = "renamed";
             project.DefaultBranch = otherBranch.Id;
 
             ErrorOr<Project> updated = default;
-            await this.context.WriteAsync(async transaction => updated = await this.repository.UpdateAsync(transaction, project, CancellationToken.None));
+            await RepositoryTestContext.WriteAsync(async transaction => updated = await this.repository.UpdateAsync(transaction, project, CancellationToken.None));
 
-            var read = await this.context.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
+            var read = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, project.Id, CancellationToken.None));
 
             ErrorOr<Project> missing = default;
-            await this.context.WriteAsync(async transaction =>
+            await RepositoryTestContext.WriteAsync(async transaction =>
                 missing = await this.repository.UpdateAsync(transaction, new Project { Id = Guid.NewGuid() }, CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
@@ -283,10 +283,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             await this.context.CommitAsync(project.Id, [root.Id], RepositoryTestContext.Version(RepositoryTestContext.CreateNamespace("package")));
 
             ErrorOr<Deleted> deleted = default;
-            await this.context.WriteAsync(async transaction => deleted = await this.repository.DeleteAsync(transaction, project.Id, CancellationToken.None));
+            await RepositoryTestContext.WriteAsync(async transaction => deleted = await this.repository.DeleteAsync(transaction, project.Id, CancellationToken.None));
 
             ErrorOr<Deleted> missing = default;
-            await this.context.WriteAsync(async transaction => missing = await this.repository.DeleteAsync(transaction, project.Id, CancellationToken.None));
+            await RepositoryTestContext.WriteAsync(async transaction => missing = await this.repository.DeleteAsync(transaction, project.Id, CancellationToken.None));
 
             var (usedProject, usedRoot, _) = await this.context.CreateProjectAsync();
             var (usingProject, usingRoot, _) = await this.context.CreateProjectAsync();
@@ -294,10 +294,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 RepositoryTestContext.Version(new ProjectUsage { Id = Guid.NewGuid(), UsedProject = usedProject.Id, UsedProjectCommit = usedRoot.Id }));
 
             ErrorOr<Deleted> used = default;
-            await this.context.WriteAsync(async transaction => used = await this.repository.DeleteAsync(transaction, usedProject.Id, CancellationToken.None));
+            await RepositoryTestContext.WriteAsync(async transaction => used = await this.repository.DeleteAsync(transaction, usedProject.Id, CancellationToken.None));
 
             ErrorOr<Deleted> released = default;
-            await this.context.WriteAsync(async transaction =>
+            await RepositoryTestContext.WriteAsync(async transaction =>
             {
                 await this.repository.DeleteAsync(transaction, usingProject.Id, CancellationToken.None);
                 released = await this.repository.DeleteAsync(transaction, usedProject.Id, CancellationToken.None);
