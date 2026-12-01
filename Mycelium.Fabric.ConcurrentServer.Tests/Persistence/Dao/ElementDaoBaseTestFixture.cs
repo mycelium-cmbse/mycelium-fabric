@@ -36,7 +36,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
     [TestFixture]
     public class ElementDaoBaseTestFixture
     {
-        private static readonly byte[] SerializedPayloads = Encoding.UTF8.GetBytes("[{\"@type\":\"Membership\"}]");
+        private static readonly byte[] SerializedPayload = Encoding.UTF8.GetBytes("{\"@type\":\"Membership\"}");
 
         private Mock<ISerializer> serializer;
 
@@ -55,10 +55,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
 
             this.serializer = new Mock<ISerializer>();
 
-            this.serializer.Setup(serializer => serializer.SerializeAsync(It.IsAny<IEnumerable<IIdentified>>(), SerializationModeKind.JSON, false, It.IsAny<Stream>(),
+            this.serializer.Setup(serializer => serializer.SerializeAsync(It.IsAny<IIdentified>(), SerializationModeKind.JSON, false, It.IsAny<Stream>(),
                     It.IsAny<JsonWriterOptions>(), It.IsAny<CancellationToken>()))
-                .Callback<IEnumerable<IIdentified>, SerializationModeKind, bool, Stream, JsonWriterOptions, CancellationToken>((_, _, _, stream, _, _) =>
-                    stream.Write(SerializedPayloads))
+                .Callback<IIdentified, SerializationModeKind, bool, Stream, JsonWriterOptions, CancellationToken>((_, _, _, stream, _, _) =>
+                    stream.Write(SerializedPayload))
                 .Returns(Task.CompletedTask);
 
             this.deSerializer = new Mock<IDeSerializer>();
@@ -182,14 +182,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Dao
                 Assert.That(payloadParameters["identity_ids"], Is.EqualTo([membership.Id]));
                 Assert.That(payloadParameters["commit_ids"], Is.EqualTo([commitId]));
                 Assert.That(payloadParameters["class_kind"], Is.EqualTo((short)ClassKind.Membership));
-                Assert.That(((ReadOnlyMemory<byte>)payloadParameters["payloads"]).ToArray(), Is.EqualTo(SerializedPayloads));
+                Assert.That(Encoding.UTF8.GetString(((ReadOnlyMemory<byte>)payloadParameters["payloads"]).ToArray()), Is.EqualTo("[{\"@type\":\"Membership\"}]"));
                 Assert.That(statements[1].Sql, Does.Contain("tombstone"));
                 Assert.That(tombstoneParameters["version_ids"], Is.EqualTo([deleted.Id]));
                 Assert.That(tombstoneParameters["identity_ids"], Is.EqualTo([deleted.Identity.Id]));
                 Assert.That(tombstoneParameters, Does.Not.ContainKey("payloads"));
             }
 
-            this.serializer.Verify(serializer => serializer.SerializeAsync(It.Is<IEnumerable<IIdentified>>(payloads => payloads.Single() == membership),
+            this.serializer.Verify(serializer => serializer.SerializeAsync(It.Is<IIdentified>(payload => payload == membership),
                 SerializationModeKind.JSON, false, It.IsAny<Stream>(), It.IsAny<JsonWriterOptions>(), It.IsAny<CancellationToken>()), Times.Once);
 
             this.transaction.Setup(sqlTransaction => sqlTransaction.ExecuteNonQueryAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<DbParameter>>(),

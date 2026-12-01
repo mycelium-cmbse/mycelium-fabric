@@ -79,7 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
         private ISerializer Serializer { get; }
 
         /// <summary>
-        /// Reads, in one query, the live versions of elements of the metaclass with any of the given identifiers.
+        /// Reads, in batches of <see cref="PayloadBatching.MaxVersionCount"/>, the live versions of elements of the metaclass with any of the given identifiers.
         /// </summary>
         /// <param name="transaction">The <see cref="ISqlTransaction"/> the operation takes part in.</param>
         /// <param name="projectId">The identifier of the project the versions belong to.</param>
@@ -95,23 +95,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
             ArgumentNullException.ThrowIfNull(transaction);
             ArgumentNullException.ThrowIfNull(versionIds);
 
-            if (versionIds.Count == 0)
+            List<TElement> elements = [];
+
+            foreach (var batch in versionIds.Chunk(PayloadBatching.MaxVersionCount))
             {
-                TElement[] none = [];
+                List<NpgsqlParameter> parameters = [.. this.CreateKindParameters(projectId), CreateIdentifiersParameter("version_ids", batch)];
 
-                return none;
+                var documents = await transaction.ExecuteReaderAsync(this.ReadSql, parameters, ReadDocument, cancellationToken);
+
+                if (documents.IsError)
+                {
+                    return documents.Errors;
+                }
+
+                elements.AddRange(documents.Value.SelectMany(this.DeSerialize));
             }
-
-            List<NpgsqlParameter> parameters = [.. this.CreateKindParameters(projectId), CreateIdentifiersParameter("version_ids", versionIds)];
-
-            var documents = await transaction.ExecuteReaderAsync(this.ReadSql, parameters, ReadDocument, cancellationToken);
-
-            if (documents.IsError)
-            {
-                return documents.Errors;
-            }
-
-            TElement[] elements = [.. documents.Value.SelectMany(this.DeSerialize)];
 
             return elements;
         }
@@ -143,7 +141,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
         }
 
         /// <summary>
-        /// Writes, in one statement, versions of elements of the metaclass that carry a payload.
+        /// Writes versions of elements of the metaclass that carry a payload, in the batches <see cref="PayloadBatching"/> bounds.
         /// </summary>
         /// <param name="transaction">The <see cref="ISqlTransaction"/> the operation takes part in.</param>
         /// <param name="projectId">The identifier of the project the versions belong to.</param>
@@ -153,17 +151,47 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Dao
         protected override async Task<ErrorOr<Success>> WritePayloadsAsync(ISqlTransaction transaction, Guid projectId, IReadOnlyCollection<DataVersion> versions,
             CancellationToken cancellationToken)
         {
-            await using var payloads = new MemoryStream();
+            List<DataVersion> orderedVersions = [.. versions];
+            List<byte[]> payloads = [];
 
-            await this.Serializer.SerializeAsync(versions.Select(version => version.Payload), SerializationModeKind.JSON, false, payloads, PayloadWriterOptions,
-                cancellationToken);
+            foreach (var version in orderedVersions)
+            {
+                await using var payload = new MemoryStream();
+                await this.Serializer.SerializeAsync(version.Payload, SerializationModeKind.JSON, false, payload, PayloadWriterOptions, cancellationToken);
+                payloads.Add(payload.ToArray());
+            }
 
-            var parameters = this.CreateVersionParameters(projectId, versions);
-            parameters.Add(CreateParameter("payloads", NpgsqlDbType.Jsonb, new ReadOnlyMemory<byte>(payloads.GetBuffer(), 0, (int)payloads.Length)));
+            foreach (var batch in PayloadBatching.Split([.. payloads.Select(payload => payload.Length)], PayloadBatching.MaxVersionCount, PayloadBatching.MaxPayloadBytes))
+            {
+                var (offset, length) = batch.GetOffsetAndLength(orderedVersions.Count);
 
-            var written = await transaction.ExecuteNonQueryAsync(this.WriteSql, parameters, cancellationToken);
+                await using var array = new MemoryStream();
+                array.WriteByte((byte)'[');
 
-            return written.IsError ? written.Errors : Result.Success;
+                for (var position = offset; position < offset + length; position++)
+                {
+                    if (position > offset)
+                    {
+                        array.WriteByte((byte)',');
+                    }
+
+                    array.Write(payloads[position]);
+                }
+
+                array.WriteByte((byte)']');
+
+                var parameters = this.CreateVersionParameters(projectId, orderedVersions.GetRange(offset, length));
+                parameters.Add(CreateParameter("payloads", NpgsqlDbType.Jsonb, new ReadOnlyMemory<byte>(array.GetBuffer(), 0, (int)array.Length)));
+
+                var written = await transaction.ExecuteNonQueryAsync(this.WriteSql, parameters, cancellationToken);
+
+                if (written.IsError)
+                {
+                    return written.Errors;
+                }
+            }
+
+            return Result.Success;
         }
 
         /// <summary>
