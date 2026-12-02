@@ -30,6 +30,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Rules
     public class DependencyEndRule : IElementRule<IDependency>
     {
         /// <summary>
+        /// Gets the <see cref="RulePhase"/> the rule runs in.
+        /// </summary>
+        public RulePhase Phase => RulePhase.Reference;
+
+        /// <summary>
         /// Validates the clients and suppliers of a dependency that a change creates or updates.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>

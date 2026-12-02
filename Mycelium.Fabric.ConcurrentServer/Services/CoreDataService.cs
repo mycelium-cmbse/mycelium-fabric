@@ -39,31 +39,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             ArgumentNullException.ThrowIfNull(rules);
             ArgumentNullException.ThrowIfNull(effects);
 
-            this.Rules = [.. rules.OfType<IElementRule<TElement>>()];
-            this.Effects = [.. effects.OfType<IElementEffect<TElement>>()];
+            this.Rules = rules.OfType<IElementRule<TElement>>().ToLookup(rule => rule.Phase);
+            this.Effects = effects.OfType<IElementEffect<TElement>>().ToLookup(effect => effect.Phase);
         }
 
         /// <summary>
-        /// Gets the <see cref="IElementEffect{TElement}"/>s that apply to <typeparamref name="TElement"/>, in the order they are registered.
+        /// Gets the <see cref="IElementEffect{TElement}"/>s that apply to <typeparamref name="TElement"/> by phase, in the order they are registered.
         /// </summary>
-        private IReadOnlyList<IElementEffect<TElement>> Effects { get; }
+        private ILookup<EffectPhase, IElementEffect<TElement>> Effects { get; }
 
         /// <summary>
-        /// Gets the <see cref="IElementRule{TElement}"/>s that apply to <typeparamref name="TElement"/>, in the order they are registered.
+        /// Gets the <see cref="IElementRule{TElement}"/>s that apply to <typeparamref name="TElement"/> by phase, in the order they are registered.
         /// </summary>
-        private IReadOnlyList<IElementRule<TElement>> Rules { get; }
+        private ILookup<RulePhase, IElementRule<TElement>> Rules { get; }
 
         /// <summary>
-        /// Computes the versions that a change of an element entails, with every effect that applies to it.
+        /// Computes the versions that a change of an element entails, with every effect of a phase that applies to it.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>
         /// <param name="element">The element, as it stands before the change when the change deletes it.</param>
         /// <param name="changeType">The <see cref="ChangeType"/> of the element in the change.</param>
+        /// <param name="phase">The <see cref="EffectPhase"/> whose effects are computed.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions of every effect together, or the errors of every effect together.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="element"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="element"/> is not a <typeparamref name="TElement"/>.</exception>
-        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IElement element, ChangeType changeType,
+        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IElement element, ChangeType changeType, EffectPhase phase,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(context);
@@ -72,7 +73,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             List<DataVersion> versions = [];
             List<Error> errors = [];
 
-            foreach (var effect in this.Effects)
+            foreach (var effect in this.Effects[phase])
             {
                 var outcome = await effect.ComputeAsync(context, handled, changeType, cancellationToken);
 
@@ -90,22 +91,23 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         }
 
         /// <summary>
-        /// Validates an element that a change creates or updates, with every rule that applies to it.
+        /// Validates an element that a change creates or updates, with every rule of a phase that applies to it.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>
         /// <param name="element">The element.</param>
+        /// <param name="phase">The <see cref="RulePhase"/> whose rules run.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>Success, or the errors of every rule together.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="element"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="element"/> is not a <typeparamref name="TElement"/>.</exception>
-        public async Task<ErrorOr<Success>> ValidateAsync(IChangeContext context, IElement element, CancellationToken cancellationToken)
+        public async Task<ErrorOr<Success>> ValidateAsync(IChangeContext context, IElement element, RulePhase phase, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(context);
 
             var handled = AsHandled(element);
             List<Error> errors = [];
 
-            foreach (var rule in this.Rules)
+            foreach (var rule in this.Rules[phase])
             {
                 var outcome = await rule.ValidateAsync(context, handled, cancellationToken);
 

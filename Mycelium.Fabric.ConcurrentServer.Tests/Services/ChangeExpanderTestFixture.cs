@@ -57,13 +57,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
         {
             this.partUsageService = new Mock<ICoreDataService>(MockBehavior.Strict);
 
-            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             this.dependencyService = new Mock<ICoreDataService>(MockBehavior.Strict);
 
-            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
@@ -101,11 +101,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => changeExpander.ComputeEffectsAsync(null, [], CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => changeExpander.ComputeEffectsAsync(this.context.Object, null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => changeExpander.ComputeEffectsAsync(null, [], EffectPhase.Deletion, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => changeExpander.ComputeEffectsAsync(this.context.Object, null, EffectPhase.Deletion, CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
             }
 
-            Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, [], CancellationToken.None)).Value, Is.Empty);
+            Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, [], EffectPhase.Deletion, CancellationToken.None)).Value, Is.Empty);
 
             var created = new PartUsage { Id = CreatedId };
             var updated = new PartUsage { Id = UpdatedId };
@@ -120,49 +121,55 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, versions, CancellationToken.None)).Value, Is.Empty);
+                Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Update, CancellationToken.None)).Value, Is.Empty);
                 Assert.That(this.logger.Collector.Count, Is.Zero);
             }
 
-            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, created, ChangeType.CREATED, It.IsAny<CancellationToken>()), Times.Once);
-            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, updated, ChangeType.UPDATED, It.IsAny<CancellationToken>()), Times.Once);
-            this.dependencyService.Verify(service => service.ComputeEffectsAsync(this.context.Object, this.deleted, ChangeType.DELETED, It.IsAny<CancellationToken>()), Times.Once);
+            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, created, ChangeType.CREATED, EffectPhase.Update,
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, updated, ChangeType.UPDATED, EffectPhase.Update,
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            this.dependencyService.Verify(service => service.ComputeEffectsAsync(this.context.Object, this.deleted, ChangeType.DELETED, EffectPhase.Update,
+                It.IsAny<CancellationToken>()), Times.Once);
+
             this.serviceProvider.Verify(provider => provider.Resolve(It.IsAny<Type>()), Times.Exactly(3));
 
             var partUsageEffect = new DataVersion { Id = Guid.NewGuid() };
             var dependencyEffect = new DataVersion { Id = Guid.NewGuid() };
 
-            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([partUsageEffect]));
 
-            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([dependencyEffect]));
 
-            var expanded = await changeExpander.ComputeEffectsAsync(this.context.Object, versions, CancellationToken.None);
+            var expanded = await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Deletion, CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(expanded.Value, Is.EqualTo([partUsageEffect, partUsageEffect, dependencyEffect]));
                 Assert.That(this.logger.LatestRecord.Level, Is.EqualTo(LogLevel.Debug));
-                Assert.That(this.logger.LatestRecord.Message, Is.EqualTo("The effects of 4 versions add 3 versions to the change, with 0 errors"));
+                Assert.That(this.logger.LatestRecord.Message, Is.EqualTo("The Deletion effects of 4 versions add 3 versions to the change, with 0 errors"));
             }
 
-            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.partUsageService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("partUsage.effect"));
 
-            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+            this.dependencyService.Setup(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<EffectPhase>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("dependency.effect"));
 
-            var failed = await changeExpander.ComputeEffectsAsync(this.context.Object, versions, CancellationToken.None);
+            var failed = await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Deletion, CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(failed.Errors, Is.EqualTo([Error.Validation("partUsage.effect"), Error.Validation("partUsage.effect"), Error.Validation("dependency.effect")]));
-                Assert.That(this.logger.LatestRecord.Message, Is.EqualTo("The effects of 4 versions add 0 versions to the change, with 3 errors"));
+                Assert.That(this.logger.LatestRecord.Message, Is.EqualTo("The Deletion effects of 4 versions add 0 versions to the change, with 3 errors"));
                 Assert.That(this.logger.Collector.Count, Is.EqualTo(2));
             }
         }

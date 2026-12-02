@@ -24,6 +24,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
 
     using Moq;
 
+    using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;

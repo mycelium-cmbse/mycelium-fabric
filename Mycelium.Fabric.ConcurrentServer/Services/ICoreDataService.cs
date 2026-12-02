@@ -29,22 +29,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     public interface ICoreDataService
     {
         /// <summary>
-        /// Computes the versions that a change of an element entails.
+        /// Computes the versions that a change of an element entails in one phase.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>
         /// <param name="element">The element, as it stands before the change when the change deletes it.</param>
         /// <param name="changeType">The <see cref="ChangeType"/> of the element in the change.</param>
+        /// <param name="phase">The <see cref="EffectPhase"/> whose effects are computed.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions to add to the change, or every error the effects found.</returns>
-        Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IElement element, ChangeType changeType, CancellationToken cancellationToken);
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IElement element, ChangeType changeType, EffectPhase phase,
+            CancellationToken cancellationToken);
 
         /// <summary>
-        /// Validates an element that a change creates or updates.
+        /// Validates an element that a change creates or updates with the rules of one phase.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>
         /// <param name="element">The element, of the data type the service was resolved for.</param>
+        /// <param name="phase">The <see cref="RulePhase"/> whose rules run.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>Success, or every error the element carries.</returns>
-        Task<ErrorOr<Success>> ValidateAsync(IChangeContext context, IElement element, CancellationToken cancellationToken);
+        Task<ErrorOr<Success>> ValidateAsync(IChangeContext context, IElement element, RulePhase phase, CancellationToken cancellationToken);
     }
 }

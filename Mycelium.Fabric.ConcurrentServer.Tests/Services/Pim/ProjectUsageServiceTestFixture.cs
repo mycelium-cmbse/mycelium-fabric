@@ -218,7 +218,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             var changeExpander = new Mock<IChangeExpander>(MockBehavior.Strict);
 
-            changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             var versioningLogger = new Mock<ILogger<ProjectDataVersioningService>>();
