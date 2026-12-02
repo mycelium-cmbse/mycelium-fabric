@@ -33,6 +33,9 @@ namespace Mycelium.Fabric.Agent.Modules
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
 
+    using ModelContextProtocol;
+    using ModelContextProtocol.Extensions.Apps;
+
     using Mycelium.Fabric.Agent.Hypha;
 
     /// <summary>
@@ -41,6 +44,17 @@ namespace Mycelium.Fabric.Agent.Modules
     /// </summary>
     public class HyphaApi : ICarterModule
     {
+        /// <summary>
+        /// The type of the AG-UI activity that gives the MCP App of the result of a tool, as <c>@ag-ui/mcp-apps-middleware</c> names it.
+        /// </summary>
+        public const string McpAppsActivityType = "mcp-apps";
+
+        /// <summary>
+        /// The key of the forwarded properties of a run by which the client says that it shows MCP Apps: its MCP Apps capability,
+        /// such as <c>{ "mimeTypes": ["text/html;profile=mcp-app"] }</c>, which Hypha passes on to the Fabric MCP server.
+        /// </summary>
+        public const string McpAppsProperty = "mcpApps";
+
         /// <summary>
         /// The route of the AG-UI endpoint.
         /// </summary>
@@ -55,6 +69,11 @@ namespace Mycelium.Fabric.Agent.Modules
         /// The log template of an answer that has been streamed to its end.
         /// </summary>
         private const string RunCompletedLogTemplate = "Hypha answered run {RunId} of thread {ThreadId}";
+
+        /// <summary>
+        /// The identifier of the MCP server of the apps, the only one that Hypha calls, in the <c>mcp-apps</c> activities.
+        /// </summary>
+        private const string McpServerId = "fabric";
 
         /// <summary>
         /// The JSON options of the AG-UI types and of the contents of Microsoft.Extensions.AI.
@@ -85,8 +104,10 @@ namespace Mycelium.Fabric.Agent.Modules
 
         /// <summary>
         /// Answers the last message of the user of an AG-UI <see cref="RunAgentInput"/>, with the project, the selection and the
-        /// user given as context, as a stream of AG-UI events. A failure of the answer ends the stream with a <see cref="RunErrorEvent"/>;
-        /// the client cancels the answer by closing the stream.
+        /// user given as context, as a stream of AG-UI events. A client that shows the MCP Apps says so in the <see cref="McpAppsProperty"/>
+        /// of its forwarded properties: the result of a tool that has an app is then followed by an <c>mcp-apps</c>
+        /// <see cref="ActivitySnapshotEvent"/>, and the batches of changes wait for the decision of the user. A failure of the answer
+        /// ends the stream with a <see cref="RunErrorEvent"/>; the client cancels the answer by closing the stream.
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request, whose body is the <see cref="RunAgentInput"/>.</param>
         /// <returns>A <see cref="Task"/> that completes once the stream is over.</returns>
@@ -117,9 +138,12 @@ namespace Mycelium.Fabric.Agent.Modules
 
             // The AG-UI conversion ends a failed answer with a RunErrorEvent of its own, which the failure then explains.
             var failure = new StrongBox<Exception>();
+            var apps = new Dictionary<string, McpAppContent>();
+            var appCapability = ReadAppCapability(input, logger);
             var agent = context.RequestServices.GetRequiredService<IHyphaAgent>();
-            var updates = RecordFailure(agent.RunAsync(input.ThreadId, message, DescribeContext(input.Context), context.RequestAborted), failure, input, logger, context.RequestAborted);
-            var events = updates.AsAGUIEventStreamAsync(request, context.RequestAborted).Select(runEvent => runEvent is RunErrorEvent ? ExplainFailure(failure.Value) ?? runEvent : runEvent);
+            var answer = agent.RunAsync(input.ThreadId, message, DescribeContext(input.Context), appCapability, context.RequestAborted);
+            var updates = RecordFailure(answer, failure, input, logger, context.RequestAborted).Select(update => SetAppsAside(update, apps));
+            var events = AddAppActivities(updates.AsAGUIEventStreamAsync(request, context.RequestAborted), apps, context.RequestAborted).Select(runEvent => runEvent is RunErrorEvent ? ExplainFailure(failure.Value) ?? runEvent : runEvent);
 
             context.Response.StatusCode = StatusCodes.Status200OK;
             context.Response.ContentType = Formatter.MediaType;
@@ -161,6 +185,27 @@ namespace Mycelium.Fabric.Agent.Modules
         }
 
         /// <summary>
+        /// Passes on the events of an answer and follows the result of each tool that has an MCP App with an <c>mcp-apps</c>
+        /// activity, as <c>@ag-ui/mcp-apps-middleware</c> does.
+        /// </summary>
+        /// <param name="events">The events of the answer.</param>
+        /// <param name="apps">The apps set aside from the answer, by the identifier of their call, taken as their results pass.</param>
+        /// <param name="cancellationToken">The cancellation asked by the client.</param>
+        /// <returns>The events, with the activities.</returns>
+        private static async IAsyncEnumerable<BaseEvent> AddAppActivities(IAsyncEnumerable<BaseEvent> events, Dictionary<string, McpAppContent> apps, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await foreach (var runEvent in events.WithCancellation(cancellationToken))
+            {
+                yield return runEvent;
+
+                if (runEvent is ToolCallResultEvent result && apps.Remove(result.ToolCallId, out var app))
+                {
+                    yield return ToActivity(app);
+                }
+            }
+        }
+
+        /// <summary>
         /// Converts one message of a conversation to AG-UI messages. The reasoning of an answer, which the AG-UI conversion
         /// leaves out, comes first as a reasoning message, so that Bloom shows it again after a reload.
         /// </summary>
@@ -195,6 +240,23 @@ namespace Mycelium.Fabric.Agent.Modules
             options.MakeReadOnly();
 
             return options;
+        }
+
+        /// <summary>
+        /// Deserializes an MCP Apps capability.
+        /// </summary>
+        /// <param name="capability">The capability, in JSON.</param>
+        /// <returns>The <see cref="McpUiClientCapabilities"/>, or <c>null</c> when the JSON is not one.</returns>
+        private static McpUiClientCapabilities DeserializeAppCapability(JsonElement capability)
+        {
+            try
+            {
+                return capability.Deserialize<McpUiClientCapabilities>(McpApps.SerializerOptions);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -260,6 +322,37 @@ namespace Mycelium.Fabric.Agent.Modules
         }
 
         /// <summary>
+        /// Reads the MCP Apps capability that the client of a run gives in its forwarded properties. The Fabric MCP server shows
+        /// its views only to a client whose capability names the MIME type of the HTML apps, and Hypha asks the same, so that both
+        /// agree. Any other capability is left out, with a warning: the run goes on as for a client that does not show the apps.
+        /// </summary>
+        /// <param name="input">The <see cref="RunAgentInput"/> of the run.</param>
+        /// <param name="logger">The <see cref="ILogger"/> that warns about a capability left out.</param>
+        /// <returns>The <see cref="McpUiClientCapabilities"/>, or <c>null</c> when the client does not say that it shows the apps.</returns>
+        private static McpUiClientCapabilities ReadAppCapability(RunAgentInput input, ILogger logger)
+        {
+            if (input.ForwardedProperties is not { ValueKind: JsonValueKind.Object } properties || !properties.TryGetProperty(McpAppsProperty, out var capability)
+                || capability.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            var appCapability = DeserializeAppCapability(capability);
+
+            if (appCapability?.MimeTypes?.Contains(McpApps.HtmlMimeType) == true)
+            {
+                return appCapability;
+            }
+
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning("Hypha left out the MCP Apps capability of run {RunId}, a {ValueKind} value that does not name {MimeType}", input.RunId, capability.ValueKind, McpApps.HtmlMimeType);
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// Reads the <see cref="RunAgentInput"/> of a request and checks that it names its conversation and its run.
         /// </summary>
         /// <param name="request">The <see cref="HttpRequest"/>, whose body is JSON.</param>
@@ -304,5 +397,56 @@ namespace Mycelium.Fabric.Agent.Modules
                 yield return enumerator.Current;
             }
         }
+
+        /// <summary>
+        /// Sets aside the MCP Apps of a part of an answer, which the AG-UI conversion does not know, until the results of their tools pass.
+        /// </summary>
+        /// <param name="update">The part of the answer.</param>
+        /// <param name="apps">Receives the apps, by the identifier of their call.</param>
+        /// <returns>A copy of the part without its apps, or the part itself when it has none.</returns>
+        private static ChatResponseUpdate SetAppsAside(ChatResponseUpdate update, Dictionary<string, McpAppContent> apps)
+        {
+            var updateApps = update.Contents.OfType<McpAppContent>().ToList();
+
+            if (updateApps.Count == 0)
+            {
+                return update;
+            }
+
+            updateApps.ForEach(app => apps[app.CallId] = app);
+
+            var withoutApps = update.Clone();
+            withoutApps.Contents = [.. update.Contents.Where(content => content is not McpAppContent)];
+
+            return withoutApps;
+        }
+
+        /// <summary>
+        /// Creates the <c>mcp-apps</c> activity of an MCP App, with the keys of <c>@ag-ui/mcp-apps-middleware</c>, so that the
+        /// client shows the app with the input and the result of its tool.
+        /// </summary>
+        /// <param name="app">The app of the result of a tool.</param>
+        /// <returns>The <see cref="ActivitySnapshotEvent"/>, which replaces any content of a previous one.</returns>
+        private static ActivitySnapshotEvent ToActivity(McpAppContent app)
+        {
+            var content = new McpAppActivity(app.ResourceUri, app.ToolInput, JsonSerializer.SerializeToElement(app.Result, McpJsonUtilities.DefaultOptions), McpServerId);
+
+            return new ActivitySnapshotEvent
+            {
+                MessageId = Guid.NewGuid().ToString(),
+                ActivityType = McpAppsActivityType,
+                Content = JsonSerializer.SerializeToElement(content, SerializerOptions),
+                Replace = true
+            };
+        }
+
+        /// <summary>
+        /// The content of an <c>mcp-apps</c> activity.
+        /// </summary>
+        /// <param name="ResourceUri">The URI of the app.</param>
+        /// <param name="ToolInput">The arguments of the call of the tool.</param>
+        /// <param name="Result">The result of the tool, as the MCP server gave it: a <c>CallToolResult</c> in JSON.</param>
+        /// <param name="ServerId">The identifier of the MCP server that the app calls.</param>
+        private sealed record McpAppActivity(string ResourceUri, IDictionary<string, object> ToolInput, JsonElement Result, string ServerId);
     }
 }

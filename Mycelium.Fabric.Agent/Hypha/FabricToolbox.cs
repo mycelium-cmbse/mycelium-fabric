@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.Agent.Hypha
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Net.Http;
     using System.Text.Json;
@@ -36,9 +37,14 @@ namespace Mycelium.Fabric.Agent.Hypha
         public const string HttpClientName = "FabricMcp";
 
         /// <summary>
-        /// The options of the client, which says who it is to the server.
+        /// Who the client is, for the server.
         /// </summary>
-        private static readonly McpClientOptions ClientOptions = new() { ClientInfo = new Implementation { Name = "Hypha", Version = "0.0.1" } };
+        private static readonly Implementation ClientInfo = new() { Name = "Hypha", Version = "0.0.1" };
+
+        /// <summary>
+        /// The options of a client that does not show the apps.
+        /// </summary>
+        private static readonly McpClientOptions ClientOptions = new() { ClientInfo = ClientInfo };
 
         /// <summary>
         /// Initializes a new instance of the <see cref="FabricToolbox"/> class.
@@ -74,21 +80,28 @@ namespace Mycelium.Fabric.Agent.Hypha
         private ILoggerFactory LoggerFactory { get; }
 
         /// <summary>
-        /// Opens a session with the Fabric MCP server and lists the tools that the LLM may call: a new session for each answer,
-        /// so an answer never meets a session that the server has closed; the state of the model is on the server anyway.
+        /// Opens a session with the Fabric MCP server and lists the tools that the LLM may call, with the MCP Apps that show
+        /// their results: a new session for each answer, so an answer never meets a session that the server has closed; the
+        /// state of the model is on the server anyway. With an MCP Apps capability, the server acts as for a client that shows
+        /// the apps: a batch of changes waits for the decision of the user, and the results carry the data of the views, which
+        /// the <see cref="McpAppTool"/> of a tool with an app keeps from the LLM.
         /// </summary>
+        /// <param name="appCapability">The MCP Apps capability that the session gives the server; <c>null</c> for a session without apps.</param>
         /// <param name="cancellationToken">Cancels the opening of the session.</param>
         /// <returns>The <see cref="FabricToolSession"/>, which the caller disposes once the answer is over.</returns>
-        public async Task<FabricToolSession> OpenAsync(CancellationToken cancellationToken)
+        public async Task<FabricToolSession> OpenAsync(McpUiClientCapabilities appCapability, CancellationToken cancellationToken)
         {
             var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = this.Options.McpEndpoint, Name = "Fabric MCP" }, this.HttpClientFactory.CreateClient(HttpClientName), this.LoggerFactory, true);
-            var client = await McpClient.CreateAsync(transport, ClientOptions, this.LoggerFactory, cancellationToken);
+            var client = await McpClient.CreateAsync(transport, CreateClientOptions(appCapability), this.LoggerFactory, cancellationToken);
 
             try
             {
                 var tools = await client.ListToolsAsync(cancellationToken: cancellationToken);
+                var modelTools = tools.Select(tool => (Tool: tool, Ui: GetUi(tool))).Where(tool => IsForModel(tool.Ui)).ToList();
+                var appResourceUris = modelTools.Where(tool => !string.IsNullOrWhiteSpace(tool.Ui?.ResourceUri)).ToDictionary(tool => tool.Tool.Name, tool => tool.Ui.ResourceUri);
+                List<AITool> sessionTools = [.. modelTools.Select(tool => appResourceUris.ContainsKey(tool.Tool.Name) ? new McpAppTool(tool.Tool) : (AITool)tool.Tool)];
 
-                return new FabricToolSession(client, [.. tools.Where(IsForModel).Cast<AITool>()]);
+                return new FabricToolSession(client, sessionTools, appResourceUris);
             }
             catch
             {
@@ -98,13 +111,34 @@ namespace Mycelium.Fabric.Agent.Hypha
         }
 
         /// <summary>
-        /// Tells whether the LLM may call a tool: a tool of an MCP App is visible to the LLM unless its visibility names only the views.
+        /// Creates the options of a client, with the MCP Apps extension among its capabilities when it shows the apps.
+        /// </summary>
+        /// <param name="appCapability">The MCP Apps capability of the client; <c>null</c> for a client without apps.</param>
+        /// <returns>The <see cref="McpClientOptions"/>.</returns>
+        private static McpClientOptions CreateClientOptions(McpUiClientCapabilities appCapability) => appCapability is null ? ClientOptions : new McpClientOptions
+        {
+            ClientInfo = ClientInfo,
+            Capabilities = new ClientCapabilities
+            {
+                Extensions = new Dictionary<string, object> { [McpApps.ExtensionId] = JsonSerializer.SerializeToElement(appCapability, McpApps.SerializerOptions) }
+            }
+        };
+
+        /// <summary>
+        /// Reads the MCP Apps metadata of a tool: the app that shows its result and who may call it.
         /// </summary>
         /// <param name="tool">The tool, as the server describes it.</param>
+        /// <returns>The <see cref="McpUiToolMeta"/>, or <c>null</c> for a tool without app.</returns>
+        private static McpUiToolMeta GetUi(McpClientTool tool) => tool.ProtocolTool.Meta?["ui"]?.Deserialize<McpUiToolMeta>(McpApps.SerializerOptions);
+
+        /// <summary>
+        /// Tells whether the LLM may call a tool: a tool of an MCP App is visible to the LLM unless its visibility names only the views.
+        /// </summary>
+        /// <param name="ui">The MCP Apps metadata of the tool, or <c>null</c> for a tool without app.</param>
         /// <returns><c>true</c> when the LLM may call the tool.</returns>
-        private static bool IsForModel(McpClientTool tool)
+        private static bool IsForModel(McpUiToolMeta ui)
         {
-            var visibility = tool.ProtocolTool.Meta?["ui"]?.Deserialize<McpUiToolMeta>(McpApps.SerializerOptions)?.Visibility;
+            var visibility = ui?.Visibility;
 
             return visibility is null || visibility.Count == 0 || visibility.Contains(McpUiToolVisibility.Model);
         }
