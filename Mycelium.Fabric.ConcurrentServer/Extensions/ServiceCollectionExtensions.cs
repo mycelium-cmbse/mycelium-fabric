@@ -7,7 +7,7 @@
 //  </copyright>
 //  ------------------------------------------------------------------------------------------------
 
-namespace Mycelium.Fabric.ConcurrentServer.Serialization
+namespace Mycelium.Fabric.ConcurrentServer.Extensions
 {
     using System;
 
@@ -21,6 +21,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Serialization;
     using Mycelium.Fabric.ConcurrentServer.Services;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 

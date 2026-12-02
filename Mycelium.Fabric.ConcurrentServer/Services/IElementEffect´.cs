@@ -30,6 +30,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     public interface IElementEffect<in TElement> : IElementEffect where TElement : class, IElement
     {
         /// <summary>
+        /// Gets the <see cref="EffectPhase"/> the effect runs in.
+        /// </summary>
+        EffectPhase Phase { get; }
+
+        /// <summary>
         /// Computes the versions that a change of an element entails.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>
