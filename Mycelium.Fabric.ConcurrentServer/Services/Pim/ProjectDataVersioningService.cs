@@ -19,8 +19,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.Common;

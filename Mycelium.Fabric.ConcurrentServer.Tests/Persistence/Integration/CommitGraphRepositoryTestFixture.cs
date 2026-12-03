@@ -16,7 +16,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using ErrorOr;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
 
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM;

@@ -23,7 +23,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.DependencyInjection;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Dao;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 

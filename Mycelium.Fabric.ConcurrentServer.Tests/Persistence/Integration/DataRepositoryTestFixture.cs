@@ -15,8 +15,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using System.Threading;
     using System.Threading.Tasks;
 
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.Common;

@@ -18,7 +18,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using ErrorOr;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Repositories;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.PIM.DTO;
