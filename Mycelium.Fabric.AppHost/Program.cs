@@ -63,6 +63,17 @@ namespace Mycelium.Fabric.AppHost
                 .WithReference(functionalData)
                 .WaitFor(functionalData, WaitBehavior.WaitOnResourceUnavailable);
 
+            // The model of the Fabric MCP server is a JSON file until the MCP server reads the Concurrent Server: without one,
+            // the agent is left out, so that it does not show as failed to those who do not work on it.
+            var agentModelPath = builder.Configuration["FabricAgent:ModelPath"];
+
+            if (!string.IsNullOrWhiteSpace(agentModelPath))
+            {
+                var fabricAgent = builder.AddProject<Projects.Mycelium_Fabric_Agent>("fabric-agent").WithEnvironment("FabricMcp__ModelPath", agentModelPath);
+
+                fabricAgent.WithEnvironment("Hypha__McpEndpoint", ReferenceExpression.Create($"{fabricAgent.GetEndpoint("http")}/mcp"));
+            }
+
             builder.Build().Run();
         }
     }
