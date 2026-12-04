@@ -12,10 +12,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
     using System;
     using System.Linq;
 
+    using Carter;
+
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
 
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
+    using Mycelium.Fabric.FunctionalDataServer.Serialization;
     using Mycelium.SDK.DTO;
 
     using Npgsql;
@@ -60,6 +63,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
                     Assert.That(host.Services.GetService<IFunctionalDataInitializer>(), Is.TypeOf<FunctionalDataInitializer>());
                     Assert.That(host.Services.GetServices<IHostedService>().OfType<FunctionalDataInitializationService>().ToList(), Has.Count.EqualTo(1));
                     Assert.That(scope.ServiceProvider.GetService<IDao<IUser>>(), Is.TypeOf<UserDao>());
+                    Assert.That(host.Services.GetService<IResponseNegotiator>(), Is.TypeOf<JsonResponseNegotiator>());
+                    Assert.That(host.Services.GetServices<ICarterModule>().ToList(), Has.Count.EqualTo(7));
                 }
             }
 

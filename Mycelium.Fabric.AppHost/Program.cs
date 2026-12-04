@@ -60,6 +60,7 @@ namespace Mycelium.Fabric.AppHost
                 .WaitFor(concurrentServerData, WaitBehavior.WaitOnResourceUnavailable);
 
             builder.AddProject<Projects.Mycelium_Fabric_FunctionalDataServer>("functional-data-server")
+                .WithHttpEndpoint()
                 .WithReference(functionalData)
                 .WaitFor(functionalData, WaitBehavior.WaitOnResourceUnavailable);
 
