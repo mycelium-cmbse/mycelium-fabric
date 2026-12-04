@@ -16,7 +16,8 @@ namespace Mycelium.Fabric.Agent.Hypha
     using Microsoft.Extensions.AI;
 
     /// <summary>
-    /// A session with the Fabric MCP server and the tools of the server that the LLM may call during one answer.
+    /// A session with the Fabric MCP server, the tools of the server that the LLM may call during one answer, and the MCP
+    /// Apps that show the results of some of them.
     /// </summary>
     public sealed class FabricToolSession : IAsyncDisposable
     {
@@ -25,14 +26,22 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// </summary>
         /// <param name="client">The session with the server, closed with this instance; <c>null</c> when there is none to close.</param>
         /// <param name="tools">The tools that the LLM may call.</param>
-        /// <exception cref="ArgumentNullException">Thrown when <paramref name="tools"/> is <c>null</c>.</exception>
-        public FabricToolSession(IAsyncDisposable client, IList<AITool> tools)
+        /// <param name="appResourceUris">The URI of the app of each of these tools that has one, by the name of the tool.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="tools"/> or <paramref name="appResourceUris"/> is <c>null</c>.</exception>
+        public FabricToolSession(IAsyncDisposable client, IList<AITool> tools, IReadOnlyDictionary<string, string> appResourceUris)
         {
             ArgumentNullException.ThrowIfNull(tools);
+            ArgumentNullException.ThrowIfNull(appResourceUris);
 
             this.Client = client;
             this.Tools = tools;
+            this.AppResourceUris = appResourceUris;
         }
+
+        /// <summary>
+        /// Gets the URI of the MCP App that shows the result of a tool, by the name of the tool, for the tools that have one.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> AppResourceUris { get; }
 
         /// <summary>
         /// Gets the tools that the LLM may call, each of which calls the server.

@@ -782,8 +782,8 @@ function ruleMessage(rule) {
 }
 
 /**
- * Sends a message to the conversation: put in the chat box when the host allows it, otherwise given to the assistant as
- * context; the button is disabled once sent, and the note tells the user what to do next.
+ * Sends a message to the conversation (some hosts put it in the chat box first), or gives it to the assistant as context
+ * when the host refuses it; the button is disabled once sent, and the note tells the user what to do next.
  * @param {string} text The message.
  * @param {HTMLButtonElement} element The button of the action.
  * @param {HTMLElement} note Where to tell the user what to do next.
@@ -796,7 +796,7 @@ async function sendToAssistant(text, element, note) {
     try {
         const result = await request("ui/message", { role: "user", content });
         if (result?.isError) throw new Error("ui/message refused");
-        note.textContent = "The message is in the chat box: check it and press Enter.";
+        note.textContent = "Sent to the assistant. If the message waits in the chat box, press Enter.";
     } catch {
         try {
             await request("ui/update-model-context", { content });

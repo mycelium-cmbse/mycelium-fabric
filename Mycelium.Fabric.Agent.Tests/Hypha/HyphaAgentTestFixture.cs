@@ -21,10 +21,14 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Options;
 
+    using ModelContextProtocol.Extensions.Apps;
+    using ModelContextProtocol.Protocol;
+
     using Moq;
 
     using Mycelium.Fabric.Agent.Hypha;
     using Mycelium.Fabric.Agent.Tests.TestHelpers;
+    using Mycelium.Fabric.Mcp.Resources;
 
     [TestFixture]
     public class HyphaAgentTestFixture
@@ -62,17 +66,23 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 ChatClientMockExtensions.ToolCall("call-1", "sum_attribute", new Dictionary<string, object> { ["elementId"] = SatelliteId, ["attributeName"] = "mass" }),
                 ChatClientMockExtensions.Text("The mass is ", "known."),
                 ChatClientMockExtensions.Text("You are welcome."),
-                ChatClientMockExtensions.Text("I am Hypha."));
+                ChatClientMockExtensions.Text("I am Hypha."),
+                ChatClientMockExtensions.ToolCall("call-2", "check_requirements", []),
+                ChatClientMockExtensions.Text("Some requirements are not satisfied."),
+                ChatClientMockExtensions.ToolCall("call-3", "check_requirements", []),
+                ChatClientMockExtensions.Text("Some requirements are still not satisfied."),
+                ChatClientMockExtensions.ToolCall("call-4", "check_requirements", new Dictionary<string, object> { ["offset"] = -1 }),
+                ChatClientMockExtensions.Text("The check failed."));
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => agent.RunAsync(" ", new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<ArgumentException>());
-                Assert.That(() => agent.RunAsync(Conversation, null, null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => agent.RunAsync(" ", new ChatMessage(ChatRole.User, "Hello."), null, null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<ArgumentException>());
+                Assert.That(() => agent.RunAsync(Conversation, null, null, null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(calls, Has.Count.EqualTo(0));
             }
 
-            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Give me the mass of the satellite."), Context, CancellationToken.None).ToListAsync();
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Give me the mass of the satellite."), Context, null, CancellationToken.None).ToListAsync();
             var results = answer.SelectMany(update => update.Contents).OfType<FunctionResultContent>().ToList();
 
             using (Assert.EnterMultipleScope())
@@ -88,14 +98,51 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(calls[1].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList(), Has.Count.EqualTo(1));
             }
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Thanks."), null, CancellationToken.None).ToListAsync();
-            await agent.RunAsync("user-2:project-1", new ChatMessage(ChatRole.User, "Who are you?"), null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Thanks."), null, null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync("user-2:project-1", new ChatMessage(ChatRole.User, "Who are you?"), null, null, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(UserTexts(calls[2]), Is.EqualTo([UserTexts(calls[0])[^1], "Thanks."]));
                 Assert.That(Instructions(calls[2]), Is.EqualTo(HyphaInstructions.System));
                 Assert.That(UserTexts(calls[3]), Is.EqualTo(["Who are you?"]));
+            }
+
+            // A tool with an MCP App: its app comes with its result for a client that shows the apps, and only for it.
+            var withoutApps = await agent.RunAsync("user-3:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, null, CancellationToken.None).ToListAsync();
+            var appCapability = new McpUiClientCapabilities { MimeTypes = [McpApps.HtmlMimeType] };
+            var withApps = await agent.RunAsync("user-4:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, appCapability, CancellationToken.None).ToListAsync();
+            var apps = withApps.SelectMany(update => update.Contents).OfType<McpAppContent>().ToList();
+            var resultPart = withApps.Find(update => update.Contents.OfType<FunctionResultContent>().Any());
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(answer.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(withoutApps.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(apps, Has.Count.EqualTo(1));
+                Assert.That(apps[0].CallId, Is.EqualTo("call-3"));
+                Assert.That(apps[0].ResourceUri, Is.EqualTo(ModelHealthResource.Uri));
+                Assert.That(apps[0].ToolInput, Is.Empty);
+                Assert.That(apps[0].Result.Content[0], Is.TypeOf<TextContentBlock>().With.Property(nameof(TextContentBlock.Text)).Contains("satisfiedCount"));
+                Assert.That(resultPart?.Contents, Does.Contain(apps[0]));
+                Assert.That(calls[7].Messages.SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(agent.GetHistory("user-4:project-1").SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
+            }
+
+            // The conversation keeps the text that the LLM read, not the whole result that only the app needs.
+            string[] checkedConversations = ["user-3:project-1", "user-4:project-1"];
+            var keptResults = checkedConversations.SelectMany(agent.GetHistory).SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
+
+            // A failed call of a tool with an app has no app: the LLM reads the error with its flag.
+            var failed = await agent.RunAsync("user-5:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, appCapability, CancellationToken.None).ToListAsync();
+            var failedResult = failed.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Single();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(keptResults, Has.Count.EqualTo(2));
+                Assert.That(keptResults.Select(result => result.Result), Has.All.TypeOf<TextContent>().With.Property(nameof(AIContent.RawRepresentation)).Null);
+                Assert.That(failed.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(failedResult.Result?.ToString(), Does.Contain("\"isError\":true").And.Contain("The offset must be 0 or greater."));
             }
         }
 
@@ -114,7 +161,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(agent.GetHistory(Conversation), Is.Empty);
             }
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Give me the mass of the satellite."), Context, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Give me the mass of the satellite."), Context, null, CancellationToken.None).ToListAsync();
 
             var history = agent.GetHistory(Conversation);
 
@@ -204,14 +251,14 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
             // The user cancels the answer while the LLM summarizes the older messages.
             using var cancellation = new CancellationTokenSource();
-            var cancelledAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Cancelled question."), null, cancellation.Token).ToListAsync().AsTask();
+            var cancelledAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Cancelled question."), null, null, cancellation.Token).ToListAsync().AsTask();
 
             await WaitUntil(() => summarizedTexts.Count == 1);
             await cancellation.CancelAsync();
 
             Assert.That(() => cancelledAnswer, Throws.InstanceOf<OperationCanceledException>());
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Next question."), null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Next question."), null, null, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
@@ -232,12 +279,12 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
             chatClient.Setup(client => client.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
                 .Returns((IEnumerable<ChatMessage> _, ChatOptions _, CancellationToken cancellationToken) => StreamAfterASecond(answers.Dequeue(), cancellationToken));
-            toolbox.Setup(box => box.OpenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [AIFunctionFactory.Create(() => "done", "tool")]));
+            toolbox.Setup(box => box.OpenAsync(It.IsAny<McpUiClientCapabilities>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [AIFunctionFactory.Create(() => "done", "tool")], new Dictionary<string, string>()));
 
             using var agent = new HyphaAgent(chatClient.Object, toolbox.Object, Options.Create(new HyphaOptions { SilenceTimeout = TimeSpan.FromMilliseconds(300) }), loggerFactory.Object);
 
             // The LLM reads the message, then the result of the tool, for longer than the silence timeout.
-            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the tool."), null, CancellationToken.None).ToListAsync();
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the tool."), null, null, CancellationToken.None).ToListAsync();
 
             Assert.That(string.Concat(answer.Select(update => update.Text)), Is.EqualTo("The tool is done."));
         }
@@ -254,12 +301,12 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
 
             // Silent from the start, then silent in the middle of its answer.
-            Assert.That(() => agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 2 s"));
-            Assert.That(() => agent.RunAsync("user-2:project-1", new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 1 s"));
+            Assert.That(() => agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 2 s"));
+            Assert.That(() => agent.RunAsync("user-2:project-1", new ChatMessage(ChatRole.User, "Hello."), null, null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 1 s"));
 
             var calls = application.ChatClient.SetupAnswers(ChatClientMockExtensions.Text("Hello."));
 
-            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello again."), null, CancellationToken.None).ToListAsync();
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello again."), null, null, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
@@ -291,9 +338,9 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
             using var firstCancellation = new CancellationTokenSource();
 
-            var firstAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "First question."), null, firstCancellation.Token).ToListAsync().AsTask();
+            var firstAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "First question."), null, null, firstCancellation.Token).ToListAsync().AsTask();
             await WaitUntil(() => Volatile.Read(ref callCount) == 1);
-            var secondAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Second question."), null, CancellationToken.None).ToListAsync().AsTask();
+            var secondAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Second question."), null, null, CancellationToken.None).ToListAsync().AsTask();
             await Task.Delay(200);
 
             // The second message waits for the end of the first answer.
@@ -337,18 +384,18 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             var toolbox = new Mock<IFabricToolbox>();
             var loggerFactory = new Mock<ILoggerFactory> { DefaultValue = DefaultValue.Mock };
 
-            toolbox.Setup(box => box.OpenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [slowTool]));
+            toolbox.Setup(box => box.OpenAsync(It.IsAny<McpUiClientCapabilities>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [slowTool], new Dictionary<string, string>()));
 
             using var agent = new HyphaAgent(chatClient.Object, toolbox.Object, Options.Create(new HyphaOptions { SilenceTimeout = TimeSpan.FromMilliseconds(300) }), loggerFactory.Object);
 
             // The tool runs for longer than the silence timeout: the answer waits for its result.
-            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the slow tool."), null, CancellationToken.None).ToListAsync();
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the slow tool."), null, null, CancellationToken.None).ToListAsync();
 
             Assert.That(string.Concat(answer.Select(update => update.Text)), Is.EqualTo("The tool is done."));
 
             // Cut while the tool runs: the LLM is told that the tool may have run.
             using var cancellation = new CancellationTokenSource();
-            var cutAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run it again."), null, cancellation.Token).ToListAsync().AsTask();
+            var cutAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run it again."), null, null, cancellation.Token).ToListAsync().AsTask();
 
             await WaitUntil(() => calls.Count == 3);
             await Task.Delay(200);
@@ -356,13 +403,18 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
             Assert.That(() => cutAnswer, Throws.InstanceOf<OperationCanceledException>());
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync();
+            // The MCP Apps capability of the client goes to the session of the answer.
+            var appCapability = new McpUiClientCapabilities { MimeTypes = [McpApps.HtmlMimeType] };
+
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, appCapability, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(calls, Has.Count.EqualTo(4));
                 Assert.That(calls[3].Messages.Select(message => message.Text), Does.Contain("(This answer stopped before its end, while calling: slow_tool, whose result never came: it may have run.)"));
-                toolbox.Verify(box => box.OpenAsync(It.IsAny<CancellationToken>()), Times.Exactly(3));
+                toolbox.Verify(box => box.OpenAsync(It.IsAny<McpUiClientCapabilities>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+                toolbox.Verify(box => box.OpenAsync(null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+                toolbox.Verify(box => box.OpenAsync(appCapability, It.IsAny<CancellationToken>()), Times.Once);
             }
         }
 
@@ -373,8 +425,8 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             var calls = application.ChatClient.SetupAnswers(ChatClientMockExtensions.Text("First answer."), ChatClientMockExtensions.Text("Second answer."), ChatClientMockExtensions.Text("Third answer."));
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "First question."), null, CancellationToken.None).ToListAsync();
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Second question."), null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "First question."), null, null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Second question."), null, null, CancellationToken.None).ToListAsync();
 
             // Used within the idle time: the conversation goes on.
             using (Assert.EnterMultipleScope())
@@ -388,7 +440,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             // Idle for longer: the conversation has left the memory, and the next message starts a new one.
             Assert.That(agent.GetHistory(Conversation), Is.Empty);
 
-            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Third question."), null, CancellationToken.None).ToListAsync();
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Third question."), null, null, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
@@ -401,7 +453,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
         {
             foreach (var index in Enumerable.Range(0, count))
             {
-                await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, $"Question {index}."), null, CancellationToken.None).ToListAsync();
+                await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, $"Question {index}."), null, null, CancellationToken.None).ToListAsync();
             }
         }
 
