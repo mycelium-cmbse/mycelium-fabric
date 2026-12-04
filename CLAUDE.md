@@ -63,6 +63,12 @@ same type:
 Nine modules — `Branch`, `Commit`, `DiffMerge`, `Element`, `Meta`, `Project`, `Query`, `Relationship`,
 `Tag` — registering 35 routes in total.
 
+`Mycelium.Fabric.FunctionalDataServer` follows the same split, generated from the Mycelium Functional
+Data Service ICD (`Mycelium.ICD.FunctionalDataService`) rather than from the OMG document: seven modules —
+`Auth`, `Invitations`, `Organizations`, `Projects`, `Reviews`, `Session`, `Users` — registering 55 routes,
+under `Mycelium.Fabric.FunctionalDataServer/Modules/AutoGenModules/`. Its handlers cite the ICD operation
+rather than an OMG clause, and its errors carry the ICD `Error` model.
+
 Generated files carry `[GeneratedCode("Mycelium.SDK", "latest")]` and the banner
 `THIS IS AN AUTOMATICALLY GENERATED FILE. ANY MANUAL CHANGES WILL BE OVERWRITTEN!` — **do not edit them**.
 To change a route, change the generator in the Mycelium SDK and regenerate.
