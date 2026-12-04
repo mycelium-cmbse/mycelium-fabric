@@ -54,11 +54,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
         public void SetUp()
         {
             this.featureRule = new Mock<IElementRule<IFeature>>(MockBehavior.Strict);
+            this.featureRule.Setup(rule => rule.Phase).Returns(RulePhase.Reference);
 
             this.featureRule.Setup(rule => rule.ValidateAsync(It.IsAny<IChangeContext>(), It.IsAny<IFeature>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Result.Success);
 
             this.elementRule = new Mock<IElementRule<IElement>>(MockBehavior.Strict);
+            this.elementRule.Setup(rule => rule.Phase).Returns(RulePhase.Reference);
 
             this.elementRule.Setup(rule => rule.ValidateAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Result.Success);
@@ -67,11 +69,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.markerOnlyRule = new Mock<IElementRule>(MockBehavior.Strict);
 
             this.featureEffect = new Mock<IElementEffect<IFeature>>(MockBehavior.Strict);
+            this.featureEffect.Setup(effect => effect.Phase).Returns(EffectPhase.Deletion);
 
             this.featureEffect.Setup(effect => effect.ComputeAsync(It.IsAny<IChangeContext>(), It.IsAny<IFeature>(), It.IsAny<ChangeType>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             this.elementEffect = new Mock<IElementEffect<IElement>>(MockBehavior.Strict);
+            this.elementEffect.Setup(effect => effect.Phase).Returns(EffectPhase.Deletion);
 
             this.elementEffect.Setup(effect => effect.ComputeAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
@@ -103,14 +107,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.service.ComputeEffectsAsync(null, feature, ChangeType.CREATED, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => this.service.ComputeEffectsAsync(this.context.Object, null, ChangeType.CREATED, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.service.ComputeEffectsAsync(null, feature, ChangeType.CREATED, EffectPhase.Deletion, CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
 
-                Assert.That(() => this.service.ComputeEffectsAsync(this.context.Object, new Comment { Id = Guid.NewGuid() }, ChangeType.CREATED, CancellationToken.None),
-                    Throws.TypeOf<ArgumentException>());
+                Assert.That(() => this.service.ComputeEffectsAsync(this.context.Object, null, ChangeType.CREATED, EffectPhase.Deletion, CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                Assert.That(() => this.service.ComputeEffectsAsync(this.context.Object, new Comment { Id = Guid.NewGuid() }, ChangeType.CREATED, EffectPhase.Deletion,
+                    CancellationToken.None), Throws.TypeOf<ArgumentException>());
             }
 
-            Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, CancellationToken.None)).Value, Is.Empty);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, EffectPhase.Deletion, CancellationToken.None)).Value,
+                    Is.Empty);
+
+                Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, EffectPhase.Update, CancellationToken.None)).Value,
+                    Is.Empty);
+            }
 
             this.featureEffect.Verify(effect => effect.ComputeAsync(this.context.Object, feature, ChangeType.DELETED, It.IsAny<CancellationToken>()), Times.Once);
             this.elementEffect.Verify(effect => effect.ComputeAsync(this.context.Object, feature, ChangeType.DELETED, It.IsAny<CancellationToken>()), Times.Once);
@@ -124,13 +138,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.elementEffect.Setup(effect => effect.ComputeAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([elementVersion]));
 
-            Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.UPDATED, CancellationToken.None)).Value,
+            Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.UPDATED, EffectPhase.Deletion, CancellationToken.None)).Value,
                 Is.EqualTo([featureVersion, elementVersion]));
 
             this.elementEffect.Setup(effect => effect.ComputeAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("element.effect"));
 
-            var failed = await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.UPDATED, CancellationToken.None);
+            var failed = await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.UPDATED, EffectPhase.Deletion, CancellationToken.None);
 
             Assert.That(failed.Errors, Is.EqualTo([Error.Validation("element.effect")]));
         }
@@ -142,12 +156,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.service.ValidateAsync(null, feature, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => this.service.ValidateAsync(this.context.Object, null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => this.service.ValidateAsync(this.context.Object, new Comment { Id = Guid.NewGuid() }, CancellationToken.None), Throws.TypeOf<ArgumentException>());
+                Assert.That(() => this.service.ValidateAsync(null, feature, RulePhase.Reference, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.service.ValidateAsync(this.context.Object, null, RulePhase.Reference, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+
+                Assert.That(() => this.service.ValidateAsync(this.context.Object, new Comment { Id = Guid.NewGuid() }, RulePhase.Reference, CancellationToken.None),
+                    Throws.TypeOf<ArgumentException>());
             }
 
-            Assert.That((await this.service.ValidateAsync(this.context.Object, feature, CancellationToken.None)).IsError, Is.False);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.service.ValidateAsync(this.context.Object, feature, RulePhase.Reference, CancellationToken.None)).IsError, Is.False);
+                Assert.That((await this.service.ValidateAsync(this.context.Object, feature, RulePhase.Constraint, CancellationToken.None)).IsError, Is.False);
+            }
 
             this.featureRule.Verify(rule => rule.ValidateAsync(this.context.Object, feature, It.IsAny<CancellationToken>()), Times.Once);
             this.elementRule.Verify(rule => rule.ValidateAsync(this.context.Object, feature, It.IsAny<CancellationToken>()), Times.Once);
@@ -158,7 +178,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.featureRule.Setup(rule => rule.ValidateAsync(It.IsAny<IChangeContext>(), It.IsAny<IFeature>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("feature.invalid"));
 
-            var invalid = await this.service.ValidateAsync(this.context.Object, feature, CancellationToken.None);
+            var invalid = await this.service.ValidateAsync(this.context.Object, feature, RulePhase.Reference, CancellationToken.None);
 
             Assert.That(invalid.Errors, Is.EqualTo([Error.Validation("feature.invalid"), Error.Validation("element.invalid")]));
         }

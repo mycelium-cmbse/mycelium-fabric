@@ -115,7 +115,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.dataRepository = new Mock<IDataRepository>(MockBehavior.Strict);
             this.changeExpander = new Mock<IChangeExpander>(MockBehavior.Strict);
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             this.changeValidator = new Mock<IChangeValidator>(MockBehavior.Strict);
@@ -596,11 +597,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         {
             var created = new PartUsage { Id = Guid.NewGuid() };
             var entailed = new PartUsage { Id = Guid.NewGuid() };
-            List<DataVersion> effects = [new() { Payload = entailed }, new() { Identity = new DataIdentity { Id = ElementYId } }];
+            var deletionOfY = new DataVersion { Identity = new DataIdentity { Id = ElementYId } };
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
-                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Any(version => version.Payload == created)), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(effects));
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), deletionOfY);
+            this.SetUpEffects(EffectPhase.Update, versions => versions.Any(version => version.Payload == created), new DataVersion { Payload = entailed });
 
             var commit = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
 
@@ -615,9 +615,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 this.dataRepository.Verify(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), HeadCommitId,
                     It.Is<IReadOnlyList<Guid>>(elementIds => elementIds.Count == 1 && elementIds[0] == ElementYId), It.IsAny<CancellationToken>()), Times.Once);
 
-                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.Is<IChangeContext>(context => context.Change.Count == 3),
-                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 2 && versions.Any(version => version.Payload == entailed)), It.IsAny<CancellationToken>()),
-                    Times.Once);
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 1 && versions[0].Identity.Id == ElementYId), EffectPhase.Deletion,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 2 && versions.Any(version => version.Identity.Id == ElementYId)), EffectPhase.Update,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 1 && versions[0].Payload == entailed), EffectPhase.Update,
+                    It.IsAny<CancellationToken>()), Times.Once);
 
                 this.changeValidator.Verify(validator => validator.ValidateAsync(It.Is<IChangeContext>(context => context.Change.Count == 3), It.IsAny<CancellationToken>()),
                     Times.Once);
@@ -625,14 +633,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.branch.Head = HeadCommitId;
 
-            var duplicate = await this.service.CreateCommitAsync([new DataVersion { Payload = created }, new DataVersion { Payload = entailed }], BranchId,
-                new Commit { OwningProject = ProjectId }, CancellationToken.None);
-
-            Assert.That(duplicate.FirstError.Code, Is.EqualTo("change.identity.duplicate"));
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }, new DataVersion { Payload = entailed }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("already versions"));
 
             this.serviceMocks.Reset();
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("element.effect"));
 
             var failed = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
@@ -646,6 +653,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.logger.VerifyLogged(LogLevel.Warning, "CreateCommitAsync failed with element.effect", Times.Once());
             this.logger.VerifyLogged(LogLevel.Information, "Created commit", Times.Once());
+
+            this.SetUpEffects(EffectPhase.Deletion, _ => true);
+            this.SetUpEffects(EffectPhase.Update, _ => true, deletionOfY);
+
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("deletes data"));
+
+            this.SetUpEffects(EffectPhase.Update, _ => true);
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), new DataVersion { Payload = entailed });
+
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("creates or updates data"));
+
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), deletionOfY, deletionOfY);
+
+            var deletedOnce = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            Assert.That(deletedOnce.Value.Change, Has.Count.EqualTo(2));
         }
 
         [Test]
@@ -989,6 +1015,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.branch.Head = newHeadId;
 
             return this.branch;
+        }
+
+        private void SetUpEffects(EffectPhase phase, Func<IReadOnlyList<DataVersion>, bool> applies, params DataVersion[] effects)
+        {
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.Is<IReadOnlyList<DataVersion>>(versions => applies(versions)),
+                    phase, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(effects));
         }
 
         [Test]

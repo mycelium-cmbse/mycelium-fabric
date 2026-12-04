@@ -27,6 +27,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     public interface IElementRule<in TElement> : IElementRule where TElement : class, IElement
     {
         /// <summary>
+        /// Gets the <see cref="RulePhase"/> the rule runs in.
+        /// </summary>
+        RulePhase Phase { get; }
+
+        /// <summary>
         /// Validates an element that a change creates or updates.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change.</param>

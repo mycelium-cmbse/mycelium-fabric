@@ -36,16 +36,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     public class ProjectDataVersioningService : ServiceBase, IProjectDataVersioningService
     {
         /// <summary>
-        /// The code of the error that a change updates data the deletion of an element in the same change deletes.
-        /// </summary>
-        private const string DependentUpdatedCode = "change.dependent.updated";
-
-        /// <summary>
-        /// The key of the metadata of a <see cref="DependentUpdatedCode"/> error that lists the data identities involved.
-        /// </summary>
-        private const string IdentitiesMetadataKey = "identities";
-
-        /// <summary>
         /// The smallest interval the data store distinguishes between two commit timestamps.
         /// </summary>
         private static readonly TimeSpan TimestampResolution = TimeSpan.FromTicks(10);
@@ -652,9 +642,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 var mergeCommit = await this.CommitChangeAsync(transaction, projectId, branch.Value, change, pending.Value, new Commit { Description = description },
                     cancellationToken);
 
-                if (mergeCommit.IsError && mergeCommit.FirstError.Code == DependentUpdatedCode)
+                if (mergeCommit.IsError && mergeCommit.Errors.TrueForAll(error => error.Code == DependentUpdatedError.Code))
                 {
-                    return this.Conflicted(pending.Value.Count, baseBranchId, projectId, (List<Guid>)mergeCommit.FirstError.Metadata[IdentitiesMetadataKey]);
+                    List<Guid> conflicts = [.. mergeCommit.Errors.SelectMany(error => (List<Guid>)error.Metadata[DependentUpdatedError.IdentitiesMetadataKey]).Distinct()];
+
+                    return this.Conflicted(pending.Value.Count, baseBranchId, projectId, conflicts);
                 }
 
                 return mergeCommit.IsError ? mergeCommit.Errors : new MergeResult { MergeCommit = mergeCommit.Value.Id };
@@ -695,6 +687,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 return await this.ProjectRepository.UpdateAsync(transaction, project.Value, cancellationToken);
             }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Gives the clause of the contract of an effect phase that a version returned by one of its effects breaks.
+        /// </summary>
+        /// <param name="phase">The <see cref="EffectPhase"/> of the effect.</param>
+        /// <param name="effect">The version the effect returns.</param>
+        /// <param name="identityId">The identifier of the data the version names, <see cref="Guid.Empty"/> when it names none.</param>
+        /// <param name="changedIds">The identifiers of the data identities the change already versions.</param>
+        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <returns>The breach, or <c>null</c> when the version keeps to the contract.</returns>
+        private static string EffectBreach(EffectPhase phase, DataVersion effect, Guid identityId, HashSet<Guid> changedIds, Dictionary<Guid, DataVersion> previousState)
+        {
+            return (phase, effect.Payload) switch
+            {
+                _ when identityId == Guid.Empty => "names no data",
+                _ when changedIds.Contains(identityId) => "versions data the change already versions",
+                (EffectPhase.Deletion, not null) => "creates or updates data",
+                (EffectPhase.Deletion, null) when !previousState.ContainsKey(identityId) => "deletes data the previous commits do not hold",
+                (EffectPhase.Update, null) => "deletes data",
+                (EffectPhase.Update, _) when effect.Identity is { } identity && identity.Id != Guid.Empty && identity.Id != identityId =>
+                    "names an identity that is not the identifier of its payload",
+                _ => null
+            };
         }
 
         /// <summary>
@@ -803,6 +819,48 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private static DateTime ToStoreResolution(DateTime timestamp)
         {
             return new DateTime(timestamp.Ticks - timestamp.Ticks % TimestampResolution.Ticks, timestamp.Kind);
+        }
+
+        /// <summary>
+        /// Verifies that the versions the effects of one phase return keep to the contract of the phase.
+        /// </summary>
+        /// <param name="phase">The <see cref="EffectPhase"/> of the effects.</param>
+        /// <param name="effects">The versions the effects return.</param>
+        /// <param name="versions">The versions of the change so far.</param>
+        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <returns>The versions, a deletion that several effects return being kept once.</returns>
+        /// <exception cref="InvalidOperationException">A version breaks the contract of the phase, or update effects version the same data twice.</exception>
+        /// <remarks>
+        /// A breach is a defect of an effect, not of the request, so it is not reported as a validation error of the change.
+        /// </remarks>
+        private static List<DataVersion> VerifyEffects(EffectPhase phase, IReadOnlyList<DataVersion> effects, IReadOnlyList<DataVersion> versions,
+            Dictionary<Guid, DataVersion> previousState)
+        {
+            var changedIds = versions.Select(version => version.Identity.Id).ToHashSet();
+            var effectIds = new HashSet<Guid>();
+            List<DataVersion> verified = [];
+
+            foreach (var effect in effects)
+            {
+                var identityId = effect.Payload?.Id ?? effect.Identity?.Id ?? Guid.Empty;
+                var breach = EffectBreach(phase, effect, identityId, changedIds, previousState);
+
+                if (breach != null)
+                {
+                    throw new InvalidOperationException($"An effect of the {phase} phase {breach}: {identityId}.");
+                }
+
+                if (effectIds.Add(identityId))
+                {
+                    verified.Add(effect);
+                }
+                else if (phase != EffectPhase.Deletion)
+                {
+                    throw new InvalidOperationException($"The effects of the {phase} phase version the data {identityId} more than once.");
+                }
+            }
+
+            return verified;
         }
 
         /// <summary>
@@ -946,36 +1004,49 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="previousState">The state at the previous commits, by data identity.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions that are written, or the errors that prevented resolving them.</returns>
+        /// <exception cref="InvalidOperationException">An effect breaks the contract of its <see cref="EffectPhase"/>.</exception>
         /// <remarks>
-        /// The effects of the versions added in one round are resolved in the next, until a round adds none; since an effect cannot version
-        /// data the change already versions, the change only grows.
+        /// Each <see cref="EffectPhase"/> computes the effects of every version of the change, then of the versions it adds, until it adds none,
+        /// before the next phase starts; since only the deletion phase deletes, and it only deletes, every deletion is known before an update
+        /// effect runs. An effect cannot version data the change already versions, so the change only grows.
         /// </remarks>
         private async Task<ErrorOr<List<DataVersion>>> ExpandChangeAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> previousIds, IReadOnlyList<DataVersion> change,
             Dictionary<Guid, DataVersion> previousState, CancellationToken cancellationToken)
         {
-            List<DataVersion> versions = [];
-            var requested = change;
+            var resolved = await this.ResolveChangeAsync(transaction, previousIds, [], change, previousState, cancellationToken);
 
-            while (requested.Count > 0)
+            if (resolved.IsError)
             {
-                var added = await this.ResolveChangeAsync(transaction, previousIds, versions, requested, previousState, cancellationToken);
+                return resolved.Errors;
+            }
 
-                if (added.IsError)
+            var versions = resolved.Value;
+
+            foreach (var phase in Enum.GetValues<EffectPhase>())
+            {
+                IReadOnlyList<DataVersion> unseen = [.. versions];
+
+                while (unseen.Count > 0)
                 {
-                    return added.Errors;
+                    var context = new ChangeContext(transaction, versions, previousState, this.DataRepository);
+                    var effects = await this.ChangeExpander.ComputeEffectsAsync(context, unseen, phase, cancellationToken);
+
+                    if (effects.IsError)
+                    {
+                        return effects.Errors;
+                    }
+
+                    var verified = VerifyEffects(phase, effects.Value, versions, previousState);
+                    var added = await this.ResolveChangeAsync(transaction, previousIds, versions, verified, previousState, cancellationToken);
+
+                    if (added.IsError)
+                    {
+                        return added.Errors;
+                    }
+
+                    versions.AddRange(added.Value);
+                    unseen = added.Value;
                 }
-
-                versions.AddRange(added.Value);
-
-                var context = new ChangeContext(transaction, versions, previousState, this.DataRepository);
-                var effects = await this.ChangeExpander.ComputeEffectsAsync(context, added.Value, cancellationToken);
-
-                if (effects.IsError)
-                {
-                    return effects.Errors;
-                }
-
-                requested = effects.Value;
             }
 
             return versions;
@@ -1393,9 +1464,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             List<Guid> involved = [.. updatedDependents, .. dependedOn.Value];
 
-            return Error.Validation(DependentUpdatedCode,
+            return Error.Validation(DependentUpdatedError.Code,
                 $"The change updates {string.Join(", ", updatedDependents)}, which the deletion of {string.Join(", ", dependedOn.Value)} deletes.",
-                new Dictionary<string, object> { [IdentitiesMetadataKey] = involved });
+                new Dictionary<string, object> { [DependentUpdatedError.IdentitiesMetadataKey] = involved });
         }
 
         /// <summary>
