@@ -37,6 +37,8 @@ namespace Mycelium.Fabric.Agent.Tests.Modules
 
         private static readonly object ShowsApps = new { mcpApps = new { mimeTypes = new[] { "text/html;profile=mcp-app" } } };
 
+        private static readonly object ShowsPlainHtml = new { mcpApps = new { mimeTypes = new[] { "text/html" } } };
+
         [Test]
         public void VerifyAddRoutes()
         {
@@ -164,7 +166,7 @@ namespace Mycelium.Fabric.Agent.Tests.Modules
             var appliedEvents = await ReadEventsAsync(applied);
             var resultsForLlm = calls[3].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
 
-            using var alsoApplied = await PostRunAsync(client, Conversation, "run-3", "Add a third package.", new { mcpApps = new { mimeTypes = new[] { "text/html" } } });
+            using var alsoApplied = await PostRunAsync(client, Conversation, "run-3", "Add a third package.", ShowsPlainHtml);
             var alsoAppliedEvents = await ReadEventsAsync(alsoApplied);
             var alsoResultsForLlm = calls[5].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
             var warnings = application.ApiLogger.Collector.GetSnapshot().Where(record => record.Level == LogLevel.Warning).Select(record => record.Message).ToList();
