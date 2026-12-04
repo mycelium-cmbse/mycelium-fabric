@@ -48,11 +48,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'quotes', message.quotes
                 )
                 || jsonb_build_object(
-                    'replies', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.position) FROM fabric.comment_replies AS link WHERE link.source_id = thing.id), '[]'::jsonb)
+                    'owningReview', comment.owning_review,
+                    'replies', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.reply AS opposite WHERE opposite.owning_comment = thing.id), '[]'::jsonb)
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
             JOIN fabric.message ON message.id = thing.id
+            JOIN fabric.comment ON comment.id = thing.id
             WHERE thing.class_kind = @class_kind
             """;
 
@@ -69,12 +71,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 quotes = @message_quotes
             WHERE id = @id
                 AND (quotes) IS DISTINCT FROM (@message_quotes);
-            DELETE FROM fabric.comment_replies
-            WHERE source_id = @id AND (position > cardinality(@comment_replies) OR target_id IS DISTINCT FROM (@comment_replies)[position]);
-            INSERT INTO fabric.comment_replies (source_id, target_id, position)
-            SELECT @id, element.target_id, element.position
-            FROM unnest(@comment_replies) WITH ORDINALITY AS element(target_id, position)
-            ON CONFLICT (source_id, position) DO NOTHING;
+            UPDATE fabric.comment SET
+                owning_review = @comment_owning_review
+            WHERE id = @id
+                AND (owning_review) IS DISTINCT FROM (@comment_owning_review);
             """;
 
         /// <summary>
@@ -131,17 +131,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'replies'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningReview', 'replies'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
             INSERT INTO fabric.message (id, quotes)
             VALUES (@id, @message_quotes);
-            INSERT INTO fabric.comment (id)
-            VALUES (@id);
-            INSERT INTO fabric.comment_replies (source_id, target_id, position)
-            SELECT @id, element.target_id, element.position
-            FROM unnest(@comment_replies) WITH ORDINALITY AS element(target_id, position);
+            INSERT INTO fabric.comment (id, owning_review)
+            VALUES (@id, @comment_owning_review);
             """;
 
         /// <summary>
@@ -151,7 +148,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'replies']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningReview', 'replies']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -240,9 +237,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = (object)dto.Quotes ?? DBNull.Value
             });
-            command.Parameters.Add(new NpgsqlParameter("comment_replies", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("comment_owning_review", NpgsqlDbType.Uuid)
             {
-                Value = dto.Replies == null ? Array.Empty<Guid>() : dto.Replies.ToArray()
+                Value = dto.OwningReview
             });
         }
     }

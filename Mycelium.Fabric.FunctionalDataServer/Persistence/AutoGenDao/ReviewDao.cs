@@ -45,11 +45,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'updatedBy', auditable_thing.updated_by
                 )
                 || jsonb_build_object(
-                    'comments', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.position) FROM fabric.review_comments AS link WHERE link.source_id = thing.id), '[]'::jsonb),
+                    'comments', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.comment AS opposite WHERE opposite.owning_review = thing.id), '[]'::jsonb),
+                    'owningProject', review.owning_project,
                     'reviewers', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.review_reviewers AS link WHERE link.source_id = thing.id), '[]'::jsonb)
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
+            JOIN fabric.review ON review.id = thing.id
             WHERE thing.class_kind = @class_kind
             """;
 
@@ -62,12 +64,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 updated_by = @auditable_thing_updated_by
             WHERE id = @id
                 AND (updated_by) IS DISTINCT FROM (@auditable_thing_updated_by);
-            DELETE FROM fabric.review_comments
-            WHERE source_id = @id AND (position > cardinality(@review_comments) OR target_id IS DISTINCT FROM (@review_comments)[position]);
-            INSERT INTO fabric.review_comments (source_id, target_id, position)
-            SELECT @id, element.target_id, element.position
-            FROM unnest(@review_comments) WITH ORDINALITY AS element(target_id, position)
-            ON CONFLICT (source_id, position) DO NOTHING;
+            UPDATE fabric.review SET
+                owning_project = @review_owning_project
+            WHERE id = @id
+                AND (owning_project) IS DISTINCT FROM (@review_owning_project);
             DELETE FROM fabric.review_reviewers
             WHERE source_id = @id AND target_id <> ALL(@review_reviewers);
             INSERT INTO fabric.review_reviewers (source_id, target_id)
@@ -130,15 +130,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'comments', 'reviewers'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'comments', 'owningProject', 'reviewers'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
-            INSERT INTO fabric.review (id)
-            VALUES (@id);
-            INSERT INTO fabric.review_comments (source_id, target_id, position)
-            SELECT @id, element.target_id, element.position
-            FROM unnest(@review_comments) WITH ORDINALITY AS element(target_id, position);
+            INSERT INTO fabric.review (id, owning_project)
+            VALUES (@id, @review_owning_project);
             INSERT INTO fabric.review_reviewers (source_id, target_id)
             SELECT @id, element.target_id
             FROM unnest(@review_reviewers) AS element(target_id);
@@ -151,7 +148,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'comments', 'reviewers']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'comments', 'owningProject', 'reviewers']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -236,9 +233,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = dto.UpdatedBy
             });
-            command.Parameters.Add(new NpgsqlParameter("review_comments", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("review_owning_project", NpgsqlDbType.Uuid)
             {
-                Value = dto.Comments == null ? Array.Empty<Guid>() : dto.Comments.ToArray()
+                Value = dto.OwningProject
             });
             command.Parameters.Add(new NpgsqlParameter("review_reviewers", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
             {

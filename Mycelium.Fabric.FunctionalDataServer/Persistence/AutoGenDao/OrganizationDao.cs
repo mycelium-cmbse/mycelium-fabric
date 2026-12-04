@@ -45,9 +45,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'updatedBy', auditable_thing.updated_by
                 )
                 || jsonb_build_object(
-                    'involvedUser', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.organization_member AS opposite WHERE opposite.organization = thing.id), '[]'::jsonb),
+                    'involvedUser', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.organization_member AS opposite WHERE opposite.owning_organization = thing.id), '[]'::jsonb),
                     'policy', organization.policy,
-                    'projects', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.functional_project AS opposite WHERE opposite.belongs_to = thing.id), '[]'::jsonb)
+                    'projects', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.functional_project AS opposite WHERE opposite.owning_organization = thing.id), '[]'::jsonb)
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id

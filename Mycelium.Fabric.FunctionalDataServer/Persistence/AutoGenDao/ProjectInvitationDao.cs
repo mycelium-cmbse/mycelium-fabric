@@ -49,7 +49,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 )
                 || jsonb_build_object(
                     'ownerships', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.project_invitation_ownerships AS link WHERE link.source_id = thing.id), '[]'::jsonb),
-                    'project', project_invitation.project
+                    'owningProject', project_invitation.owning_project
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
@@ -72,9 +72,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             WHERE id = @id
                 AND (invitee) IS DISTINCT FROM (@invitation_invitee);
             UPDATE fabric.project_invitation SET
-                project = @project_invitation_project
+                owning_project = @project_invitation_owning_project
             WHERE id = @id
-                AND (project) IS DISTINCT FROM (@project_invitation_project);
+                AND (owning_project) IS DISTINCT FROM (@project_invitation_owning_project);
             DELETE FROM fabric.project_invitation_ownerships
             WHERE source_id = @id AND target_id <> ALL(@project_invitation_ownerships);
             INSERT INTO fabric.project_invitation_ownerships (source_id, target_id)
@@ -137,14 +137,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'ownerships', 'project'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'ownerships', 'owningProject'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
             INSERT INTO fabric.invitation (id, invitee)
             VALUES (@id, @invitation_invitee);
-            INSERT INTO fabric.project_invitation (id, project)
-            VALUES (@id, @project_invitation_project);
+            INSERT INTO fabric.project_invitation (id, owning_project)
+            VALUES (@id, @project_invitation_owning_project);
             INSERT INTO fabric.project_invitation_ownerships (source_id, target_id)
             SELECT @id, element.target_id
             FROM unnest(@project_invitation_ownerships) AS element(target_id);
@@ -157,7 +157,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'ownerships', 'project']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'ownerships', 'owningProject']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -246,9 +246,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = (object)dto.Invitee ?? DBNull.Value
             });
-            command.Parameters.Add(new NpgsqlParameter("project_invitation_project", NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("project_invitation_owning_project", NpgsqlDbType.Uuid)
             {
-                Value = dto.Project
+                Value = dto.OwningProject
             });
             command.Parameters.Add(new NpgsqlParameter("project_invitation_ownerships", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
             {

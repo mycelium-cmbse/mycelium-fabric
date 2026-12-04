@@ -44,8 +44,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'createdBy', auditable_thing.created_by,
                     'updatedBy', auditable_thing.updated_by
                 )
+                || jsonb_build_object(
+                    'owningProject', functional_project_policy.owning_project
+                )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
+            JOIN fabric.functional_project_policy ON functional_project_policy.id = thing.id
             WHERE thing.class_kind = @class_kind
             """;
 
@@ -58,6 +62,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 updated_by = @auditable_thing_updated_by
             WHERE id = @id
                 AND (updated_by) IS DISTINCT FROM (@auditable_thing_updated_by);
+            UPDATE fabric.functional_project_policy SET
+                owning_project = @functional_project_policy_owning_project
+            WHERE id = @id
+                AND (owning_project) IS DISTINCT FROM (@functional_project_policy_owning_project);
             """;
 
         /// <summary>
@@ -114,12 +122,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'owningProject'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
-            INSERT INTO fabric.functional_project_policy (id)
-            VALUES (@id);
+            INSERT INTO fabric.functional_project_policy (id, owning_project)
+            VALUES (@id, @functional_project_policy_owning_project);
             """;
 
         /// <summary>
@@ -129,7 +137,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'owningProject']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -213,6 +221,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             command.Parameters.Add(new NpgsqlParameter("auditable_thing_updated_by", NpgsqlDbType.Uuid)
             {
                 Value = dto.UpdatedBy
+            });
+            command.Parameters.Add(new NpgsqlParameter("functional_project_policy_owning_project", NpgsqlDbType.Uuid)
+            {
+                Value = dto.OwningProject
             });
         }
     }

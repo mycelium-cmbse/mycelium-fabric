@@ -47,9 +47,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 || jsonb_build_object(
                     'quotes', message.quotes
                 )
+                || jsonb_build_object(
+                    'owningComment', reply.owning_comment
+                )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
             JOIN fabric.message ON message.id = thing.id
+            JOIN fabric.reply ON reply.id = thing.id
             WHERE thing.class_kind = @class_kind
             """;
 
@@ -66,6 +70,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 quotes = @message_quotes
             WHERE id = @id
                 AND (quotes) IS DISTINCT FROM (@message_quotes);
+            UPDATE fabric.reply SET
+                owning_comment = @reply_owning_comment
+            WHERE id = @id
+                AND (owning_comment) IS DISTINCT FROM (@reply_owning_comment);
             """;
 
         /// <summary>
@@ -122,14 +130,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningComment'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
             INSERT INTO fabric.message (id, quotes)
             VALUES (@id, @message_quotes);
-            INSERT INTO fabric.reply (id)
-            VALUES (@id);
+            INSERT INTO fabric.reply (id, owning_comment)
+            VALUES (@id, @reply_owning_comment);
             """;
 
         /// <summary>
@@ -139,7 +147,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningComment']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -227,6 +235,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             command.Parameters.Add(new NpgsqlParameter("message_quotes", NpgsqlDbType.Uuid)
             {
                 Value = (object)dto.Quotes ?? DBNull.Value
+            });
+            command.Parameters.Add(new NpgsqlParameter("reply_owning_comment", NpgsqlDbType.Uuid)
+            {
+                Value = dto.OwningComment
             });
         }
     }

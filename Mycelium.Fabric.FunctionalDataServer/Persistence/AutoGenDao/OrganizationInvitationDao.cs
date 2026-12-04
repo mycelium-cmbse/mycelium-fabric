@@ -48,7 +48,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'invitee', invitation.invitee
                 )
                 || jsonb_build_object(
-                    'organization', organization_invitation.organization
+                    'owningOrganization', organization_invitation.owning_organization
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
@@ -71,9 +71,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             WHERE id = @id
                 AND (invitee) IS DISTINCT FROM (@invitation_invitee);
             UPDATE fabric.organization_invitation SET
-                organization = @organization_invitation_organization
+                owning_organization = @organization_invitation_owning_organization
             WHERE id = @id
-                AND (organization) IS DISTINCT FROM (@organization_invitation_organization);
+                AND (owning_organization) IS DISTINCT FROM (@organization_invitation_owning_organization);
             """;
 
         /// <summary>
@@ -130,14 +130,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'organization'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'owningOrganization'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
             INSERT INTO fabric.invitation (id, invitee)
             VALUES (@id, @invitation_invitee);
-            INSERT INTO fabric.organization_invitation (id, organization)
-            VALUES (@id, @organization_invitation_organization);
+            INSERT INTO fabric.organization_invitation (id, owning_organization)
+            VALUES (@id, @organization_invitation_owning_organization);
             """;
 
         /// <summary>
@@ -147,7 +147,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'organization']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'invitee', 'owningOrganization']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -236,9 +236,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = (object)dto.Invitee ?? DBNull.Value
             });
-            command.Parameters.Add(new NpgsqlParameter("organization_invitation_organization", NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("organization_invitation_owning_organization", NpgsqlDbType.Uuid)
             {
-                Value = dto.Organization
+                Value = dto.OwningOrganization
             });
         }
     }

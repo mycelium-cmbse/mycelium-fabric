@@ -46,7 +46,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 )
                 || jsonb_build_object(
                     'activeOwnership', project_member.active_ownership,
-                    'isPartOf', project_member.is_part_of,
+                    'owningProject', project_member.owning_project,
                     'owns', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.project_member_owns AS link WHERE link.source_id = thing.id), '[]'::jsonb),
                     'user', project_member.model_user
                 )
@@ -67,10 +67,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 AND (updated_by) IS DISTINCT FROM (@auditable_thing_updated_by);
             UPDATE fabric.project_member SET
                 active_ownership = @project_member_active_ownership,
-                is_part_of = @project_member_is_part_of,
+                owning_project = @project_member_owning_project,
                 model_user = @project_member_model_user
             WHERE id = @id
-                AND (active_ownership, is_part_of, model_user) IS DISTINCT FROM (@project_member_active_ownership, @project_member_is_part_of, @project_member_model_user);
+                AND (active_ownership, owning_project, model_user) IS DISTINCT FROM (@project_member_active_ownership, @project_member_owning_project, @project_member_model_user);
             DELETE FROM fabric.project_member_owns
             WHERE source_id = @id AND target_id <> ALL(@project_member_owns);
             INSERT INTO fabric.project_member_owns (source_id, target_id)
@@ -133,12 +133,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'activeOwnership', 'isPartOf', 'owns', 'user'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'activeOwnership', 'owningProject', 'owns', 'user'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
-            INSERT INTO fabric.project_member (id, active_ownership, is_part_of, model_user)
-            VALUES (@id, @project_member_active_ownership, @project_member_is_part_of, @project_member_model_user);
+            INSERT INTO fabric.project_member (id, active_ownership, owning_project, model_user)
+            VALUES (@id, @project_member_active_ownership, @project_member_owning_project, @project_member_model_user);
             INSERT INTO fabric.project_member_owns (source_id, target_id)
             SELECT @id, element.target_id
             FROM unnest(@project_member_owns) AS element(target_id);
@@ -151,7 +151,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'activeOwnership', 'isPartOf', 'owns', 'user']
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'activeOwnership', 'owningProject', 'owns', 'user']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
             RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
@@ -240,9 +240,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = (object)dto.ActiveOwnership ?? DBNull.Value
             });
-            command.Parameters.Add(new NpgsqlParameter("project_member_is_part_of", NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("project_member_owning_project", NpgsqlDbType.Uuid)
             {
-                Value = dto.IsPartOf
+                Value = dto.OwningProject
             });
             command.Parameters.Add(new NpgsqlParameter("project_member_model_user", NpgsqlDbType.Uuid)
             {
