@@ -21,6 +21,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
 
     using NUnit.Framework;
 
+    using ServiceLayer = Mycelium.Fabric.FunctionalDataServer.Services;
+
     [TestFixture]
     public class ServiceCollectionExtensionsTestFixture
     {
@@ -33,9 +35,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
             [typeof(IDao<IFunctionalProject>)] = typeof(FunctionalProjectDao),
             [typeof(IDao<IFunctionalProjectPolicy>)] = typeof(FunctionalProjectPolicyDao),
             [typeof(IDao<IOrganization>)] = typeof(OrganizationDao),
+            [typeof(IDao<IOrganizationInvitation>)] = typeof(OrganizationInvitationDao),
             [typeof(IDao<IOrganizationMember>)] = typeof(OrganizationMemberDao),
             [typeof(IDao<IOrganizationPolicy>)] = typeof(OrganizationPolicyDao),
             [typeof(IDao<IOwnership>)] = typeof(OwnershipDao),
+            [typeof(IDao<IProjectInvitation>)] = typeof(ProjectInvitationDao),
             [typeof(IDao<IProjectMember>)] = typeof(ProjectMemberDao),
             [typeof(IDao<IReply>)] = typeof(ReplyDao),
             [typeof(IDao<IReview>)] = typeof(ReviewDao),
@@ -54,6 +58,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(services.Select(descriptor => descriptor.ServiceType).Where(IsDaoInterface), Is.EquivalentTo(ExpectedDaos.Keys));
+                Assert.That(services.Select(descriptor => descriptor.ServiceType),
+                    Has.None.EqualTo(typeof(ServiceLayer.IManagedValueProvider)).And.None.EqualTo(typeof(ServiceLayer.IActingUserSetter)));
                 Assert.That(services.Where(descriptor => SingletonServices.Contains(descriptor.ServiceType)).Select(descriptor => descriptor.Lifetime),
                     Is.EqualTo(new[] { ServiceLifetime.Singleton, ServiceLifetime.Singleton }));
 

@@ -47,26 +47,33 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 || jsonb_build_object(
                     'quotes', message.quotes
                 )
+                || jsonb_build_object(
+                    'owningComment', reply.owning_comment
+                )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
             JOIN fabric.message ON message.id = thing.id
+            JOIN fabric.reply ON reply.id = thing.id
             WHERE thing.class_kind = @class_kind
             """;
 
         /// <summary>
-        /// The statements that write the relational state of a stored object that differs from its new state: each class row whose scalar reference
-        /// columns changed, and the link-table rows of each collection that are no longer listed or are new.
+        /// The statements that write the relational state of a stored object that differs from its new state: each class row whose updatable scalar
+        /// reference columns changed, and the link-table rows of each collection that are no longer listed or are new.
         /// </summary>
         private const string UpdateRelationSql = """
             UPDATE fabric.auditable_thing SET
-                created_by = @auditable_thing_created_by,
                 updated_by = @auditable_thing_updated_by
             WHERE id = @id
-                AND (created_by, updated_by) IS DISTINCT FROM (@auditable_thing_created_by, @auditable_thing_updated_by);
+                AND (updated_by) IS DISTINCT FROM (@auditable_thing_updated_by);
             UPDATE fabric.message SET
                 quotes = @message_quotes
             WHERE id = @id
                 AND (quotes) IS DISTINCT FROM (@message_quotes);
+            UPDATE fabric.reply SET
+                owning_comment = @reply_owning_comment
+            WHERE id = @id
+                AND (owning_comment) IS DISTINCT FROM (@reply_owning_comment);
             """;
 
         /// <summary>
@@ -118,25 +125,32 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <summary>
         /// Gets the statements that store a new object: the root row with its JSON document without reference members, one row per class from
         /// the root down to this class with the scalar reference columns declared there, and the rows of every link-table collection.
+        /// The database assigns the transaction time to the managed date and time values assigned on creation, and the root insert returns them
+        /// for <see cref="ApplyManagedTimesOnCreate" />.
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes']);
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningComment'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
             INSERT INTO fabric.message (id, quotes)
             VALUES (@id, @message_quotes);
-            INSERT INTO fabric.reply (id)
-            VALUES (@id);
+            INSERT INTO fabric.reply (id, owning_comment)
+            VALUES (@id, @reply_owning_comment);
             """;
 
         /// <summary>
         /// Gets the statement that replaces the JSON document of one stored object of this class, without its reference members.
+        /// The database assigns the transaction time to the managed date and time values assigned on update, and the stored values of those
+        /// assigned on creation only are kept; the statement returns all of them for <see cref="ApplyManagedTimesOnUpdate" />.
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes']
-            WHERE id = @id AND class_kind = @class_kind;
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningComment']
+                || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
+            WHERE id = @id AND class_kind = @class_kind
+            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             """;
 
         /// <summary>
@@ -146,6 +160,38 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             DELETE FROM fabric.thing
             WHERE id = @id AND class_kind = @class_kind;
             """;
+
+        /// <summary>
+        /// Applies to a created object the managed date and time values that the database assigned on creation, as returned by
+        /// <see cref="CreateSql" />.
+        /// </summary>
+        /// <param name="dto">
+        /// The object passed in for creation, which receives the assigned values.
+        /// </param>
+        /// <param name="reader">
+        /// The reader positioned on the row that the create statement returned.
+        /// </param>
+        protected override void ApplyManagedTimesOnCreate(IReply dto, NpgsqlDataReader reader)
+        {
+            dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
+            dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
+        }
+
+        /// <summary>
+        /// Applies to an updated object the managed date and time values stored by the update, as returned by <see cref="UpdateDataSql" />: the
+        /// transaction time of those assigned on update and the kept value of those assigned on creation only.
+        /// </summary>
+        /// <param name="dto">
+        /// The object passed in for update, which receives the stored values.
+        /// </param>
+        /// <param name="reader">
+        /// The reader positioned on the row that the update statement returned.
+        /// </param>
+        protected override void ApplyManagedTimesOnUpdate(IReply dto, NpgsqlDataReader reader)
+        {
+            dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
+            dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
+        }
 
         /// <summary>
         /// Writes the scalar reference columns and link-table rows of a stored object that differ from <paramref name="dto" />.
@@ -189,6 +235,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             command.Parameters.Add(new NpgsqlParameter("message_quotes", NpgsqlDbType.Uuid)
             {
                 Value = (object)dto.Quotes ?? DBNull.Value
+            });
+            command.Parameters.Add(new NpgsqlParameter("reply_owning_comment", NpgsqlDbType.Uuid)
+            {
+                Value = dto.OwningComment
             });
         }
     }

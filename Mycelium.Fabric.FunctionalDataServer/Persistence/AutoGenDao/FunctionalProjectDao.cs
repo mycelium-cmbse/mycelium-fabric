@@ -45,12 +45,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     'updatedBy', auditable_thing.updated_by
                 )
                 || jsonb_build_object(
-                    'belongsTo', functional_project.belongs_to,
-                    'branchRules', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.functional_project_branch_rules AS link WHERE link.source_id = thing.id), '[]'::jsonb),
-                    'defines', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.functional_project_defines AS link WHERE link.source_id = thing.id), '[]'::jsonb),
-                    'involves', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.project_member AS opposite WHERE opposite.is_part_of = thing.id), '[]'::jsonb),
+                    'branchRules', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.branch_protection_rule AS opposite WHERE opposite.owning_project = thing.id), '[]'::jsonb),
+                    'defines', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.ownership AS opposite WHERE opposite.owning_project = thing.id), '[]'::jsonb),
+                    'involves', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.project_member AS opposite WHERE opposite.owning_project = thing.id), '[]'::jsonb),
+                    'owningOrganization', functional_project.owning_organization,
                     'policy', functional_project.policy,
-                    'reviews', COALESCE((SELECT jsonb_agg(link.target_id ORDER BY link.target_id) FROM fabric.functional_project_reviews AS link WHERE link.source_id = thing.id), '[]'::jsonb)
+                    'reviews', COALESCE((SELECT jsonb_agg(opposite.id ORDER BY opposite.id) FROM fabric.review AS opposite WHERE opposite.owning_project = thing.id), '[]'::jsonb)
                 )
             FROM fabric.thing
             JOIN fabric.auditable_thing ON auditable_thing.id = thing.id
@@ -59,38 +59,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             """;
 
         /// <summary>
-        /// The statements that write the relational state of a stored object that differs from its new state: each class row whose scalar reference
-        /// columns changed, and the link-table rows of each collection that are no longer listed or are new.
+        /// The statements that write the relational state of a stored object that differs from its new state: each class row whose updatable scalar
+        /// reference columns changed, and the link-table rows of each collection that are no longer listed or are new.
         /// </summary>
         private const string UpdateRelationSql = """
             UPDATE fabric.auditable_thing SET
-                created_by = @auditable_thing_created_by,
                 updated_by = @auditable_thing_updated_by
             WHERE id = @id
-                AND (created_by, updated_by) IS DISTINCT FROM (@auditable_thing_created_by, @auditable_thing_updated_by);
+                AND (updated_by) IS DISTINCT FROM (@auditable_thing_updated_by);
             UPDATE fabric.functional_project SET
-                belongs_to = @functional_project_belongs_to,
+                owning_organization = @functional_project_owning_organization,
                 policy = @functional_project_policy
             WHERE id = @id
-                AND (belongs_to, policy) IS DISTINCT FROM (@functional_project_belongs_to, @functional_project_policy);
-            DELETE FROM fabric.functional_project_branch_rules
-            WHERE source_id = @id AND target_id <> ALL(@functional_project_branch_rules);
-            INSERT INTO fabric.functional_project_branch_rules (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_branch_rules) AS element(target_id)
-            ON CONFLICT (source_id, target_id) DO NOTHING;
-            DELETE FROM fabric.functional_project_defines
-            WHERE source_id = @id AND target_id <> ALL(@functional_project_defines);
-            INSERT INTO fabric.functional_project_defines (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_defines) AS element(target_id)
-            ON CONFLICT (source_id, target_id) DO NOTHING;
-            DELETE FROM fabric.functional_project_reviews
-            WHERE source_id = @id AND target_id <> ALL(@functional_project_reviews);
-            INSERT INTO fabric.functional_project_reviews (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_reviews) AS element(target_id)
-            ON CONFLICT (source_id, target_id) DO NOTHING;
+                AND (owning_organization, policy) IS DISTINCT FROM (@functional_project_owning_organization, @functional_project_policy);
             """;
 
         /// <summary>
@@ -142,32 +123,30 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <summary>
         /// Gets the statements that store a new object: the root row with its JSON document without reference members, one row per class from
         /// the root down to this class with the scalar reference columns declared there, and the rows of every link-table collection.
+        /// The database assigns the transaction time to the managed date and time values assigned on creation, and the root insert returns them
+        /// for <see cref="ApplyManagedTimesOnCreate" />.
         /// </summary>
         protected override string CreateSql => """
             INSERT INTO fabric.thing (id, class_kind, data)
-            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'belongsTo', 'branchRules', 'defines', 'involves', 'policy', 'reviews']);
+            VALUES (@id, @class_kind, @data - ARRAY['createdBy', 'updatedBy', 'branchRules', 'defines', 'involves', 'owningOrganization', 'policy', 'reviews'] || jsonb_build_object('createdOn', fabric.now_utc(), 'updatedOn', fabric.now_utc()))
+            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             INSERT INTO fabric.auditable_thing (id, created_by, updated_by)
             VALUES (@id, @auditable_thing_created_by, @auditable_thing_updated_by);
-            INSERT INTO fabric.functional_project (id, belongs_to, policy)
-            VALUES (@id, @functional_project_belongs_to, @functional_project_policy);
-            INSERT INTO fabric.functional_project_branch_rules (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_branch_rules) AS element(target_id);
-            INSERT INTO fabric.functional_project_defines (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_defines) AS element(target_id);
-            INSERT INTO fabric.functional_project_reviews (source_id, target_id)
-            SELECT @id, element.target_id
-            FROM unnest(@functional_project_reviews) AS element(target_id);
+            INSERT INTO fabric.functional_project (id, owning_organization, policy)
+            VALUES (@id, @functional_project_owning_organization, @functional_project_policy);
             """;
 
         /// <summary>
         /// Gets the statement that replaces the JSON document of one stored object of this class, without its reference members.
+        /// The database assigns the transaction time to the managed date and time values assigned on update, and the stored values of those
+        /// assigned on creation only are kept; the statement returns all of them for <see cref="ApplyManagedTimesOnUpdate" />.
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
-            SET data = @data - ARRAY['createdBy', 'updatedBy', 'belongsTo', 'branchRules', 'defines', 'involves', 'policy', 'reviews']
-            WHERE id = @id AND class_kind = @class_kind;
+            SET data = @data - ARRAY['createdBy', 'updatedBy', 'branchRules', 'defines', 'involves', 'owningOrganization', 'policy', 'reviews']
+                || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
+            WHERE id = @id AND class_kind = @class_kind
+            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz;
             """;
 
         /// <summary>
@@ -177,6 +156,38 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             DELETE FROM fabric.thing
             WHERE id = @id AND class_kind = @class_kind;
             """;
+
+        /// <summary>
+        /// Applies to a created object the managed date and time values that the database assigned on creation, as returned by
+        /// <see cref="CreateSql" />.
+        /// </summary>
+        /// <param name="dto">
+        /// The object passed in for creation, which receives the assigned values.
+        /// </param>
+        /// <param name="reader">
+        /// The reader positioned on the row that the create statement returned.
+        /// </param>
+        protected override void ApplyManagedTimesOnCreate(IFunctionalProject dto, NpgsqlDataReader reader)
+        {
+            dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
+            dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
+        }
+
+        /// <summary>
+        /// Applies to an updated object the managed date and time values stored by the update, as returned by <see cref="UpdateDataSql" />: the
+        /// transaction time of those assigned on update and the kept value of those assigned on creation only.
+        /// </summary>
+        /// <param name="dto">
+        /// The object passed in for update, which receives the stored values.
+        /// </param>
+        /// <param name="reader">
+        /// The reader positioned on the row that the update statement returned.
+        /// </param>
+        protected override void ApplyManagedTimesOnUpdate(IFunctionalProject dto, NpgsqlDataReader reader)
+        {
+            dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
+            dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
+        }
 
         /// <summary>
         /// Writes the scalar reference columns and link-table rows of a stored object that differ from <paramref name="dto" />.
@@ -217,25 +228,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             {
                 Value = dto.UpdatedBy
             });
-            command.Parameters.Add(new NpgsqlParameter("functional_project_belongs_to", NpgsqlDbType.Uuid)
+            command.Parameters.Add(new NpgsqlParameter("functional_project_owning_organization", NpgsqlDbType.Uuid)
             {
-                Value = dto.BelongsTo
+                Value = dto.OwningOrganization
             });
             command.Parameters.Add(new NpgsqlParameter("functional_project_policy", NpgsqlDbType.Uuid)
             {
                 Value = dto.Policy
-            });
-            command.Parameters.Add(new NpgsqlParameter("functional_project_branch_rules", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
-            {
-                Value = dto.BranchRules == null ? Array.Empty<Guid>() : dto.BranchRules.ToArray()
-            });
-            command.Parameters.Add(new NpgsqlParameter("functional_project_defines", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
-            {
-                Value = dto.Defines == null ? Array.Empty<Guid>() : dto.Defines.ToArray()
-            });
-            command.Parameters.Add(new NpgsqlParameter("functional_project_reviews", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
-            {
-                Value = dto.Reviews == null ? Array.Empty<Guid>() : dto.Reviews.ToArray()
             });
         }
     }
