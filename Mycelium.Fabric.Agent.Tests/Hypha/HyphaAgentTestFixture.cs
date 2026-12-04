@@ -35,6 +35,8 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
         private const string Context = "The user works in this context:\n- project: the satellite";
 
+        private static readonly string LongText = string.Concat(Enumerable.Repeat("A long answer about the satellite. ", 20));
+
         [Test]
         public void VerifyConstructor()
         {
@@ -128,45 +130,132 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
         [Test]
         public async Task RunAsync_WithALongConversation_SummarizesTheOlderMessagesForTheLlmOnly()
         {
-            using var application = new AgentApplicationFactory(TimeSpan.FromMinutes(1), 400);
-            var longText = string.Concat(Enumerable.Repeat("A long answer about the satellite. ", 20));
-            var calls = application.ChatClient.SetupAnswers([.. Enumerable.Range(0, 14).Select(_ => ChatClientMockExtensions.Text(longText))]);
+            using var application = new AgentApplicationFactory(TimeSpan.FromMinutes(1), 2100);
+            var calls = application.ChatClient.SetupAnswers([.. Enumerable.Range(0, 20).Select(_ => ChatClientMockExtensions.Text(LongText))]);
 
             application.ChatClient.Setup(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "The summary of the conversation.")));
 
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
 
-            foreach (var index in Enumerable.Range(0, 14))
-            {
-                await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, $"Question {index}."), null, CancellationToken.None).ToListAsync();
-            }
+            await AskQuestions(agent, 20);
 
             var lastCallTexts = calls[^1].Messages.Select(message => message.Text).ToList();
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(lastCallTexts, Does.Not.Contain("Question 0."));
-                Assert.That(lastCallTexts, Does.Contain("Question 13."));
+                Assert.That(lastCallTexts, Does.Contain("Question 19."));
                 Assert.That(string.Concat(lastCallTexts), Does.Contain("The summary of the conversation."));
-                Assert.That(agent.GetHistory(Conversation), Has.Count.EqualTo(28));
+                Assert.That(agent.GetHistory(Conversation), Has.Count.EqualTo(40));
                 Assert.That(agent.GetHistory(Conversation)[0].Text, Is.EqualTo("Question 0."));
             }
 
-            application.ChatClient.Verify(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+            // The conversation exceeds its limit from the 13th question on: a summary leaves room for several messages.
+            application.ChatClient.Verify(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()), Times.AtMost(3));
         }
 
         [Test]
-        public async Task RunAsync_WithASilentLlm_FailsAfterTheSilenceTimeout()
+        public async Task RunAsync_WithASummarySlowerThanTheSilenceTimeout_WaitsForTheSummary()
         {
-            using var application = new AgentApplicationFactory(TimeSpan.FromMilliseconds(300), 32768);
+            using var application = new AgentApplicationFactory(TimeSpan.FromMilliseconds(300), 2100);
+            var calls = application.ChatClient.SetupAnswers([.. Enumerable.Range(0, 14).Select(_ => ChatClientMockExtensions.Text(LongText))]);
 
-            application.ChatClient.Setup(client => client.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
-                .Returns((IEnumerable<ChatMessage> _, ChatOptions _, CancellationToken cancellationToken) => Silent(cancellationToken));
+            application.ChatClient.Setup(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns(async (IEnumerable<ChatMessage> _, ChatOptions _, CancellationToken cancellationToken) =>
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, "The summary of the conversation."));
+                });
+
+            await AskQuestions(application.Services.GetRequiredService<IHyphaAgent>(), 14);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(calls, Has.Count.EqualTo(14));
+                Assert.That(string.Concat(calls[^1].Messages.Select(message => message.Text)), Does.Contain("The summary of the conversation."));
+            }
+        }
+
+        [Test]
+        public async Task RunAsync_WithACancelledSummary_KeepsTheOlderMessages()
+        {
+            using var application = new AgentApplicationFactory(TimeSpan.FromMinutes(1), 2100);
+            var calls = application.ChatClient.SetupAnswers([.. Enumerable.Range(0, 13).Select(_ => ChatClientMockExtensions.Text(LongText))]);
+            var summarizedTexts = new List<List<string>>();
+
+            application.ChatClient.Setup(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns(async (IEnumerable<ChatMessage> messages, ChatOptions _, CancellationToken cancellationToken) =>
+                {
+                    summarizedTexts.Add([.. messages.Select(message => message.Text)]);
+
+                    if (summarizedTexts.Count == 1)
+                    {
+                        await Task.Delay(Timeout.Infinite, cancellationToken);
+                    }
+
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, "The summary of the conversation."));
+                });
 
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
 
-            Assert.That(() => agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>());
+            await AskQuestions(agent, 12);
+
+            // The user cancels the answer while the LLM summarizes the older messages.
+            using var cancellation = new CancellationTokenSource();
+            var cancelledAnswer = agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Cancelled question."), null, cancellation.Token).ToListAsync().AsTask();
+
+            await WaitUntil(() => summarizedTexts.Count == 1);
+            await cancellation.CancelAsync();
+
+            Assert.That(() => cancelledAnswer, Throws.InstanceOf<OperationCanceledException>());
+
+            await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Next question."), null, CancellationToken.None).ToListAsync();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(calls, Has.Count.EqualTo(13));
+                Assert.That(summarizedTexts, Has.Count.EqualTo(2));
+                Assert.That(summarizedTexts[^1], Does.Contain("Question 0."));
+                Assert.That(string.Concat(calls[^1].Messages.Select(message => message.Text)), Does.Contain("The summary of the conversation."));
+            }
+        }
+
+        [Test]
+        public async Task RunAsync_WithALlmSlowerToStartThanTheSilenceTimeout_WaitsForItsFirstPart()
+        {
+            var chatClient = new Mock<IChatClient>();
+            var answers = new Queue<IReadOnlyList<ChatResponseUpdate>>([ChatClientMockExtensions.ToolCall("call-1", "tool", []), ChatClientMockExtensions.Text("The tool is done.")]);
+            var toolbox = new Mock<IFabricToolbox>();
+            var loggerFactory = new Mock<ILoggerFactory> { DefaultValue = DefaultValue.Mock };
+
+            chatClient.Setup(client => client.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns((IEnumerable<ChatMessage> _, ChatOptions _, CancellationToken cancellationToken) => StreamAfterASecond(answers.Dequeue(), cancellationToken));
+            toolbox.Setup(box => box.OpenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => new FabricToolSession(null, [AIFunctionFactory.Create(() => "done", "tool")]));
+
+            using var agent = new HyphaAgent(chatClient.Object, toolbox.Object, Options.Create(new HyphaOptions { SilenceTimeout = TimeSpan.FromMilliseconds(300) }), loggerFactory.Object);
+
+            // The LLM reads the message, then the result of the tool, for longer than the silence timeout.
+            var answer = await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Run the tool."), null, CancellationToken.None).ToListAsync();
+
+            Assert.That(string.Concat(answer.Select(update => update.Text)), Is.EqualTo("The tool is done."));
+        }
+
+        [Test]
+        public async Task RunAsync_WithASilentLlm_FailsAfterTheTimeout()
+        {
+            using var application = new AgentApplicationFactory(TimeSpan.FromSeconds(1), 32768) { FirstResponseTimeout = TimeSpan.FromSeconds(2) };
+            var firstParts = new Queue<IReadOnlyList<ChatResponseUpdate>>([[], ChatClientMockExtensions.Text("I start.")]);
+
+            application.ChatClient.Setup(client => client.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns((IEnumerable<ChatMessage> _, ChatOptions _, CancellationToken cancellationToken) => Silent(firstParts.Dequeue(), cancellationToken));
+
+            var agent = application.Services.GetRequiredService<IHyphaAgent>();
+
+            // Silent from the start, then silent in the middle of its answer.
+            Assert.That(() => agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 2 s"));
+            Assert.That(() => agent.RunAsync("user-2:project-1", new ChatMessage(ChatRole.User, "Hello."), null, CancellationToken.None).ToListAsync().AsTask(), Throws.TypeOf<TimeoutException>().With.Message.Contains("for 1 s"));
 
             var calls = application.ChatClient.SetupAnswers(ChatClientMockExtensions.Text("Hello."));
 
@@ -191,7 +280,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 {
                     if (Interlocked.Increment(ref callCount) == 1)
                     {
-                        return Silent(cancellationToken);
+                        return Silent([], cancellationToken);
                     }
 
                     secondCallMessages = [.. messages];
@@ -308,6 +397,14 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             }
         }
 
+        private static async Task AskQuestions(IHyphaAgent agent, int count)
+        {
+            foreach (var index in Enumerable.Range(0, count))
+            {
+                await agent.RunAsync(Conversation, new ChatMessage(ChatRole.User, $"Question {index}."), null, CancellationToken.None).ToListAsync();
+            }
+        }
+
         private static string Instructions(ChatCall call)
         {
             return string.Join('\n', call.Messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text).Append(call.Options?.Instructions).Where(text => !string.IsNullOrWhiteSpace(text)));
@@ -318,11 +415,24 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             return [.. call.Messages.Where(message => message.Role == ChatRole.User).Select(message => message.Text)];
         }
 
-        private static async IAsyncEnumerable<ChatResponseUpdate> Silent([EnumeratorCancellation] CancellationToken cancellationToken)
+        private static async IAsyncEnumerable<ChatResponseUpdate> Silent(IReadOnlyList<ChatResponseUpdate> firstParts, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            foreach (var part in firstParts)
+            {
+                yield return part;
+            }
 
-            yield break;
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        private static async IAsyncEnumerable<ChatResponseUpdate> StreamAfterASecond(IReadOnlyList<ChatResponseUpdate> parts, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+
+            foreach (var part in parts)
+            {
+                yield return part;
+            }
         }
 
         private static async Task WaitUntil(Func<bool> condition)

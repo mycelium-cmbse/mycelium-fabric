@@ -75,7 +75,8 @@ namespace Mycelium.Fabric.Agent.Extensions
                     .Validate(options => !string.IsNullOrWhiteSpace(options.Model), Required(nameof(HyphaOptions.Model)))
                     .Validate(options => options.McpEndpoint is not null, Required(nameof(HyphaOptions.McpEndpoint)))
                     .Validate(options => options.ContextSize > options.ReservedTokens, $"The setting {HyphaOptions.SectionName}:{nameof(HyphaOptions.ContextSize)} must be larger than {HyphaOptions.SectionName}:{nameof(HyphaOptions.ReservedTokens)}.")
-                    .Validate(options => options.SilenceTimeout > TimeSpan.Zero && options.ConversationIdleTimeout > TimeSpan.Zero, $"The settings {HyphaOptions.SectionName}:{nameof(HyphaOptions.SilenceTimeout)} and {HyphaOptions.SectionName}:{nameof(HyphaOptions.ConversationIdleTimeout)} must be positive.")
+                    .Validate(options => options.FirstResponseTimeout > TimeSpan.Zero && options.SilenceTimeout > TimeSpan.Zero && options.ConversationIdleTimeout > TimeSpan.Zero,
+                        $"The settings {HyphaOptions.SectionName}:{nameof(HyphaOptions.FirstResponseTimeout)}, {HyphaOptions.SectionName}:{nameof(HyphaOptions.SilenceTimeout)} and {HyphaOptions.SectionName}:{nameof(HyphaOptions.ConversationIdleTimeout)} must be positive.")
                     .ValidateOnStart();
 
                 services.TryAddSingleton(CreateChatClient);
@@ -90,7 +91,7 @@ namespace Mycelium.Fabric.Agent.Extensions
 
         /// <summary>
         /// Creates the <see cref="IChatClient"/> of the OpenAI-compatible API of the LLM, with no retry and no time limit: a
-        /// local LLM may take minutes to read a long prompt, and the <see cref="HyphaAgent"/> applies its own limit of silence.
+        /// local LLM may take minutes to read a long prompt, and the <see cref="HyphaAgent"/> applies its own time limits.
         /// </summary>
         /// <param name="serviceProvider">The <see cref="IServiceProvider"/> that gives the <see cref="HyphaOptions"/>.</param>
         /// <returns>The <see cref="IChatClient"/>.</returns>

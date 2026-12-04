@@ -52,7 +52,10 @@ namespace Mycelium.Fabric.Agent.Hypha
             this.Options = options.Value;
 
             var conversationTokens = this.Options.ContextSize - this.Options.ReservedTokens;
-            var compaction = new CompactionProvider(new SummarizationCompactionStrategy(chatClient, CompactionTriggers.TokensExceed(conversationTokens)), loggerFactory: loggerFactory);
+
+            // A summary goes down to half of the limit: stopping just below it would summarize again at the next message.
+            var summarization = new SummarizationCompactionStrategy(new SummaryChatClient(chatClient), CompactionTriggers.TokensExceed(conversationTokens), target: CompactionTriggers.TokensBelow(conversationTokens / 2));
+            var compaction = new CompactionProvider(summarization, loggerFactory: loggerFactory);
 
             this.History = new InMemoryChatHistoryProvider();
 
@@ -106,7 +109,8 @@ namespace Mycelium.Fabric.Agent.Hypha
 
         /// <summary>
         /// Answers a message of a conversation, once the previous answer of the same conversation is over: the messages of a
-        /// conversation wait for their turn, in their order. The answer fails when the LLM stays silent for longer than
+        /// conversation wait for their turn, in their order. The answer fails when the LLM takes longer than
+        /// <see cref="HyphaOptions.FirstResponseTimeout"/> to start writing, or then stays silent for longer than
         /// <see cref="HyphaOptions.SilenceTimeout"/>; the time spent waiting for the turn, or for a tool of Fabric, does not count.
         /// </summary>
         /// <param name="threadId">The identifier of the conversation, one per user and project.</param>
@@ -116,7 +120,7 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <returns>The parts of the answer as the LLM writes them, with the calls of tools and their results.</returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="threadId"/> is <c>null</c> or blank.</exception>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
-        /// <exception cref="TimeoutException">Thrown when the LLM stays silent for longer than <see cref="HyphaOptions.SilenceTimeout"/>.</exception>
+        /// <exception cref="TimeoutException">Thrown when the LLM has sent nothing in time.</exception>
         public IAsyncEnumerable<ChatResponseUpdate> RunAsync(string threadId, ChatMessage message, string context, CancellationToken cancellationToken)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(threadId);
@@ -133,7 +137,7 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <param name="context">What the user works on, for this answer only; <c>null</c> when none.</param>
         /// <param name="cancellationToken">Cancels the answer.</param>
         /// <returns>The parts of the answer as the LLM writes them, with the calls of tools and their results.</returns>
-        /// <exception cref="TimeoutException">Thrown when the LLM stays silent for longer than <see cref="HyphaOptions.SilenceTimeout"/>.</exception>
+        /// <exception cref="TimeoutException">Thrown when the LLM has sent nothing in time.</exception>
         private async IAsyncEnumerable<ChatResponseUpdate> RunCheckedAsync(string threadId, ChatMessage message, string context, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var conversation = this.GetConversation(threadId);
@@ -152,7 +156,7 @@ namespace Mycelium.Fabric.Agent.Hypha
                 var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = tools.Tools });
                 await using var updates = this.Agent.RunStreamingAsync(request, conversation.Session, runOptions, silence.Token).GetAsyncEnumerator(silence.Token);
 
-                while (await this.MoveNextAsync(updates, silence, runningCalls.Count > 0, cancellationToken))
+                while (await this.MoveNextAsync(updates, silence, answer.LastOrDefault(), runningCalls.Count > 0, cancellationToken))
                 {
                     var update = updates.Current.AsChatResponseUpdate();
                     answer.Add(update);
@@ -201,18 +205,27 @@ namespace Mycelium.Fabric.Agent.Hypha
         }
 
         /// <summary>
-        /// Waits for the next part of an answer: for <see cref="HyphaOptions.SilenceTimeout"/> at most while the LLM works, for as
-        /// long as it takes while a tool of Fabric runs, since the LLM then has nothing to say.
+        /// Waits for the next part of an answer: for <see cref="HyphaOptions.FirstResponseTimeout"/> at most until the LLM starts
+        /// writing, for <see cref="HyphaOptions.SilenceTimeout"/> at most once it writes, and without limit while a tool runs.
         /// </summary>
         /// <param name="updates">The parts of the answer.</param>
         /// <param name="silence">Cancels the answer once the LLM has been silent for too long.</param>
+        /// <param name="lastPart">The last part that came, or <c>null</c> at the start of the answer.</param>
         /// <param name="isToolRunning">Whether a tool has been called and has not given its result yet.</param>
         /// <param name="cancellationToken">The cancellation asked by the caller.</param>
         /// <returns><c>true</c> when a part has come, <c>false</c> at the end of the answer.</returns>
         /// <exception cref="TimeoutException">Thrown when no part has come in time.</exception>
-        private async Task<bool> MoveNextAsync(IAsyncEnumerator<AgentResponseUpdate> updates, CancellationTokenSource silence, bool isToolRunning, CancellationToken cancellationToken)
+        private async Task<bool> MoveNextAsync(IAsyncEnumerator<AgentResponseUpdate> updates, CancellationTokenSource silence, ChatResponseUpdate lastPart, bool isToolRunning, CancellationToken cancellationToken)
         {
-            silence.CancelAfter(isToolRunning ? Timeout.InfiniteTimeSpan : this.Options.SilenceTimeout);
+            var timeout = lastPart switch
+            {
+                _ when isToolRunning => Timeout.InfiniteTimeSpan,
+                null => this.Options.FirstResponseTimeout,
+                _ when lastPart.Contents.OfType<FunctionResultContent>().Any() => this.Options.FirstResponseTimeout,
+                _ => this.Options.SilenceTimeout
+            };
+
+            silence.CancelAfter(timeout);
 
             try
             {
@@ -220,7 +233,7 @@ namespace Mycelium.Fabric.Agent.Hypha
             }
             catch (OperationCanceledException exception) when (silence.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                throw new TimeoutException($"The LLM sent nothing for {this.Options.SilenceTimeout.TotalSeconds} s.", exception);
+                throw new TimeoutException($"The LLM sent nothing for {timeout.TotalSeconds} s.", exception);
             }
         }
 
@@ -300,6 +313,34 @@ namespace Mycelium.Fabric.Agent.Hypha
                 {
                     this.messages.Add(message);
                     this.messages.AddRange(response.Messages);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The LLM that writes the summaries. A cancelled summary fails with an <see cref="InvalidOperationException"/>: on an
+        /// <see cref="OperationCanceledException"/>, the agent framework would drop the messages to summarize.
+        /// </summary>
+        /// <param name="chatClient">The <see cref="IChatClient"/> of the LLM.</param>
+        private sealed class SummaryChatClient(IChatClient chatClient) : DelegatingChatClient(chatClient)
+        {
+            /// <summary>
+            /// Writes a summary.
+            /// </summary>
+            /// <param name="messages">The messages to summarize, after the instructions of the summary.</param>
+            /// <param name="options">The options of the call, or <c>null</c>.</param>
+            /// <param name="cancellationToken">Cancels the summary.</param>
+            /// <returns>The summary.</returns>
+            /// <exception cref="InvalidOperationException">Thrown when the summary is cancelled.</exception>
+            public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions options = null, CancellationToken cancellationToken = default)
+            {
+                try
+                {
+                    return await base.GetResponseAsync(messages, options, cancellationToken);
+                }
+                catch (OperationCanceledException exception)
+                {
+                    throw new InvalidOperationException("The summary of the conversation was cancelled.", exception);
                 }
             }
         }

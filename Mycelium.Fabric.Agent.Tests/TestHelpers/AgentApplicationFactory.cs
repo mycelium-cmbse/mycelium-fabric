@@ -52,6 +52,8 @@ namespace Mycelium.Fabric.Agent.Tests.TestHelpers
 
         public TimeSpan ConversationIdleTimeout { get; init; } = TimeSpan.FromHours(8);
 
+        public TimeSpan FirstResponseTimeout { get; init; } = TimeSpan.FromMinutes(1);
+
         private TimeSpan SilenceTimeout { get; }
 
         private int ContextSize { get; }
@@ -70,6 +72,7 @@ namespace Mycelium.Fabric.Agent.Tests.TestHelpers
             builder.UseSetting(ServiceCollectionExtensions.ModelPathKey, Path.Combine(dataDirectory, "Satellite.json"))
                 .UseSetting("FabricMcp:LibraryDirectory", Path.Combine(dataDirectory, "StandardLibrary"))
                 .UseSetting("Hypha:McpEndpoint", $"http://localhost{Program.McpRoute}")
+                .UseSetting("Hypha:FirstResponseTimeout", this.FirstResponseTimeout.ToString())
                 .UseSetting("Hypha:SilenceTimeout", this.SilenceTimeout.ToString())
                 .UseSetting("Hypha:ConversationIdleTimeout", this.ConversationIdleTimeout.ToString())
                 .UseSetting("Hypha:ContextSize", this.ContextSize.ToString(CultureInfo.InvariantCulture))

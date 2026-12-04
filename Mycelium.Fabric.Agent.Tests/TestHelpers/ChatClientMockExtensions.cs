@@ -35,8 +35,11 @@ namespace Mycelium.Fabric.Agent.Tests.TestHelpers
                 var remainingAnswers = new Queue<IReadOnlyList<ChatResponseUpdate>>(answers);
 
                 chatClient.Setup(client => client.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
-                    .Returns((IEnumerable<ChatMessage> messages, ChatOptions options, CancellationToken _) =>
+                    .Returns((IEnumerable<ChatMessage> messages, ChatOptions options, CancellationToken cancellationToken) =>
                     {
+                        // As the client of a real LLM, which sends nothing once the answer is cancelled.
+                        cancellationToken.ThrowIfCancellationRequested();
+
                         lock (calls)
                         {
                             calls.Add(new ChatCall([.. messages], options));

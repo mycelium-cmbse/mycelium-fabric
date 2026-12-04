@@ -50,8 +50,14 @@ namespace Mycelium.Fabric.Agent.Hypha
         public int ReservedTokens { get; set; } = 20000;
 
         /// <summary>
-        /// Gets or sets how long the LLM may stay silent during an answer, with no text and no tool call, before the answer
-        /// fails; the time that a tool of Fabric takes to run does not count.
+        /// Gets or sets how long the LLM may take to start writing, at the start of an answer and after the result of a tool,
+        /// before the answer fails: it first reads the conversation and may summarize it, which takes minutes without a GPU.
+        /// </summary>
+        public TimeSpan FirstResponseTimeout { get; set; } = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// Gets or sets how long the LLM may stay silent once it has started writing, before the answer fails; the time that a
+        /// tool of Fabric takes to run does not count.
         /// </summary>
         public TimeSpan SilenceTimeout { get; set; } = TimeSpan.FromMinutes(2);
 

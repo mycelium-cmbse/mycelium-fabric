@@ -35,7 +35,7 @@ namespace Mycelium.Fabric.Agent.Tests
             "The setting Hypha:Model is required.",
             "The setting Hypha:McpEndpoint is required.",
             "The setting Hypha:ContextSize must be larger than Hypha:ReservedTokens.",
-            "The settings Hypha:SilenceTimeout and Hypha:ConversationIdleTimeout must be positive."
+            "The settings Hypha:FirstResponseTimeout, Hypha:SilenceTimeout and Hypha:ConversationIdleTimeout must be positive."
         ];
 
         [Test]
