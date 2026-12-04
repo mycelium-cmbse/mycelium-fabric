@@ -16,7 +16,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
     using Microsoft.AspNetCore.Routing;
     using Microsoft.AspNetCore.Routing.Patterns;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     /// <summary>
     /// Confines every request on a route nested under a project to the <c>projectId</c> of that route, for as long as the request runs.

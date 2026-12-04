@@ -23,7 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Common;
@@ -124,17 +124,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetQueriesByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/queries");
-
-            invocation.AssertNotYetImplemented("getQueriesByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueriesByProject");
-
             this.queryService
                 .Setup(service => service.GetQueriesAsync(ProjectId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<Query> { Records = [Record()] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueriesByProject");
 
             invocation.AssertPayload(StatusCodes.Status200OK, QueryId.ToString());
 
@@ -153,17 +149,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPostQueryByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/queries");
-
-            invocation.AssertNotYetImplemented("postQueryByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "postQueryByProject");
-
             this.queryService
                 .Setup(service => service.CreateQueryAsync(It.Is<Query>(query => query.Name == "Parts" && query.Project == ProjectId), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/queries", CompositeWhereBody);
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/queries", CompositeWhereBody);
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "postQueryByProject");
 
             invocation.AssertPayload(StatusCodes.Status201Created, QueryId.ToString());
 
@@ -190,17 +182,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetQueryByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}");
-
-            invocation.AssertNotYetImplemented("getQueryByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryByProjectAndId");
-
             this.queryService
                 .Setup(service => service.GetQueryByIdAsync(ProjectId, QueryId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, QueryId.ToString());
 
@@ -216,17 +204,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPutQueryByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Put, $"/projects/{ProjectId}/queries/{QueryId}");
-
-            invocation.AssertNotYetImplemented("putQueryByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "putQueryByProjectAndId");
-
             this.queryService
                 .Setup(service => service.UpdateQueryAsync(ProjectId, It.IsAny<Query>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Put, $"/projects/{ProjectId}/queries/{QueryId}", CompositeWhereBody);
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Put, $"/projects/{ProjectId}/queries/{QueryId}", CompositeWhereBody);
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "putQueryByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, QueryId.ToString());
 
@@ -246,17 +230,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyDeleteQueryByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Delete, $"/projects/{ProjectId}/queries/{QueryId}");
-
-            invocation.AssertNotYetImplemented("deleteQueryByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteQueryByProjectAndId");
-
             this.queryService
                 .Setup(service => service.DeleteQueryAsync(ProjectId, QueryId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/queries/{QueryId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Delete, $"/projects/{ProjectId}/queries/{QueryId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "deleteQueryByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, QueryId.ToString());
 
@@ -276,12 +256,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetQueryResultsByProjectIdQueryId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}/results");
-
-            invocation.AssertNotYetImplemented("getQueryResultsByProjectIdQueryId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQueryId");
-
             this.queryService
                 .Setup(service => service.GetQueryByIdAsync(ProjectId, QueryId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Record());
@@ -290,7 +264,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 .Setup(service => service.ExecuteQueryByIdAsync(QueryId, It.IsAny<Guid?>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Results());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}/results?commitId={CommitId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/queries/{QueryId}/results?commitId={CommitId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQueryId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ResultId.ToString());
 
@@ -339,17 +315,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetQueryResultsByProjectIdQuery()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/query-results");
-
-            invocation.AssertNotYetImplemented("getQueryResultsByProjectIdQuery");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQuery");
-
             this.queryService
                 .Setup(service => service.ExecuteQueryAsync(It.IsAny<Query>(), It.IsAny<Guid?>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Results());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/query-results?commitId={CommitId}", CompositeWhereBody);
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/query-results?commitId={CommitId}", CompositeWhereBody);
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQuery");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ResultId.ToString());
 
@@ -392,18 +364,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetQueryResultsByProjectIdQueryPost()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/query-results");
-
-            invocation.AssertNotYetImplemented("getQueryResultsByProjectIdQueryPost");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQueryPost");
-
             this.queryService
                 .Setup(service => service.ExecuteQueryAsync(It.IsAny<Query>(), It.IsAny<Guid?>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Results());
 
             // §8.1.3 declares the POST binding interchangeable with the GET one.
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/query-results", CompositeWhereBody);
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/query-results", CompositeWhereBody);
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getQueryResultsByProjectIdQueryPost");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ResultId.ToString());
 

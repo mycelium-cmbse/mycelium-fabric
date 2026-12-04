@@ -209,9 +209,9 @@ For an **API handler that is not yet implemented**, the contract is an HTTP resp
 assert the `500` and the negotiated OpenAPI `Error` body rather than a throw:
 
 ```csharp
-var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/branches");
+var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/meta/datatypes");
 
-invocation.AssertNotYetImplemented("getBranchesByProject");
+invocation.AssertNotYetImplemented("getDatatypes");
 ```
 
 When the handler is implemented later (in its own scoped change), the assertion is replaced with the real
@@ -250,9 +250,9 @@ The indexer preference aligns with the project-wide quality rule in `CLAUDE.md`.
   `IProducesResponseTypeMetadata` — query the concrete attribute type when reading endpoint metadata.
 - **Handlers are tested through HTTP, never called directly.** `Modules/EndpointHost.cs` is the
   `[SetUpFixture]` of the module fixtures: it starts the server once, in memory, through
-  `WebApplicationFactory` (`Microsoft.AspNetCore.Mvc.Testing`), and exposes two clients —
-  `EndpointHost.Client`, where every service is a `Mock<T>`, and `EndpointHost.WithoutServices`, where none
-  is registered (the not-yet-implemented `500`, §9). Serializers, binding, routing and negotiation stay real.
+  `WebApplicationFactory` (`Microsoft.AspNetCore.Mvc.Testing`), and exposes `EndpointHost.Client`, where the
+  PIM services are `Mock<T>`s. `Program` registers every service, so handlers take them as required and have
+  no "service missing" path to test. Serializers, binding, routing and negotiation stay real.
 - The mocks are **shared**: every module fixture calls `EndpointHost.ResetMocks()` first in its `[SetUp]`
   and takes its service and logger mocks from `EndpointHost` (`EndpointHost.VersioningService`,
   `EndpointHost.Logger<TModule>()`, …). Module fixtures therefore never run in parallel.

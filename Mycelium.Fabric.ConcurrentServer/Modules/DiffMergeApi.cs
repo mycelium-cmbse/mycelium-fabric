@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
 
@@ -61,7 +61,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="targetBranchId">The identifier of the branch merged into.</param>
         /// <param name="resolution">The optional conflict resolution Data from the request body.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -82,13 +82,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation("{OperationId} invoked for project {ProjectId} and target branch {TargetBranchId}", operationId, projectId, targetBranchId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try
@@ -150,7 +143,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="compareCommitId">The identifier of the commit compared against the base commit.</param>
-        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>, or <c>null</c> when none is registered.</param>
+        /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -170,13 +163,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation("{OperationId} invoked for project {ProjectId} and compare commit {CompareCommitId}", operationId, projectId, compareCommitId);
-            }
-
-            if (versioningService == null)
-            {
-                await NotYetImplemented(context, operationId);
-
-                return;
             }
 
             try

@@ -23,7 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Common;
@@ -98,12 +98,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyMerge()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/branches/{TargetBranchId}/merge");
-
-            invocation.AssertNotYetImplemented("merge");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "merge");
-
             this.SetUpProjectScope();
 
             this.versioningService
@@ -111,8 +105,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new MergeResult { MergeCommit = MergeCommitId });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post,
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post,
                 $"/projects/{ProjectId}/branches/{TargetBranchId}/merge?sourceCommitId={CompareCommitId}&description=Reconciled");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "merge");
 
             // §8.1.2 maps MergeResult.mergeCommit onto a Commit, which is the body of a successful merge.
             invocation.AssertPayload(StatusCodes.Status201Created, MergeCommitId.ToString());
@@ -177,12 +173,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyDiff()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CompareCommitId}/diff");
-
-            invocation.AssertNotYetImplemented("diff");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "diff");
-
             this.SetUpProjectScope();
 
             this.versioningService
@@ -190,8 +180,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<DataDifference> { Records = [new DataDifference { CompareData = ConflictId }] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
                 $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}&changeTypes=CREATED");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "diff");
 
             using (Assert.EnterMultipleScope())
             {

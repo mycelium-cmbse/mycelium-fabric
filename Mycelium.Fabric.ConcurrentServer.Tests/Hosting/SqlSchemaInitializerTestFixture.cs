@@ -18,7 +18,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Hosting
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Hosting;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     [TestFixture]

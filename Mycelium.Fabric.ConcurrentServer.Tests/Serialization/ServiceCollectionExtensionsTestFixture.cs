@@ -24,7 +24,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
 
     using Moq;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
     using Mycelium.Fabric.ConcurrentServer.Services;
 
@@ -52,6 +55,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
             using var dataSource = NpgsqlDataSource.Create("Host=localhost");
 
             services.AddSingleton<DbDataSource>(dataSource);
+            services.AddFakeLogging();
             services.AddSingleton(new Mock<ISerializer>().Object);
             services.AddSingleton(new Mock<IDeSerializer>().Object);
 
@@ -62,6 +66,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
 
             var elementDataTypes = typeof(IElement).Assembly.GetTypes()
                 .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IElement).IsAssignableFrom(type))
+                .ToList();
+
+            var repositoryContracts = typeof(IBaseRepository).Assembly.GetTypes()
+                .Where(type => type.IsInterface && type != typeof(IBaseRepository) && typeof(IBaseRepository).IsAssignableFrom(type) && !type.IsGenericType)
                 .ToList();
 
             var daoRegistrations = services
@@ -83,6 +91,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
                                                                             && elementDaoProvider.Resolve(type).ClassKind.ToString() == type.Name));
                 Assert.That(elementDaoProvider.Resolve<PartUsage>(), Is.TypeOf<PartUsageDao>());
                 Assert.That(elementDaoProvider.Resolve<PartUsage>(), Is.SameAs(elementDaoProvider.Resolve(ClassKind.PartUsage)));
+                Assert.That(scope.ServiceProvider.GetRequiredService<IDataDaoProvider>().Resolve(typeof(ProjectUsage)), Is.TypeOf<ProjectUsageDao>());
+                Assert.That(repositoryContracts, Has.All.Matches<Type>(contract => scope.ServiceProvider.GetService(contract) != null));
+                Assert.That(services.Where(descriptor => typeof(IBaseRepository).IsAssignableFrom(descriptor.ServiceType) || descriptor.ServiceType == typeof(IDataDaoProvider)
+                                                         || descriptor.ServiceType == typeof(IDataPayloadReader) || descriptor.ServiceType == typeof(IApiDataDao)),
+                    Has.All.Matches<ServiceDescriptor>(descriptor => descriptor.Lifetime == ServiceLifetime.Scoped));
             }
         }
 

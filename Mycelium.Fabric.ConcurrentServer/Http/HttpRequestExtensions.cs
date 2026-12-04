@@ -59,14 +59,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
         extension(HttpRequest request)
         {
             /// <summary>
-            /// Reads the §8.1.3 pagination parameters; an absent <c>page[size]</c> is left at zero for the service to choose.
+            /// Reads the §8.1.3 pagination parameters.
             /// </summary>
+            /// <param name="defaultPageSize">The page size of a request that names no <c>page[size]</c>, zero for every record.</param>
             /// <returns>The pagination parameters, or the errors that prevented reading them.</returns>
-            public ErrorOr<QueryParameters> ReadQueryParameters()
+            public ErrorOr<QueryParameters> ReadQueryParameters(int defaultPageSize)
             {
                 ArgumentNullException.ThrowIfNull(request);
 
-                var queryParameters = new QueryParameters();
+                var queryParameters = new QueryParameters { PageSize = defaultPageSize };
 
                 if (request.Query.TryGetValue(PageSizeParameter, out var pageSize))
                 {

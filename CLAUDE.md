@@ -130,8 +130,20 @@ Mycelium.Fabric.ConcurrentServer            (net10.0, Microsoft.NET.Sdk.Worker)
   ├── Program.cs                            - host entry point
   ├── Modules/                              - hand-coded Carter handler partials
   │   └── AutoGenModules/                   - GENERATED route registration; do not edit
-  ├── Persistence/                          - store contracts, PostgreSQL transaction, ElementDaoBase, ElementDaoProviderBase
-  │   └── AutoGenElementDao/                - GENERATED element DAO per metaclass (SQL only) + ElementDaoProvider; scoped; do not edit
+  ├── Persistence/                          - folder = namespace (Persistence.<Folder>)
+  │   ├── Transactions/                     - store-agnostic unit of work, IDatabaseHandler, IProjectScope
+  │   ├── Sql/                              - ADO.NET implementation (ISqlTransaction), error mapping, schema migrator
+  │   ├── Filters/                          - SearchFilter tree (§7.1.4)
+  │   ├── Data/                             - versioned data (§7.1.2) shared by CORE and PIM: IDataDao chain, API data DAOs,
+  │   │                                       payload reader, IDataRepository, VersionedDataRepositoryBase, IBaseRepository
+  │   ├── Core/                             - element DAO contracts and bases, ElementDaoProviderBase
+  │   │   └── AutoGenElementDao/            - GENERATED element DAO per metaclass (SQL only) + ElementDaoProvider; scoped; do not edit
+  │   └── Pim/                              - PIM record repositories (§7.1.2, §7.1.4): RecordRepositoryBase, commit graph (scoped)
+  │       └── AutoGenRepositories/          - GENERATED I<Record>Repository; do not edit
+  ├── Services/                             - CORE service layer: change expansion and validation, effects, rules
+  │   ├── AutoGenCoreServices/              - GENERATED CoreDataServiceProvider; do not edit
+  │   └── Pim/                              - PIM services (§7.2.1–7.2.6) and their bases (namespace Services.Pim)
+  │       └── AutoGenServices/              - GENERATED I<Service> interfaces; do not edit
   └── appsettings.json
 
 Mycelium.Fabric.ConcurrentServer.Tests      (net10.0, NUnit + Moq + coverlet)

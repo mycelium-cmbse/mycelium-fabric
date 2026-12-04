@@ -17,8 +17,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
     using Mycelium.Fabric.Common.DependencyInjection;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.Serializer.Json;
 
@@ -32,7 +36,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
         {
             /// <summary>
             /// Registers the SQL <see cref="IDataStoreTransactionFactory"/>, and per request the <see cref="IDatabaseHandler"/>, the
-            /// <see cref="IElementDao{TElement}"/> of every metaclass and the generated <see cref="IElementDaoProvider"/> that resolves them.
+            /// <see cref="IDataDao"/> of every metaclass and API data record with the providers that resolve them, and every repository.
             /// </summary>
             /// <returns>The same service collection, so that registrations chain.</returns>
             /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
@@ -47,6 +51,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
                 services.AddScoped<IDatabaseHandler, DatabaseHandler>();
                 services.AddImplementationsOf<IElementDao>();
                 services.AddScoped<IElementDaoProvider, ElementDaoProvider>();
+                services.AddEnumerableImplementationsOf<IApiDataDao>();
+                services.AddScoped<IDataDaoProvider, DataDaoProvider>();
+                services.AddScoped<IDataPayloadReader, DataPayloadReader>();
+                services.AddImplementationsOf<IBaseRepository>();
 
                 return services;
             }
@@ -71,6 +79,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
                 services.AddSingleton<ICoreDataServiceProvider, CoreDataServiceProvider>();
                 services.AddSingleton<IChangeExpander, ChangeExpander>();
                 services.AddSingleton<IChangeValidator, ChangeValidator>();
+
+                return services;
+            }
+
+            /// <summary>
+            /// Registers per request every PIM service of Systems Modeling API and Services 1.0 §7.2, which the API modules resolve.
+            /// </summary>
+            /// <returns>The same service collection, so that registrations chain.</returns>
+            /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
+            public IServiceCollection AddPimServices()
+            {
+                ArgumentNullException.ThrowIfNull(services);
+
+                services.AddImplementationsOf<IBaseService>();
 
                 return services;
             }

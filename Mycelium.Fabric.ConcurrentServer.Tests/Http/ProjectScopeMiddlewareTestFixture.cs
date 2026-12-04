@@ -23,7 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
 
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     [TestFixture]

@@ -19,7 +19,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using ErrorOr;
 
     using Microsoft.AspNetCore.Http;
+    using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Http;
 
@@ -32,7 +34,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     /// Base class of the Carter modules, carrying the behaviour shared by the request handlers.
     /// </summary>
     /// <remarks>
-    /// Modules are singletons, so handlers take their services as <c>[FromServices]</c> parameters, bound as <c>null</c> when none is registered.
+    /// Modules are singletons, so handlers take their services as <c>[FromServices]</c> parameters, which the host registers for every route it serves.
     /// </remarks>
     public abstract class ApiBase
     {
@@ -77,7 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         private const string PreferenceAppliedHeader = "Preference-Applied";
 
         /// <summary>
-        /// Writes the <c>500</c> response of a route whose service is not registered yet.
+        /// Writes the <c>500</c> response of a route this server does not implement yet.
         /// </summary>
         /// <param name="context">The <see cref="HttpContext" /> of the request.</param>
         /// <param name="operationId">The operation id of the route.</param>
@@ -253,7 +255,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             ArgumentNullException.ThrowIfNull(operation);
             ArgumentNullException.ThrowIfNull(map);
 
-            var queryParameters = context.Request.ReadQueryParameters();
+            var paginationOptions = context.RequestServices.GetRequiredService<IOptions<PaginationOptions>>().Value;
+            var queryParameters = context.Request.ReadQueryParameters(paginationOptions.DefaultPageSize);
 
             if (queryParameters.IsError)
             {

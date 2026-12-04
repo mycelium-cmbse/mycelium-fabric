@@ -16,7 +16,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
     using Moq;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.PIM.DTO;
 

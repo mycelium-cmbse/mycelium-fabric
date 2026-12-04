@@ -23,7 +23,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.DependencyInjection;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
@@ -78,6 +80,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 .AddSingleton<DbDataSource>(PostgreSqlTestHost.DataSource)
                 .AddSingleton<ISerializer, Serializer>()
                 .AddSingleton<IDeSerializer, DeSerializer>()
+                .AddFakeLogging()
                 .AddCoreDataAccess()
                 .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
 
@@ -195,6 +198,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             Assert.That(await PostgreSqlTestHost.CountAsync(TombstoneCountSql,
                 new NpgsqlParameter("project_id", this.projectId), new NpgsqlParameter("version_id", tombstoneVersion.Id)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task WriteAsync_WithMoreVersionsThanOneBatch_WritesAndReadsEveryVersion()
+        {
+            var commitId = await PostgreSqlTestHost.SeedCommitAsync(this.projectId);
+            var namespaceDao = this.daoProvider.Resolve<Namespace>();
+            List<Namespace> namespaces = [.. Enumerable.Range(0, (2 * PayloadBatching.MaxVersionCount) + 1)
+                .Select(index => new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = $"namespace {index}" })];
+            List<DataVersion> versions = [.. namespaces.Select(element =>
+                new DataVersion { Id = Guid.NewGuid(), Commit = commitId, Identity = new DataIdentity { Id = element.Id }, Payload = element })];
+
+            await PostgreSqlTestHost.SeedIdentitiesAsync(this.projectId, ClassKind.Namespace, [.. namespaces.Select(element => element.Id)]);
+
+            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+
+            var written = await namespaceDao.WriteAsync(transaction, this.projectId, versions, CancellationToken.None);
+            var read = await namespaceDao.ReadAsync(transaction, this.projectId, [.. versions.Select(version => version.Id)], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(written.IsError, Is.False);
+                Assert.That(read.Value.Select(element => (element.Id, element.DeclaredName)),
+                    Is.EquivalentTo(namespaces.Select(element => (element.Id, element.DeclaredName))));
+            }
         }
 
         private IElement CreatePopulatedElement(Type dataType)

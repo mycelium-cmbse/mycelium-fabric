@@ -23,7 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
-    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.PIM;
@@ -112,17 +112,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetCommitsByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits");
-
-            invocation.AssertNotYetImplemented("getCommitsByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getCommitsByProject");
-
             this.versioningService
                 .Setup(service => service.GetCommitsAsync(ProjectId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<Commit> { Records = [CommitRecord()] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getCommitsByProject");
 
             invocation.AssertPayload(StatusCodes.Status200OK, CommitId.ToString());
 
@@ -143,19 +139,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyPostCommitByProject()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Post, $"/projects/{ProjectId}/commits");
-
-            invocation.AssertNotYetImplemented("postCommitByProject");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "postCommitByProject");
-
             this.versioningService
                 .Setup(service => service.CreateCommitAsync(It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<Guid?>(), It.Is<Commit>(commit => commit.OwningProject == ProjectId),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CommitRecord());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/commits?branchId={BranchId}",
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Post, $"/projects/{ProjectId}/commits?branchId={BranchId}",
                 """{ "@type": "Commit", "change": [ { "@type": "DataVersion", "payload": { "@type": "PartDefinition", "name": "Vehicle" } } ] }""");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "postCommitByProject");
 
             invocation.AssertPayload(StatusCodes.Status201Created, CommitId.ToString());
 
@@ -189,17 +181,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetCommitByProjectAndId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}");
-
-            invocation.AssertNotYetImplemented("getCommitByProjectAndId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getCommitByProjectAndId");
-
             this.versioningService
                 .Setup(service => service.GetCommitByIdAsync(ProjectId, CommitId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CommitRecord());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getCommitByProjectAndId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, CommitId.ToString());
 
@@ -215,18 +203,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetChangesByProjectCommit()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes");
-
-            invocation.AssertNotYetImplemented("getChangesByProjectCommit");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getChangesByProjectCommit");
-
             this.versioningService
                 .Setup(service => service.GetCommitChangeAsync(ProjectId, CommitId, It.IsAny<IReadOnlyList<ChangeType>>(), It.IsAny<QueryParameters>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<DataVersion> { Records = [ChangeRecord()] });
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes?changeTypes=CREATED,DELETED");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes?changeTypes=CREATED,DELETED");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getChangesByProjectCommit");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ChangeId.ToString());
 
@@ -250,17 +234,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         [Test]
         public async Task VerifyGetChangeByProjectCommitId()
         {
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.WithoutServices, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes/{ChangeId}");
-
-            invocation.AssertNotYetImplemented("getChangeByProjectCommitId");
-
-            EndpointInvocation.VerifyInformationLogged(this.logger, "getChangeByProjectCommitId");
-
             this.versioningService
                 .Setup(service => service.GetCommitChangeByIdAsync(ProjectId, CommitId, ChangeId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ChangeRecord());
 
-            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes/{ChangeId}");
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes/{ChangeId}");
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, "getChangeByProjectCommitId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ChangeId.ToString());
 

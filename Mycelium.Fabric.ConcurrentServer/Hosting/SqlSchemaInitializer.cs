@@ -15,7 +15,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
 
-    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
 
     /// <summary>
     /// Migrates the SysML v2 schema at host start-up, before the server accepts requests.
