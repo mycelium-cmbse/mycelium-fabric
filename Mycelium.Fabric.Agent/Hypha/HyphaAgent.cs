@@ -23,6 +23,9 @@ namespace Mycelium.Fabric.Agent.Hypha
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Options;
 
+    using ModelContextProtocol.Extensions.Apps;
+    using ModelContextProtocol.Protocol;
+
     /// <summary>
     /// Hypha, the assistant of Bloom: a <see cref="ChatClientAgent"/> of the Microsoft Agent Framework, which calls the tools of
     /// Fabric until the LLM gives its answer, keeps one session per conversation in memory until the conversation has been idle
@@ -116,17 +119,80 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <param name="threadId">The identifier of the conversation, one per user and project.</param>
         /// <param name="message">The message of the user.</param>
         /// <param name="context">What the user works on, such as the project and the selected elements, for this answer only; <c>null</c> when none.</param>
+        /// <param name="appCapability">
+        /// The MCP Apps capability of the client, when it shows the apps, given to the Fabric MCP server for this answer; <c>null</c> when it does not.
+        /// </param>
         /// <param name="cancellationToken">Cancels the answer, as when the user closes the stream or sends a message at once.</param>
-        /// <returns>The parts of the answer as the LLM writes them, with the calls of tools and their results.</returns>
+        /// <returns>
+        /// The parts of the answer as the LLM writes them, with the calls of tools and their results; for a client that shows
+        /// the apps, the part that holds the result of a tool with an MCP App also holds its <see cref="McpAppContent"/>.
+        /// </returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="threadId"/> is <c>null</c> or blank.</exception>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
         /// <exception cref="TimeoutException">Thrown when the LLM has sent nothing in time.</exception>
-        public IAsyncEnumerable<ChatResponseUpdate> RunAsync(string threadId, ChatMessage message, string context, CancellationToken cancellationToken)
+        public IAsyncEnumerable<ChatResponseUpdate> RunAsync(string threadId, ChatMessage message, string context, McpUiClientCapabilities appCapability, CancellationToken cancellationToken)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(threadId);
             ArgumentNullException.ThrowIfNull(message);
 
-            return this.RunCheckedAsync(threadId, message, context, cancellationToken);
+            return this.RunCheckedAsync(threadId, message, context, appCapability, cancellationToken);
+        }
+
+        /// <summary>
+        /// Adds to a part of an answer, for a client that shows the apps, the MCP App of each result of a tool that has one. The
+        /// part is copied, so that the app stays out of the answer kept in the conversation. Then lets go of the whole results,
+        /// which only the apps need: the conversation keeps the text that the LLM read, not the data of the views.
+        /// </summary>
+        /// <param name="update">The part of the answer.</param>
+        /// <param name="answer">The parts of the answer so far, which hold the calls of the tools.</param>
+        /// <param name="appResourceUris">The URI of the app of each tool that has one, by the name of the tool.</param>
+        /// <param name="showsApps">Whether the client shows the apps.</param>
+        /// <returns>A copy of the part with the apps of its results, or the part itself when none of its results has an app.</returns>
+        private static ChatResponseUpdate AddApps(ChatResponseUpdate update, IEnumerable<ChatResponseUpdate> answer, IReadOnlyDictionary<string, string> appResourceUris, bool showsApps)
+        {
+            // Most parts are pieces of text: only a part with results needs the calls of the answer.
+            var results = update.Contents.OfType<FunctionResultContent>().ToList();
+
+            if (results.Count == 0)
+            {
+                return update;
+            }
+
+            List<FunctionCallContent> calls = showsApps ? [.. answer.SelectMany(part => part.Contents).OfType<FunctionCallContent>()] : [];
+            List<AIContent> apps = [.. results.Select(result => ToApp(result, calls, appResourceUris)).OfType<McpAppContent>()];
+
+            foreach (var modelContent in results.Select(result => result.Result).OfType<TextContent>().Where(content => content.RawRepresentation is CallToolResult))
+            {
+                modelContent.RawRepresentation = null;
+            }
+
+            if (apps.Count == 0)
+            {
+                return update;
+            }
+
+            var withApps = update.Clone();
+            withApps.Contents = [.. update.Contents, .. apps];
+
+            return withApps;
+        }
+
+        /// <summary>
+        /// Gives the MCP App of the result of a tool, with the input of its call.
+        /// </summary>
+        /// <param name="result">The result of the tool.</param>
+        /// <param name="calls">The calls of the tools of the answer.</param>
+        /// <param name="appResourceUris">The URI of the app of each tool that has one, by the name of the tool.</param>
+        /// <returns>The <see cref="McpAppContent"/>, or <c>null</c> when the tool has no app or its call failed.</returns>
+        private static McpAppContent ToApp(FunctionResultContent result, List<FunctionCallContent> calls, IReadOnlyDictionary<string, string> appResourceUris)
+        {
+            var call = calls.Find(candidate => candidate.CallId == result.CallId);
+
+            // The McpAppTool of a tool with an app keeps the whole result as the raw representation of the text that the LLM reads.
+            // A failed call has no data for the view: the chat shows its error.
+            return call is not null && appResourceUris.TryGetValue(call.Name, out var resourceUri) && result.Result is AIContent { RawRepresentation: CallToolResult { IsError: not true } toolResult }
+                ? new McpAppContent(result.CallId, resourceUri, call.Arguments, toolResult)
+                : null;
         }
 
         /// <summary>
@@ -135,10 +201,11 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <param name="threadId">The identifier of the conversation, one per user and project.</param>
         /// <param name="message">The message of the user.</param>
         /// <param name="context">What the user works on, for this answer only; <c>null</c> when none.</param>
+        /// <param name="appCapability">The MCP Apps capability of the client; <c>null</c> when it does not show the apps.</param>
         /// <param name="cancellationToken">Cancels the answer.</param>
-        /// <returns>The parts of the answer as the LLM writes them, with the calls of tools and their results.</returns>
+        /// <returns>The parts of the answer as the LLM writes them, with the calls of tools, their results and their apps.</returns>
         /// <exception cref="TimeoutException">Thrown when the LLM has sent nothing in time.</exception>
-        private async IAsyncEnumerable<ChatResponseUpdate> RunCheckedAsync(string threadId, ChatMessage message, string context, [EnumeratorCancellation] CancellationToken cancellationToken)
+        private async IAsyncEnumerable<ChatResponseUpdate> RunCheckedAsync(string threadId, ChatMessage message, string context, McpUiClientCapabilities appCapability, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var conversation = this.GetConversation(threadId);
             await conversation.Turn.WaitAsync(cancellationToken);
@@ -151,7 +218,7 @@ namespace Mycelium.Fabric.Agent.Hypha
             {
                 conversation.Session ??= await this.Agent.CreateSessionAsync(cancellationToken);
 
-                await using var tools = await this.Toolbox.OpenAsync(cancellationToken);
+                await using var tools = await this.Toolbox.OpenAsync(appCapability, cancellationToken);
                 using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = tools.Tools });
                 await using var updates = this.Agent.RunStreamingAsync(request, conversation.Session, runOptions, silence.Token).GetAsyncEnumerator(silence.Token);
@@ -168,7 +235,8 @@ namespace Mycelium.Fabric.Agent.Hypha
                     // Each part of the answer counts as activity: a conversation does not leave the memory during a long answer.
                     this.Conversations.TryGetValue(threadId, out _);
 
-                    yield return update;
+                    // Only a client that shows the apps gets them.
+                    yield return AddApps(update, answer, tools.AppResourceUris, appCapability is not null);
                 }
 
                 isComplete = true;

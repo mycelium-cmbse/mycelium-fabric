@@ -1005,7 +1005,7 @@ describe("trade-off view", () => {
 
             await answer(page, message, {});
 
-            assert.equal(byId(page, "pick").querySelector(".tr-note").textContent, "The message is in the chat box: check it and press Enter.");
+            assert.equal(byId(page, "pick").querySelector(".tr-note").textContent, "Sent to the assistant. If the message waits in the chat box, press Enter.");
             assert.equal(button.textContent, "Sent");
         });
 
