@@ -29,7 +29,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// Implements the <see cref="IDao{TDto}"/> operations once for the generated data access objects. Each generated data access object supplies the
     /// class kind and statements of its concrete class and binds their reference parameters; this base binds the <c>id</c>, <c>ids</c>,
     /// <c>class_kind</c> and <c>data</c> parameters, decides which bindings each command uses, implements the untyped reads of
-    /// <see cref="IBaseDao"/> and writes no SQL.
+    /// <see cref="IBaseDao"/> and writes no SQL. It assigns no managed reference: it stores the managed user references the DTO carries, which the
+    /// service layer assigns. It names no managed property and assigns no time. After a create or update it passes the row that the statement
+    /// returned to the managed-time overrides, which apply the database-assigned times to the DTO passed in; nothing is read back.
     /// </summary>
     /// <typeparam name="TDto">The DTO interface of the concrete model class.</typeparam>
     [ExcludeFromCodeCoverage]
@@ -202,16 +204,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Stores a new object: its JSON document, one row per class of its inheritance chain and its link-table rows.
+        /// Stores a new object: its JSON document, one row per class of its inheritance chain and its link-table rows. The statements assign the
+        /// creation and update times; the managed user references are stored as the DTO carries them.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the statements.</param>
-        /// <param name="dto">The object to store, identified by its application-supplied <see cref="IThing.Id"/>.</param>
+        /// <param name="dto">The object to store, identified by its application-supplied <see cref="IThing.Id"/>; it receives the assigned times.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>A task that completes when every statement has been executed.</returns>
+        /// <returns>
+        /// <paramref name="dto"/>, with the managed date and time values the root insert returned applied to it through
+        /// <see cref="ApplyManagedTimesOnCreate"/>; nothing is read back.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task CreateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
+        public async Task<TDto> CreateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(transaction);
             ArgumentNullException.ThrowIfNull(dto);
@@ -220,31 +226,46 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
             await this.serializer.SerializeAsync(dto, data, new JsonWriterOptions(), cancellationToken);
 
-            await using var command = CreateCommand(transaction, this.CreateSql);
+            await using (var command = CreateCommand(transaction, this.CreateSql))
+            {
+                this.AddIdentityParameter(command, dto.Id);
+                this.AddClassKindParameter(command);
+                this.AddDataParameter(command, GetBytes(data));
+                this.AddReferenceParameters(command, dto);
 
-            this.AddIdentityParameter(command, dto.Id);
-            this.AddClassKindParameter(command);
-            this.AddDataParameter(command, GetBytes(data));
-            this.AddReferenceParameters(command, dto);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
-            await command.ExecuteNonQueryAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    this.ApplyManagedTimesOnCreate(dto, reader);
+                }
+
+                while (await reader.NextResultAsync(cancellationToken))
+                {
+                    // Reads every result set of the batch, so that a failure of a later statement is raised here.
+                }
+            }
+
+            return dto;
         }
 
         /// <summary>
-        /// Writes the JSON document of a stored object, then only the scalar reference columns and link-table rows that differ from
-        /// <paramref name="dto"/>.
+        /// Writes the JSON document of a stored object and only the scalar reference columns and link-table rows that differ from
+        /// <paramref name="dto"/>. The statements assign the update time and keep the creation-only values; the managed user references are stored
+        /// as the DTO carries them, except the creator, which is kept.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the statements.</param>
-        /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>.</param>
+        /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>; it receives the stored times.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <see langword="true"/> when the object was updated; <see langword="false"/> when no object of the class has the identifier, in which case
-        /// nothing is written.
+        /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it through
+        /// <see cref="ApplyManagedTimesOnUpdate"/>, nothing being read back; <see langword="null"/> when no object of the class has the identifier, in
+        /// which case nothing is written.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<bool> UpdateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
+        public async Task<TDto> UpdateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(transaction);
             ArgumentNullException.ThrowIfNull(dto);
@@ -259,15 +280,24 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 this.AddClassKindParameter(command);
                 this.AddDataParameter(command, GetBytes(data));
 
-                if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+                if (await reader.ReadAsync(cancellationToken))
                 {
-                    return false;
+                    this.ApplyManagedTimesOnUpdate(dto, reader);
+                }
+
+                await reader.CloseAsync();
+
+                if (reader.RecordsAffected == 0)
+                {
+                    return null;
                 }
             }
 
             await this.UpdateRelationsAsync(transaction, dto, cancellationToken);
 
-            return true;
+            return dto;
         }
 
         /// <summary>
@@ -379,6 +409,26 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             this.AddReferenceParameters(command, dto);
 
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Applies to a created object the managed date and time values that the root insert of <see cref="CreateSql"/> returned; this base
+        /// implementation applies nothing, for a class with no such value.
+        /// </summary>
+        /// <param name="dto">The object passed in for creation, which receives the returned values.</param>
+        /// <param name="reader">The reader positioned on the row that the root insert returned.</param>
+        protected virtual void ApplyManagedTimesOnCreate(TDto dto, NpgsqlDataReader reader)
+        {
+        }
+
+        /// <summary>
+        /// Applies to an updated object the managed date and time values that <see cref="UpdateDataSql"/> returned; this base implementation applies
+        /// nothing, for a class with no such value.
+        /// </summary>
+        /// <param name="dto">The object passed in for update, which receives the returned values.</param>
+        /// <param name="reader">The reader positioned on the row that the update statement returned.</param>
+        protected virtual void ApplyManagedTimesOnUpdate(TDto dto, NpgsqlDataReader reader)
+        {
         }
 
         /// <summary>
