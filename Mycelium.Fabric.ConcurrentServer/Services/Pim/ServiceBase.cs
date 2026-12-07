@@ -307,6 +307,26 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Runs a write in the project of the request, once the project is verified to exist, and rolls it back rather than commit it when its result
+        /// says there is nothing to keep.
+        /// </summary>
+        /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
+        /// <param name="projectId">The identifier of the project the operation is confined to.</param>
+        /// <param name="operation">The operation, run in the transaction.</param>
+        /// <param name="discard">Whether a successful result leaves nothing to keep; a transaction this call joins is never rolled back for it.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="operationName">The name of the operation, for the log.</param>
+        /// <returns>The result of the operation, or its errors.</returns>
+        protected Task<ErrorOr<TResult>> WriteInProjectAsync<TResult>(Guid projectId, Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation,
+            Func<TResult, bool> discard, CancellationToken cancellationToken, [CallerMemberName] string operationName = "")
+        {
+            this.ScopedProjectId(projectId);
+
+            return this.ExecuteAsync(TransactionMode.ReadWrite, transaction => this.InExistingProjectAsync(transaction, projectId, operation, cancellationToken), operationName,
+                cancellationToken, discard);
+        }
+
+        /// <summary>
         /// Runs an operation inside the transaction of the request, and logs its errors and exceptions when it owns the transaction.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
@@ -314,18 +334,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="operation">The operation, given the <see cref="IDataStoreTransaction"/> it takes part in.</param>
         /// <param name="operationName">The name of the operation, as logged.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="discard">Whether a successful result is rolled back rather than committed, when the transaction is owned; <c>null</c> to always commit.</param>
         /// <returns>The result of the operation, or the errors that prevented it.</returns>
         /// <remarks>
         /// A nested operation hands its errors to the operation that opened the transaction, which logs them once.
         /// </remarks>
         private async Task<ErrorOr<TResult>> ExecuteAsync<TResult>(TransactionMode mode, Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation, string operationName,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, Func<TResult, bool> discard = null)
         {
             var isOwner = !this.DatabaseHandler.HasActiveTransaction;
 
             try
             {
-                var outcome = await this.ExecuteInTransactionAsync(mode, operation, cancellationToken);
+                var outcome = await this.ExecuteInTransactionAsync(mode, operation, discard, cancellationToken);
 
                 if (outcome.IsError && isOwner)
                 {
@@ -347,9 +368,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="mode">The <see cref="TransactionMode"/> the operation requires.</param>
         /// <param name="operation">The operation, given the <see cref="IDataStoreTransaction"/> it takes part in.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="discard">Whether a successful result is rolled back rather than committed, when the transaction is owned; <c>null</c> to always commit.</param>
         /// <returns>The result of the operation, or the errors that prevented it.</returns>
         private async Task<ErrorOr<TResult>> ExecuteInTransactionAsync<TResult>(TransactionMode mode, Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation,
-            CancellationToken cancellationToken)
+            Func<TResult, bool> discard, CancellationToken cancellationToken)
         {
             var scope = await this.DatabaseHandler.BeginTransactionAsync(mode, cancellationToken);
 
@@ -367,6 +389,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 var rollback = await transactionScope.RollbackAsync(cancellationToken);
 
                 return rollback.IsError ? outcome.Errors.Concat(rollback.Errors).ToList() : outcome;
+            }
+
+            if (transactionScope.IsOwner && discard != null && discard(outcome.Value))
+            {
+                var discarded = await transactionScope.RollbackAsync(cancellationToken);
+
+                return discarded.IsError ? discarded.Errors : outcome;
             }
 
             var commit = await transactionScope.CommitAsync(cancellationToken);

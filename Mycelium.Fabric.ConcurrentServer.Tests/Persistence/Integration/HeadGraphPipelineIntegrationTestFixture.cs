@@ -1,0 +1,813 @@
+// ------------------------------------------------------------------------------------------------
+//  <copyright file="HeadGraphPipelineIntegrationTestFixture.cs" company="Starion Group S.A.">
+//
+//    Copyright 2026 Starion Group S.A.
+//    SPDX-License-Identifier: Apache-2.0
+//
+//  </copyright>
+//  ------------------------------------------------------------------------------------------------
+
+namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Data.Common;
+    using System.Linq;
+    using System.Threading;
+    using System.Threading.Tasks;
+
+    using ErrorOr;
+
+    using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Logging.Testing;
+
+    using Mycelium.Fabric.ConcurrentServer.Extensions;
+    using Mycelium.Fabric.ConcurrentServer.Hosting;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
+
+    using Npgsql;
+
+    using SysML2.NET.Common;
+    using SysML2.NET.Core.DTO.Core.Features;
+    using SysML2.NET.Core.DTO.Root.Dependencies;
+    using SysML2.NET.Core.DTO.Root.Elements;
+    using SysML2.NET.Core.DTO.Root.Namespaces;
+    using SysML2.NET.Core.DTO.Systems.Parts;
+    using SysML2.NET.PIM;
+    using SysML2.NET.PIM.DTO;
+    using SysML2.NET.PSM;
+
+    [TestFixture]
+    [Category("Integration")]
+    public class HeadGraphPipelineIntegrationTestFixture
+    {
+        private const string HeadRowsSql = "SELECT count(*) FROM fabric.head_element WHERE branch_id = @branch";
+
+        private const string HeadDriftSql = """
+            SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sysml2.branch WHERE project_id = @project AND head_commit_id = @commit AND deleted IS NULL) THEN -1 ELSE (
+                SELECT count(*)
+                FROM sysml2.branch AS branch
+                CROSS JOIN LATERAL (
+                    (SELECT head.identity_id, head.version_id FROM fabric.head_element AS head WHERE head.branch_id = branch.id
+                     EXCEPT SELECT state.identity_id, state.version_id FROM sysml2.resolve_commit_state(@project, @commit) AS state)
+                    UNION ALL
+                    (SELECT state.identity_id, state.version_id FROM sysml2.resolve_commit_state(@project, @commit) AS state
+                     EXCEPT SELECT head.identity_id, head.version_id FROM fabric.head_element AS head WHERE head.branch_id = branch.id)
+                ) AS drift
+                WHERE branch.project_id = @project AND branch.head_commit_id = @commit AND branch.deleted IS NULL) END
+            """;
+
+        private const string HistoricVersionSql = """
+            INSERT INTO sysml2.commit (id, project_id, created, model_version_id) VALUES (@commit, @project, clock_timestamp(), 1);
+            INSERT INTO sysml2.commit_parent (commit_id, parent_commit_id, ordinal) VALUES (@commit, @parent, 0);
+
+            INSERT INTO sysml2.element_version (project_id, version_id, identity_id, commit_id, class_kind, tombstone, element_id, declared_name, declared_short_name,
+                is_implied_included, owning_relationship, stored_json)
+            SELECT project_id, @version, identity_id, @commit, class_kind, false, element_id, declared_name, declared_short_name, is_implied_included, owning_relationship,
+                stored_json
+            FROM sysml2.element_version WHERE project_id = @project AND version_id = @previous;
+
+            INSERT INTO sysml2.relationship_version (project_id, version_id, class_kind, is_implied, owning_related_element)
+            SELECT project_id, @version, class_kind, is_implied, owning_related_element FROM sysml2.relationship_version WHERE project_id = @project AND version_id = @previous;
+
+            INSERT INTO sysml2.dependency_client (project_id, version_id, ordinal, target_identity) VALUES (@project, @version, 0, @client);
+            INSERT INTO sysml2.dependency_supplier (project_id, version_id, ordinal, target_identity) VALUES (@project, @version, 0, @supplier);
+            UPDATE sysml2.branch SET head_commit_id = @commit WHERE id = @branch
+            """;
+
+        private static readonly ChangeType[] AllChangeTypes = [ChangeType.CREATED, ChangeType.UPDATED, ChangeType.DELETED];
+
+        private ServiceProvider services;
+
+        private AsyncServiceScope scope;
+
+        private IDisposable projectScopeExit;
+
+        private IProjectDataVersioningService versioning;
+
+        private Guid projectId;
+
+        private Guid mainBranchId;
+
+        private Commit modelCommit;
+
+        private Namespace root;
+
+        private OwningMembership definitionMembership;
+
+        private PartDefinition definition;
+
+        private OwningMembership usageMembership;
+
+        private PartUsage usage;
+
+        private FeatureTyping usageTyping;
+
+        private OwningMembership referrerMembership;
+
+        private PartUsage referrer;
+
+        private FeatureTyping referrerTyping;
+
+        private Dependency dependency;
+
+        [OneTimeSetUp]
+        public void OneTimeSetUp()
+        {
+            this.services = new ServiceCollection()
+                .AddSingleton<DbDataSource>(PostgreSqlTestHost.DataSource)
+                .AddLogging()
+                .AddFakeLogging()
+                .AddRequiredServices()
+                .AddCoreDataAccess()
+                .AddCoreDataServices()
+                .AddPimServices()
+                .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        }
+
+        [OneTimeTearDown]
+        public async Task OneTimeTearDown()
+        {
+            await this.services.DisposeAsync();
+        }
+
+        [SetUp]
+        public async Task SetUp()
+        {
+            this.scope = this.services.CreateAsyncScope();
+            this.versioning = this.Get<IProjectDataVersioningService>();
+
+            var project = await this.Get<IProjectService>().CreateProjectAsync(new Project { Name = $"head graph {Guid.NewGuid()}" }, CancellationToken.None);
+            this.projectId = project.Value.Id;
+            this.mainBranchId = project.Value.DefaultBranch;
+            this.projectScopeExit = this.Get<IProjectScope>().Enter(this.projectId);
+
+            this.root = Named<Namespace>("root");
+            this.definition = Named<PartDefinition>("definition");
+            this.usage = Named<PartUsage>("usage");
+            this.referrer = Named<PartUsage>("referrer");
+            this.definitionMembership = Own(this.root, this.definition);
+            this.usageMembership = Own(this.definition, this.usage);
+            this.referrerMembership = Own(this.root, this.referrer);
+            this.usageTyping = Typing(this.usage, this.definition);
+            this.referrerTyping = Typing(this.referrer, this.definition);
+            this.dependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id] };
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(this.definitionMembership), Version(this.definition), Version(this.usageMembership),
+                Version(this.usage), Version(this.usageTyping), Version(this.referrerMembership), Version(this.referrer), Version(this.referrerTyping),
+                Version(this.dependency));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            this.modelCommit = created.Value;
+        }
+
+        [TearDown]
+        public async Task TearDown()
+        {
+            this.projectScopeExit.Dispose();
+            await this.scope.DisposeAsync();
+        }
+
+        [Test]
+        public async Task VerifyCreateCommitAsync()
+        {
+            var created = Named<Namespace>("created");
+            var commit = await this.CommitAsync(null, Version(created));
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var change = await this.ChangeAsync(commit.Value.Id, ChangeType.CREATED);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(commit.Value.Id.Version, Is.EqualTo(7));
+                Assert.That(change.Select(version => version.Identity.Id), Is.EqualTo([created.Id]));
+                Assert.That(change[0].Id.Version, Is.EqualTo(7));
+            }
+
+            var owned = Named<PartUsage>("owned under a deleted owner");
+            var ownedMembership = Own(this.definition, owned);
+            var contradictory = await this.CommitAsync(null, Deletion(this.definition.Id), Version(ownedMembership), Version(owned));
+
+            var referencing = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id] };
+            var selfContradictoryReference = await this.CommitAsync(null, Deletion(this.definition.Id), Version(referencing));
+
+            var unknownId = Guid.NewGuid();
+            var dangling = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [unknownId] };
+            var unresolved = await this.CommitAsync(null, Version(dangling));
+
+            var head = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(contradictory.IsError, Is.True);
+                Assert.That(contradictory.Errors.Select(error => error.Code), Does.Contain(DependentUpdatedError.Code));
+                Assert.That(selfContradictoryReference.Errors.Select(error => error.Code), Does.Contain(DependentUpdatedError.Code));
+                Assert.That(unresolved.IsError, Is.True);
+                Assert.That(unresolved.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(unresolved.Errors.Select(error => error.Description), Has.Some.Contains(unknownId.ToString()));
+                Assert.That(head.Value.Id, Is.EqualTo(commit.Value.Id));
+            }
+
+            var renamedReferrer = new PartUsage
+            {
+                Id = this.referrer.Id, ElementId = this.referrer.ElementId, DeclaredName = "renamed referrer", OwningRelationship = this.referrerMembership.Id,
+                OwnedRelationship = [this.referrerTyping.Id]
+            };
+
+            var renameAndDelete = await this.CommitAsync(null, Version(renamedReferrer), Deletion(this.dependency.Id));
+
+            Assert.That(renameAndDelete.IsError, Is.False, () => renameAndDelete.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id), Is.EqualTo([this.referrer.Id]));
+                Assert.That((await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EqualTo([this.dependency.Id]));
+                Assert.That(await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.CREATED), Is.Empty);
+                Assert.That((await this.ElementsAsync(renameAndDelete.Value.Id))[this.referrer.Id].DeclaredName, Is.EqualTo("renamed referrer"));
+                Assert.That(await this.HeadDriftAsync(renameAndDelete.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingAPartDefinition_CascadesPerApi723()
+        {
+            var commit = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var deleted = await this.ChangeAsync(commit.Value.Id, ChangeType.DELETED);
+            var updated = await this.ChangeAsync(commit.Value.Id, ChangeType.UPDATED);
+            var everything = await this.ChangeAsync(commit.Value.Id, AllChangeTypes);
+            var survivors = updated.ToDictionary(version => version.Identity.Id, version => (IElement)version.Payload);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(deleted.Select(version => version.Identity.Id), Is.EquivalentTo([
+                    this.definition.Id, this.definitionMembership.Id, this.usageMembership.Id, this.usage.Id, this.usageTyping.Id, this.referrerTyping.Id,
+                    this.dependency.Id
+                ]));
+
+                Assert.That(survivors.Keys, Is.EquivalentTo([this.root.Id, this.referrer.Id]));
+                Assert.That(everything, Has.Count.EqualTo(9));
+                Assert.That(survivors[this.root.Id].OwnedRelationship, Is.EqualTo([this.referrerMembership.Id]));
+                Assert.That(survivors[this.referrer.Id].OwnedRelationship, Is.Empty);
+                Assert.That(commit.Value.Id.Version, Is.EqualTo(7));
+                Assert.That(everything.Select(version => version.Id.Version), Is.All.EqualTo(7));
+                Assert.That(await this.ElementIdsAsync(commit.Value.Id), Is.EquivalentTo([this.root.Id, this.referrerMembership.Id, this.referrer.Id]));
+                Assert.That(await this.ElementIdsAsync(this.modelCommit.Id), Has.Count.EqualTo(10));
+                Assert.That(await this.HeadDriftAsync(commit.Value.Id), Is.Zero);
+            }
+
+            var renamedRoot = new Namespace { Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "renamed root", OwnedRelationship = [this.referrerMembership.Id] };
+            var staleDeletion = await this.CommitAsync(null, Deletion(this.definition.Id), Version(renamedRoot));
+
+            Assert.That(staleDeletion.IsError, Is.False, () => staleDeletion.FirstError.Description);
+
+            Assert.That((await this.ChangeAsync(staleDeletion.Value.Id, AllChangeTypes)).Select(version => version.Identity.Id), Is.EqualTo([this.root.Id]));
+
+            var historyBefore = await this.versioning.GetCommitsAsync(this.projectId, new QueryParameters(), CancellationToken.None);
+            var nothingLeft = await this.CommitAsync(null, Deletion(this.definition.Id));
+            var historyAfter = await this.versioning.GetCommitsAsync(this.projectId, new QueryParameters(), CancellationToken.None);
+            var headAfter = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(nothingLeft.IsError, Is.False, () => nothingLeft.FirstError.Description);
+                Assert.That(nothingLeft.Value.Id, Is.EqualTo(staleDeletion.Value.Id));
+                Assert.That(headAfter.Value.Id, Is.EqualTo(staleDeletion.Value.Id));
+                Assert.That(historyAfter.Value.Records, Has.Count.EqualTo(historyBefore.Value.Records.Count));
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_ReorderingAnOwnersList_KeepsTheClientOrder()
+        {
+            var reordered = await this.CommitAsync(null, Version(this.RootOwning(this.referrerMembership.Id, this.definitionMembership.Id)));
+
+            Assert.That(reordered.IsError, Is.False, () => reordered.FirstError.Description);
+            Assert.That((await this.ElementsAsync(reordered.Value.Id))[this.root.Id].OwnedRelationship, Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id]));
+
+            var added = Named<Namespace>("added concurrently");
+            var addedMembership = new OwningMembership
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, OwnedRelatedElement = [added.Id]
+            };
+            added.OwningRelationship = addedMembership.Id;
+            var concurrent = await this.CommitInOwnScopeAsync(added, addedMembership);
+
+            Assert.That(concurrent.Result.IsError, Is.False, () => concurrent.Result.FirstError.Description);
+            Assert.That((await this.ElementsAsync(concurrent.Result.Value.Id))[this.root.Id].OwnedRelationship,
+                Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id, addedMembership.Id]));
+
+            var staleReorder = await this.CommitAsync(null, Version(this.RootOwning(this.definitionMembership.Id, this.referrerMembership.Id)));
+
+            Assert.That(staleReorder.IsError, Is.False, () => staleReorder.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ElementsAsync(staleReorder.Value.Id))[this.root.Id].OwnedRelationship,
+                    Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, addedMembership.Id]));
+
+                Assert.That(await this.HeadDriftAsync(staleReorder.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingAnOwnerWhileMovingItsElementOut_KeepsTheMovedElement()
+        {
+            var movedUsage = new PartUsage
+            {
+                Id = this.usage.Id, ElementId = this.usage.ElementId, DeclaredName = "moved usage", OwnedRelationship = [.. this.usage.OwnedRelationship]
+            };
+
+            var movedRoot = new Namespace { Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "root", OwnedRelationship = [.. this.root.OwnedRelationship] };
+            var newMembership = Own(movedRoot, movedUsage);
+
+            var commit = await this.CommitAsync(null, Deletion(this.definition.Id), Version(movedRoot), Version(newMembership), Version(movedUsage));
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var deleted = await this.ChangeAsync(commit.Value.Id, ChangeType.DELETED);
+            var elements = await this.ElementsAsync(commit.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(deleted.Select(version => version.Identity.Id), Is.EquivalentTo([
+                    this.definition.Id, this.definitionMembership.Id, this.usageMembership.Id, this.usageTyping.Id, this.referrerTyping.Id, this.dependency.Id
+                ]));
+
+                Assert.That(elements.Keys, Is.EquivalentTo([this.root.Id, this.referrerMembership.Id, this.referrer.Id, newMembership.Id, this.usage.Id]));
+                Assert.That(elements[this.usage.Id].OwningRelationship, Is.EqualTo(newMembership.Id));
+                Assert.That(elements[this.usage.Id].OwnedRelationship, Is.Empty);
+                Assert.That(elements[this.root.Id].OwnedRelationship, Is.EquivalentTo([this.referrerMembership.Id, newMembership.Id]));
+                Assert.That(await this.HeadDriftAsync(commit.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_WithAStaleChangeUnderAnOwnerDeletedEarlier_RestoresTheOwner()
+        {
+            var deletion = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            Assert.That(deletion.IsError, Is.False, () => deletion.FirstError.Description);
+
+            var staleDefinition = new PartDefinition
+            {
+                Id = this.definition.Id, ElementId = this.definition.ElementId, DeclaredName = "renamed", OwningRelationship = this.definitionMembership.Id,
+                OwnedRelationship = [this.usageMembership.Id]
+            };
+
+            var created = Named<PartUsage>("created under the deleted definition");
+            var createdMembership = Own(staleDefinition, created);
+            var commit = await this.CommitAsync(null, Version(staleDefinition), Version(createdMembership), Version(created));
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var change = await this.ChangeAsync(commit.Value.Id, AllChangeTypes);
+            var elements = await this.ElementsAsync(commit.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(change.Select(version => version.Identity.Id),
+                    Is.EquivalentTo([this.definition.Id, createdMembership.Id, created.Id, this.definitionMembership.Id, this.root.Id]));
+
+                Assert.That(change.Where(version => version.Identity.Id == created.Id).Select(version => version.Id.Version), Is.EqualTo([7]));
+
+                Assert.That(elements.Keys, Is.EquivalentTo([
+                    this.root.Id, this.referrerMembership.Id, this.referrer.Id, this.definitionMembership.Id, this.definition.Id, createdMembership.Id, created.Id
+                ]));
+
+                Assert.That(elements[this.definition.Id].DeclaredName, Is.EqualTo("renamed"));
+                Assert.That(elements[this.definition.Id].OwnedRelationship, Is.EqualTo([createdMembership.Id]));
+                Assert.That(elements[this.root.Id].OwnedRelationship, Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id]));
+                Assert.That(await this.HeadDriftAsync(commit.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_Concurrently_KeepsTheHistoryLinear()
+        {
+            var commits = await Task.WhenAll(Enumerable.Range(0, 6).Select(index => this.CommitInOwnScopeAsync(Named<Namespace>($"concurrent {index}"))));
+
+            Assert.That(commits.Select(commit => commit.Result.IsError ? commit.Result.FirstError.Code : null), Is.All.Null);
+
+            var history = await this.versioning.GetCommitsAsync(this.projectId, new QueryParameters(), CancellationToken.None);
+            var parents = history.Value.Records.SelectMany(commit => commit.PreviousCommits).ToList();
+            var head = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(history.Value.Records.Select(commit => commit.PreviousCommits.Count), Is.All.LessThanOrEqualTo(1));
+                Assert.That(parents, Is.Unique);
+                Assert.That(parents, Has.Count.EqualTo(history.Value.Records.Count - 1));
+                Assert.That(await this.ElementIdsAsync(head.Value.Id), Is.SupersetOf(commits.Select(commit => commit.CreatedId)));
+                Assert.That(await this.HeadDriftAsync(head.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task VerifyCreateBranchAsync()
+        {
+            var feature = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "feature", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            Assert.That(feature.IsError, Is.False, () => feature.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(await HeadRowsAsync(feature.Value.Id), Is.EqualTo(await HeadRowsAsync(this.mainBranchId)));
+                Assert.That(await HeadRowsAsync(feature.Value.Id), Is.EqualTo(10));
+            }
+
+            var onFeature = await this.CommitAsync(feature.Value.Id, Deletion(this.definition.Id));
+            var mainHead = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(onFeature.IsError, Is.False, () => onFeature.FirstError.Description);
+                Assert.That(mainHead.Value.Id, Is.EqualTo(this.modelCommit.Id));
+                Assert.That(await this.ElementIdsAsync(mainHead.Value.Id), Has.Count.EqualTo(10));
+                Assert.That(await HeadRowsAsync(feature.Value.Id), Is.EqualTo(3));
+                Assert.That(await HeadRowsAsync(this.mainBranchId), Is.EqualTo(10));
+            }
+
+            var rename = Named<Namespace>("moves main on");
+            var moved = await this.CommitAsync(null, Version(rename));
+            var atOlderCommit = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "older", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(moved.IsError, Is.False, () => moved.FirstError.Description);
+                Assert.That(atOlderCommit.IsError, Is.False, () => atOlderCommit.FirstError.Description);
+                Assert.That(await HeadRowsAsync(atOlderCommit.Value.Id), Is.EqualTo(10));
+                Assert.That(await this.HeadDriftAsync(this.modelCommit.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateBranchAsync_AtACommitTheSourceMovedPast_HoldsTheStateOfThatCommit()
+        {
+            var elementsAtModel = await HeadElementsOfAsync(this.mainBranchId);
+            var referencesAtModel = await HeadReferencesOfAsync(this.mainBranchId);
+
+            var added = Named<Namespace>("added after the model");
+            var addedMembership = new OwningMembership
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, OwnedRelatedElement = [added.Id]
+            };
+
+            added.OwningRelationship = addedMembership.Id;
+
+            var renamedReferrer = new PartUsage
+            {
+                Id = this.referrer.Id, ElementId = this.referrer.ElementId, DeclaredName = "renamed after the model", OwningRelationship = this.referrerMembership.Id,
+                OwnedRelationship = [this.referrerTyping.Id]
+            };
+
+            ErrorOr<Commit>[] moves =
+            [
+                await this.CommitAsync(null, Version(added), Version(addedMembership)),
+                await this.CommitAsync(null, Version(renamedReferrer)),
+                await this.CommitAsync(null, Deletion(this.usage.Id))
+            ];
+
+            Assert.That(moves.Select(move => move.IsError ? move.FirstError.Description : null), Is.All.Null);
+
+            var mainHeadBefore = await HeadElementsOfAsync(this.mainBranchId);
+            var branch = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "at the model", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            Assert.That(branch.IsError, Is.False, () => branch.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(await HeadElementsOfAsync(branch.Value.Id), Is.EquivalentTo(elementsAtModel));
+                Assert.That(await HeadReferencesOfAsync(branch.Value.Id), Is.EquivalentTo(referencesAtModel));
+                Assert.That(await this.HeadDriftAsync(this.modelCommit.Id), Is.Zero);
+                Assert.That(await HeadElementsOfAsync(this.mainBranchId), Is.EquivalentTo(mainHeadBefore));
+                Assert.That(await this.HeadDriftAsync(moves[^1].Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateBranchAsync_AtACommitWhoseHistoryReferencesDataNotLiveThere_EqualsTheBuiltHead()
+        {
+            var gone = Named<Namespace>("gone before the historic commit");
+            var created = await this.CommitAsync(null, Version(gone));
+            var deletedGone = await this.CommitAsync(null, Deletion(gone.Id));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+                Assert.That(deletedGone.IsError, Is.False, () => deletedGone.FirstError.Description);
+            }
+
+            var historicCommitId = Guid.NewGuid();
+            var historicVersionId = Guid.NewGuid();
+            var previousVersionId = (await HeadElementsOfAsync(this.mainBranchId)).Single(element => element.Identity == this.dependency.Id).Version;
+
+            await RepositoryTestContext.WriteAsync(async transaction =>
+            {
+                var begun = await new HeadRepository().BeginChangeAsync(transaction, this.mainBranchId, CancellationToken.None);
+
+                var written = await transaction.ExecuteNonQueryAsync(HistoricVersionSql,
+                [
+                    new NpgsqlParameter("commit", historicCommitId), new NpgsqlParameter("project", this.projectId), new NpgsqlParameter("parent", deletedGone.Value.Id),
+                    new NpgsqlParameter("version", historicVersionId), new NpgsqlParameter("previous", previousVersionId), new NpgsqlParameter("client", this.referrer.Id),
+                    new NpgsqlParameter("supplier", gone.Id), new NpgsqlParameter("branch", this.mainBranchId)
+                ], CancellationToken.None);
+
+                var put = await new HeadRepository().PutAsync(transaction, this.mainBranchId, this.projectId,
+                    [new HeadElement(this.dependency.Id, historicVersionId, null, true, [new HeadReference("client", this.referrer.Id, true)])], CancellationToken.None);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(begun.IsError, Is.False, () => begun.FirstError.Description);
+                    Assert.That(written.IsError, Is.False, () => written.FirstError.Description);
+                    Assert.That(put.IsError, Is.False, () => put.FirstError.Description);
+                }
+            });
+
+            var elementsAtHistoric = await HeadElementsOfAsync(this.mainBranchId);
+            var referencesAtHistoric = await HeadReferencesOfAsync(this.mainBranchId);
+            var later = await this.CommitAsync(null, Deletion(this.dependency.Id));
+
+            Assert.That(later.IsError, Is.False, () => later.FirstError.Description);
+
+            var copied = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "rewound", Head = historicCommitId },
+                CancellationToken.None);
+
+            Assert.That(copied.IsError, Is.False, () => copied.FirstError.Description);
+
+            var copiedElements = await HeadElementsOfAsync(copied.Value.Id);
+            var copiedReferences = await HeadReferencesOfAsync(copied.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(copiedElements, Is.EquivalentTo(elementsAtHistoric));
+                Assert.That(copiedReferences, Is.EquivalentTo(referencesAtHistoric));
+            }
+
+            var parked = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "parked", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            var defaulted = await this.versioning.SetDefaultBranchAsync(this.projectId, parked.Value.Id, CancellationToken.None);
+            var mainDeleted = await this.versioning.DeleteBranchAsync(this.projectId, this.mainBranchId, CancellationToken.None);
+            var copiedDeleted = await this.versioning.DeleteBranchAsync(this.projectId, copied.Value.Id, CancellationToken.None);
+
+            var built = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "built", Head = historicCommitId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(defaulted.IsError, Is.False, () => defaulted.FirstError.Description);
+                Assert.That(mainDeleted.IsError, Is.False, () => mainDeleted.FirstError.Description);
+                Assert.That(copiedDeleted.IsError, Is.False, () => copiedDeleted.FirstError.Description);
+                Assert.That(built.IsError, Is.False, () => built.FirstError.Description);
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(await HeadElementsOfAsync(built.Value.Id), Is.EquivalentTo(copiedElements));
+                Assert.That(await HeadReferencesOfAsync(built.Value.Id), Is.EquivalentTo(copiedReferences));
+                Assert.That(await this.HeadDriftAsync(historicCommitId), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task VerifyDeleteBranchAsync()
+        {
+            var feature = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "feature", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            Assert.That(feature.IsError, Is.False, () => feature.FirstError.Description);
+
+            var renamed = await this.CommitAsync(feature.Value.Id, Version(this.RootOwning([.. this.root.OwnedRelationship])));
+
+            Assert.That(renamed.IsError, Is.False, () => renamed.FirstError.Description);
+
+            var deleted = await this.versioning.DeleteBranchAsync(this.projectId, feature.Value.Id, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(deleted.IsError, Is.False, () => deleted.FirstError.Description);
+                Assert.That(await PartitionsAsync(feature.Value.Id), Is.EqualTo(2));
+                Assert.That(await HeadRowsAsync(feature.Value.Id), Is.EqualTo(10));
+                Assert.That(await HeadRowsAsync(this.mainBranchId), Is.EqualTo(10));
+            }
+
+            await RepositoryTestContext.WriteAsync(async transaction =>
+            {
+                var corrupted = await transaction.ExecuteNonQueryAsync("DELETE FROM fabric.head_element WHERE branch_id = @branch AND identity_id = @root",
+                    [new NpgsqlParameter("branch", feature.Value.Id), new NpgsqlParameter("root", this.root.Id)], CancellationToken.None);
+
+                Assert.That(corrupted.Value, Is.EqualTo(1));
+            });
+
+            Assert.That(await this.ElementIdsAsync(renamed.Value.Id), Has.Count.EqualTo(10));
+
+            var reclaimed = await new HeadPartitionReclaimer(PostgreSqlTestHost.DataSource, new FakeLogger<HeadPartitionReclaimer>()).ReclaimAsync(CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(reclaimed, Is.GreaterThanOrEqualTo(2));
+                Assert.That(await PartitionsAsync(feature.Value.Id), Is.Zero);
+                Assert.That(await PartitionsAsync(this.mainBranchId), Is.EqualTo(2));
+                Assert.That(await HeadRowsAsync(this.mainBranchId), Is.EqualTo(10));
+                Assert.That(await this.ElementIdsAsync(renamed.Value.Id), Has.Count.EqualTo(10));
+            }
+        }
+
+        [Test]
+        public async Task ReadAsync_AtTheHead_EqualsTheFold()
+        {
+            var used = await this.CreateUsedProjectAsync();
+            var usage = new ProjectUsage { Id = Guid.NewGuid(), UsedProject = used.ProjectId, UsedProjectCommit = used.CommitId };
+            var externalData = new ExternalData { Id = Guid.NewGuid(), ResourceIdentifier = "https://example.org/resource" };
+            var external = new ExternalRelationship { Id = Guid.NewGuid(), ElementEnd = this.root.Id, ExternalDataEnd = externalData.Id };
+            var apiRecords = await this.CommitAsync(null, Version(usage), Version(externalData), Version(external));
+
+            Assert.That(apiRecords.IsError, Is.False, () => apiRecords.FirstError.Description);
+
+            var usedDependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [used.ElementId] };
+            var renamed = new Namespace { Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "renamed root", OwnedRelationship = [.. this.root.OwnedRelationship] };
+            var headCommit = await this.CommitAsync(null, Version(usedDependency), Version(renamed));
+
+            Assert.That(headCommit.IsError, Is.False, () => headCommit.FirstError.Description);
+
+            var (atHead, _) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters());
+            var (firstAtHead, afterFirst) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters { PageSize = 4 });
+            var (secondAtHead, _) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters { PageSize = 4, PageAfter = afterFirst });
+            var usagesAtHead = await this.Get<IProjectUsageService>().GetProjectUsagesAsync(this.projectId, headCommit.Value.Id, new QueryParameters(), CancellationToken.None);
+
+            var next = await this.CommitAsync(null, Version(Named<Namespace>("moves the head on")));
+
+            Assert.That(next.IsError, Is.False, () => next.FirstError.Description);
+
+            var (folded, _) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters());
+            var (firstFolded, _) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters { PageSize = 4 });
+            var (secondFolded, _) = await this.SnapshotAsync(headCommit.Value.Id, new QueryParameters { PageSize = 4, PageAfter = afterFirst });
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(atHead, Is.EquivalentTo(folded));
+                Assert.That(afterFirst, Is.Not.Null);
+                Assert.That(firstFolded, Is.EqualTo(firstAtHead));
+                Assert.That(secondFolded, Is.EqualTo(secondAtHead));
+                Assert.That(secondAtHead, Has.Count.EqualTo(4));
+                Assert.That(secondAtHead.Select(record => record.Id), Is.Not.SubsetOf(firstAtHead.Select(record => record.Id)));
+                Assert.That(atHead.Select(record => record.Id), Is.SupersetOf([usage.Id, externalData.Id, external.Id, usedDependency.Id]));
+                Assert.That(atHead, Does.Contain((this.root.Id, nameof(Namespace), "renamed root")));
+                Assert.That(usagesAtHead.Value.Records.Select(record => record.Id), Is.EqualTo([usage.Id]));
+                Assert.That(await this.HeadDriftAsync(next.Value.Id), Is.Zero);
+            }
+        }
+
+        private static DataVersion Deletion(Guid identityId) => new() { Identity = new DataIdentity { Id = identityId } };
+
+        private static Task<List<(Guid Identity, Guid Version, Guid? Owner, bool IsRelationship)>> HeadElementsOfAsync(Guid branchId)
+        {
+            return ReadRowsAsync("SELECT identity_id, version_id, owner_id, is_relationship FROM fabric.head_element WHERE branch_id = @branch", branchId,
+                reader => (reader.GetGuid(0), reader.GetGuid(1), reader.IsDBNull(2) ? (Guid?)null : reader.GetGuid(2), reader.GetBoolean(3)));
+        }
+
+        private static Task<List<(Guid Source, string Property, int Ordinal, Guid Target, bool IsEnd)>> HeadReferencesOfAsync(Guid branchId)
+        {
+            return ReadRowsAsync("SELECT source_id, property, ordinal, target_id, is_relationship_end FROM fabric.head_reference WHERE branch_id = @branch", branchId,
+                reader => (reader.GetGuid(0), reader.GetString(1), reader.GetInt32(2), reader.GetGuid(3), reader.GetBoolean(4)));
+        }
+
+        private static Task<long> HeadRowsAsync(Guid branchId) => PostgreSqlTestHost.CountAsync(HeadRowsSql, new NpgsqlParameter("branch", branchId));
+
+        private static T Named<T>(string name) where T : IElement, new()
+        {
+            return new T { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = name };
+        }
+
+        private static OwningMembership Own(IElement owner, IElement owned)
+        {
+            var membership = new OwningMembership
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = owner.Id, OwnedRelatedElement = [owned.Id]
+            };
+
+            owner.OwnedRelationship.Add(membership.Id);
+            owned.OwningRelationship = membership.Id;
+
+            return membership;
+        }
+
+        private static Task<long> PartitionsAsync(Guid branchId)
+        {
+            return PostgreSqlTestHost.CountAsync("SELECT count(*) FROM pg_class WHERE relname IN (@elements, @references)",
+                new NpgsqlParameter("elements", $"head_element_{branchId:N}"), new NpgsqlParameter("references", $"head_reference_{branchId:N}"));
+        }
+
+        private static async Task<List<TRow>> ReadRowsAsync<TRow>(string sql, Guid branchId, Func<DbDataReader, TRow> readRow)
+        {
+            var rows = await RepositoryTestContext.ReadAsync(transaction =>
+                transaction.ExecuteReaderAsync(sql, [new NpgsqlParameter("branch", branchId)], readRow, CancellationToken.None));
+
+            Assert.That(rows.IsError, Is.False, () => rows.FirstError.Description);
+
+            return [.. rows.Value];
+        }
+
+        private static FeatureTyping Typing(PartUsage typed, PartDefinition type)
+        {
+            var typing = new FeatureTyping
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = typed.Id, TypedFeature = typed.Id, Type = type.Id
+            };
+
+            typed.OwnedRelationship.Add(typing.Id);
+
+            return typing;
+        }
+
+        private static DataVersion Version(IData payload) => new() { Identity = new DataIdentity { Id = payload.Id }, Payload = payload };
+
+        private async Task<List<DataVersion>> ChangeAsync(Guid commitId, params ChangeType[] changeTypes)
+        {
+            var change = await this.versioning.GetCommitChangeAsync(this.projectId, commitId, changeTypes, new QueryParameters(), CancellationToken.None);
+
+            Assert.That(change.IsError, Is.False, () => change.FirstError.Description);
+
+            return [.. change.Value.Records];
+        }
+
+        private Task<ErrorOr<Commit>> CommitAsync(Guid? branchId, params DataVersion[] change)
+        {
+            return this.versioning.CreateCommitAsync(change, branchId, new Commit { OwningProject = this.projectId }, CancellationToken.None);
+        }
+
+        private async Task<(Guid CreatedId, ErrorOr<Commit> Result)> CommitInOwnScopeAsync(IData created, params IData[] alongside)
+        {
+            await using var session = this.services.CreateAsyncScope();
+            using var entered = session.ServiceProvider.GetRequiredService<IProjectScope>().Enter(this.projectId);
+
+            var result = await session.ServiceProvider.GetRequiredService<IProjectDataVersioningService>()
+                .CreateCommitAsync([Version(created), .. alongside.Select(Version)], null, new Commit { OwningProject = this.projectId }, CancellationToken.None);
+
+            return (created.Id, result);
+        }
+
+        private async Task<(Guid ProjectId, Guid CommitId, Guid ElementId)> CreateUsedProjectAsync()
+        {
+            await using var session = this.services.CreateAsyncScope();
+
+            var project = await session.ServiceProvider.GetRequiredService<IProjectService>()
+                .CreateProjectAsync(new Project { Name = $"used {Guid.NewGuid()}" }, CancellationToken.None);
+
+            using var entered = session.ServiceProvider.GetRequiredService<IProjectScope>().Enter(project.Value.Id);
+            var element = Named<Namespace>("used element");
+
+            var commit = await session.ServiceProvider.GetRequiredService<IProjectDataVersioningService>()
+                .CreateCommitAsync([Version(element)], null, new Commit { OwningProject = project.Value.Id }, CancellationToken.None);
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            return (project.Value.Id, commit.Value.Id, element.Id);
+        }
+
+        private async Task<List<Guid>> ElementIdsAsync(Guid commitId) => [.. (await this.ElementsAsync(commitId)).Keys];
+
+        private async Task<Dictionary<Guid, IElement>> ElementsAsync(Guid commitId)
+        {
+            var elements = await this.Get<IElementNavigationService>().GetElementsAsync(this.projectId, commitId, new QueryParameters(), CancellationToken.None);
+
+            Assert.That(elements.IsError, Is.False, () => elements.FirstError.Description);
+
+            return elements.Value.Records.ToDictionary(element => element.Id);
+        }
+
+        private T Get<T>() => this.scope.ServiceProvider.GetRequiredService<T>();
+
+        private Task<long> HeadDriftAsync(Guid commitId)
+        {
+            return PostgreSqlTestHost.CountAsync(HeadDriftSql, new NpgsqlParameter("project", this.projectId), new NpgsqlParameter("commit", commitId));
+        }
+
+        private Namespace RootOwning(params Guid[] ownedRelationships)
+        {
+            return new Namespace { Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "root", OwnedRelationship = [.. ownedRelationships] };
+        }
+
+        private async Task<(List<(Guid Id, string Kind, string Name)> Records, Page? Next)> SnapshotAsync(Guid commitId, QueryParameters queryParameters)
+        {
+            var page = await RepositoryTestContext.ReadAsync(transaction =>
+                this.Get<IDataRepository>().ReadAsync<IData>(transaction, commitId, queryParameters, CancellationToken.None));
+
+            Assert.That(page.IsError, Is.False, () => page.FirstError.Description);
+
+            return ([.. page.Value.Records.Select(data => (data.Id, data.GetType().Name, (data as IElement)?.DeclaredName))], page.Value.Next);
+        }
+    }
+}

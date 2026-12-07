@@ -41,16 +41,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
     public sealed class DataRepository : VersionedDataRepositoryBase, IDataRepository
     {
         /// <summary>
-        /// The SQL of the versions in effect at the commit <c>@commit_id</c> of the identities <c>@data_ids</c>.
-        /// </summary>
-        private const string IdentitiesAtCommit = """
-            sysml2.commit AS state_commit
-            CROSS JOIN LATERAL unnest(@data_ids) AS requested(identity_id)
-            CROSS JOIN LATERAL sysml2.resolve_element_at_commit(state_commit.project_id, state_commit.id, requested.identity_id) AS state
-            JOIN sysml2.element_version AS data_version ON data_version.project_id = state_commit.project_id AND data_version.version_id = state.version_id
-            """;
-
-        /// <summary>
         /// The query that reads the identities of the data that relate to the elements <c>@element_ids</c> at the commit <c>@commit_id</c>,
         /// through the target of a relationship or the element end of an external relationship, transitively.
         /// </summary>
@@ -333,17 +323,42 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         /// <param name="queryParameters">The paging parameters applied to the result.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The page of data, <see cref="ErrorType.NotFound"/> when the commit does not exist, or the errors the store raised.</returns>
+        /// <remarks>
+        /// The head branch is resolved first because PostgreSQL does not flatten a union arm that has a filter, so a page over <see cref="VersionedDataRepositoryBase.StateAtCommit"/>
+        /// would sort the whole head graph instead of reading it in primary-key order. An empty page is read again through <see cref="VersionedDataRepositoryBase.StateAtCommit"/> when
+        /// that branch no longer has the commit as head, since the two statements need not see the same head.
+        /// </remarks>
         private async Task<ErrorOr<PagedResult<TData>>> ReadDataPageAsync<TData>(IDataStoreTransaction transaction, Guid commitId, string condition,
             List<NpgsqlParameter> parameters, QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData
         {
             var sqlTransaction = transaction.AsSqlTransaction();
             ArgumentNullException.ThrowIfNull(queryParameters);
 
-            parameters.Add(CreateCommitParameter(commitId));
-            parameters.Add(new NpgsqlParameter<short[]>("class_kinds", [.. this.DataDaoProvider.ClassKindsOf(typeof(TData)).Select(classKind => (short)classKind)]));
+            short[] classKinds = [.. this.DataDaoProvider.ClassKindsOf(typeof(TData)).Select(classKind => (short)classKind)];
 
-            var page = await this.ReadVersionPageAsync(sqlTransaction, StateAtCommit,
-                $"state_commit.id = @commit_id AND data_version.class_kind = ANY(@class_kinds) AND {condition}", parameters, [commitId], queryParameters, cancellationToken);
+            var headBranch = await ReadHeadBranchAsync(sqlTransaction, commitId, cancellationToken);
+
+            if (headBranch.IsError)
+            {
+                return headBranch.Errors;
+            }
+
+            var page = await this.ReadStatePageAsync(sqlTransaction, commitId, headBranch.Value, classKinds, condition, parameters, queryParameters, cancellationToken);
+
+            if (!page.IsError && page.Value.Records.Count == 0 && headBranch.Value.HasValue)
+            {
+                var stillHead = await ReadHeadBranchAsync(sqlTransaction, commitId, cancellationToken);
+
+                if (stillHead.IsError)
+                {
+                    return stillHead.Errors;
+                }
+
+                if (stillHead.Value != headBranch.Value)
+                {
+                    page = await this.ReadStatePageAsync(sqlTransaction, commitId, null, classKinds, condition, parameters, queryParameters, cancellationToken);
+                }
+            }
 
             if (page.IsError)
             {
@@ -356,6 +371,38 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
                 Next = page.Value.Next,
                 Previous = page.Value.Previous
             };
+        }
+
+        /// <summary>
+        /// Reads one page of the data at a commit, from the head graph of a branch or from <see cref="VersionedDataRepositoryBase.StateAtCommit"/>.
+        /// </summary>
+        /// <param name="transaction">The <see cref="ISqlTransaction"/> the read takes part in.</param>
+        /// <param name="commitId">The identifier of the commit the data is read at.</param>
+        /// <param name="headBranchId">The identifier of the branch whose head graph is read, or <c>null</c> to read <see cref="VersionedDataRepositoryBase.StateAtCommit"/>.</param>
+        /// <param name="classKinds">The kinds of data read.</param>
+        /// <param name="condition">The SQL condition over the alias <c>data_version</c>.</param>
+        /// <param name="parameters">The parameters the condition refers to, copied for the read.</param>
+        /// <param name="queryParameters">The paging parameters applied to the result.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The page of versions, or the errors the store raised.</returns>
+        private Task<ErrorOr<PagedResult<DataVersion>>> ReadStatePageAsync(ISqlTransaction transaction, Guid commitId, Guid? headBranchId, short[] classKinds,
+            string condition, IReadOnlyList<NpgsqlParameter> parameters, QueryParameters queryParameters, CancellationToken cancellationToken)
+        {
+            List<NpgsqlParameter> readParameters =
+            [
+                .. parameters.Select(parameter => parameter.Clone()),
+                CreateCommitParameter(commitId),
+                new NpgsqlParameter<short[]>("class_kinds", classKinds)
+            ];
+
+            if (headBranchId is { } branchId)
+            {
+                readParameters.Add(new NpgsqlParameter<Guid>(HeadBranchIdParameter, branchId));
+            }
+
+            return this.ReadVersionPageAsync(transaction, headBranchId.HasValue ? HeadStateAtCommit : StateAtCommit, StateKeyColumn,
+                $"state_commit.id = @commit_id AND data_version.class_kind = ANY(@class_kinds) AND {condition}", readParameters, [commitId], queryParameters,
+                cancellationToken);
         }
     }
 }

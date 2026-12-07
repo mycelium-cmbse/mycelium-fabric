@@ -36,4 +36,8 @@
       <ProjectReference Include="..\Mycelium.Fabric.Common\Mycelium.Fabric.Common.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <EmbeddedResource Include="Persistence\Sql\Migrations\*.sql" LogicalName="Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Migrations.%(Filename)%(Extension)" />
+    </ItemGroup>
+
 </Project>

@@ -11,6 +11,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -22,6 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Elements;
@@ -47,6 +49,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
         private Mock<ICoreDataServiceProvider> serviceProvider;
 
         private Mock<IChangeContext> context;
+
+        private Mock<IPreviousState> previousState;
 
         private Dependency deleted;
 
@@ -76,12 +80,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             this.context = new Mock<IChangeContext>();
 
-            this.context.Setup(context => context.PreviousState).Returns(new Dictionary<Guid, DataVersion>
+            this.previousState = PreviousStateMocks.Of(new Dictionary<Guid, DataVersion>
             {
                 [UpdatedId] = new() { Identity = new DataIdentity { Id = UpdatedId }, Payload = new PartUsage { Id = UpdatedId } },
                 [DeletedId] = new() { Identity = new DataIdentity { Id = DeletedId }, Payload = this.deleted },
                 [UsageId] = new() { Identity = new DataIdentity { Id = UsageId }, Payload = new ProjectUsage { Id = UsageId } }
             });
+
+            this.context.Setup(context => context.PreviousState).Returns(this.previousState.Object);
         }
 
         [Test]
@@ -136,6 +142,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             this.serviceProvider.Verify(provider => provider.Resolve(It.IsAny<Type>()), Times.Exactly(3));
 
+            this.previousState.Verify(state => state.ReadAsync(
+                It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { CreatedId, UpdatedId, DeletedId, UsageId })),
+                It.IsAny<CancellationToken>()), Times.Once);
+
             var partUsageEffect = new DataVersion { Id = Guid.NewGuid() };
             var dependencyEffect = new DataVersion { Id = Guid.NewGuid() };
 
@@ -172,6 +182,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
                 Assert.That(this.logger.LatestRecord.Message, Is.EqualTo("The Deletion effects of 4 versions add 0 versions to the change, with 3 errors"));
                 Assert.That(this.logger.Collector.Count, Is.EqualTo(2));
             }
+
+            this.previousState.Setup(state => state.ReadAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("state.read"));
+            this.partUsageService.Invocations.Clear();
+
+            var unread = await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Deletion, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unread.FirstError.Code, Is.EqualTo("state.read"));
+
+                this.partUsageService.Verify(service => service.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IElement>(), It.IsAny<ChangeType>(),
+                    It.IsAny<EffectPhase>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
         }
+
     }
 }

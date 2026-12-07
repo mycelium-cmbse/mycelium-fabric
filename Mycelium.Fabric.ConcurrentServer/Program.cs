@@ -58,12 +58,17 @@ namespace Mycelium.Fabric.ConcurrentServer
                 throw new InvalidOperationException($"The '{SqlSchemaMigrator.ConnectionStringName}' connection string is required.");
             }
 
-            var dataSource = NpgsqlDataSource.Create(schemaConnectionString);
+            // The history arms of the head reads inflate estimated costs past the JIT thresholds, and compiling then dominates each commit.
+            var connection = new NpgsqlConnectionStringBuilder(schemaConnectionString);
+            connection.Options = $"-c jit=off {connection.Options}".TrimEnd();
+
+            var dataSource = NpgsqlDataSource.Create(connection.ConnectionString);
 
             builder.Services.AddSingleton(dataSource);
             builder.Services.AddSingleton<DbDataSource>(dataSource);
             builder.Services.AddSingleton<ISqlSchemaMigrator, SqlSchemaMigrator>();
             builder.Services.AddHostedService<SqlSchemaInitializer>();
+            builder.Services.AddHostedService<HeadPartitionReclaimer>();
 
             var app = builder.Build();
 

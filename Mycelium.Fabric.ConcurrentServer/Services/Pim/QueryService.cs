@@ -114,7 +114,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return await this.WriteInProjectAsync(projectId, async transaction =>
             {
-                var created = new Query { Id = Guid.NewGuid(), Project = projectId };
+                var created = new Query { Id = Guid.CreateVersion7(), Project = projectId };
                 var nameIsFree = await this.ApplyDefinitionAsync(transaction, created, query, cancellationToken);
 
                 return nameIsFree.IsError ? nameIsFree.Errors : await this.QueryRepository.CreateAsync(transaction, created, cancellationToken);

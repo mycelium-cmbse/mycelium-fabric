@@ -39,6 +39,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
         private PostgreSqlContainer container;
 
+        public static string ConnectionString { get; private set; }
+
         public static NpgsqlDataSource DataSource { get; private set; }
 
         [OneTimeSetUp]
@@ -62,7 +64,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Assert.Ignore($"No container engine is available for the PostgreSQL integration tests: {exception.Message}");
             }
 
-            DataSource = NpgsqlDataSource.Create(this.container.GetConnectionString());
+            ConnectionString = this.container.GetConnectionString();
+            DataSource = NpgsqlDataSource.Create(ConnectionString);
 
             await new SqlSchemaMigrator(DataSource, new FakeLogger<SqlSchemaMigrator>()).MigrateAsync(CancellationToken.None);
         }

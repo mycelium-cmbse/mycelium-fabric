@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
@@ -44,14 +45,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="projectRepository">The <see cref="IProjectRepository"/> of the projects.</param>
         /// <param name="branchRepository">The <see cref="IBranchRepository"/> of the branches.</param>
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> of the commits.</param>
+        /// <param name="headRepository">The <see cref="IHeadRepository"/> of the head graph of each branch.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
-            ICommitRepository commitRepository, ILogger<ProjectService> logger)
+            ICommitRepository commitRepository, IHeadRepository headRepository, ILogger<ProjectService> logger)
             : base(databaseHandler, projectScope, projectRepository, logger)
         {
             this.BranchRepository = branchRepository ?? throw new ArgumentNullException(nameof(branchRepository));
             this.CommitRepository = commitRepository ?? throw new ArgumentNullException(nameof(commitRepository));
+            this.HeadRepository = headRepository ?? throw new ArgumentNullException(nameof(headRepository));
         }
 
         /// <summary>
@@ -63,6 +66,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Gets the <see cref="ICommitRepository"/> of the commits.
         /// </summary>
         private ICommitRepository CommitRepository { get; }
+
+        /// <summary>
+        /// Gets the <see cref="IHeadRepository"/> of the head graph of each branch.
+        /// </summary>
+        private IHeadRepository HeadRepository { get; }
 
         /// <summary>
         /// Creates a project together with its default branch, whose head is an empty initial commit.
@@ -91,15 +99,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var newProject = new Project
                 {
-                    Id = Guid.NewGuid(),
+                    Id = Guid.CreateVersion7(),
                     Name = project.Name,
                     Alias = AliasIncludingName(project.Alias, project.Name),
                     Description = project.Description,
                     Created = created,
-                    DefaultBranch = Guid.NewGuid()
+                    DefaultBranch = Guid.CreateVersion7()
                 };
 
-                var initialCommit = new Commit { Id = Guid.NewGuid(), OwningProject = newProject.Id, Created = created, Alias = [] };
+                var initialCommit = new Commit { Id = Guid.CreateVersion7(), OwningProject = newProject.Id, Created = created, Alias = [] };
 
                 var defaultBranch = new Branch
                 {
@@ -127,7 +135,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var createdBranch = await this.BranchRepository.CreateAsync(transaction, defaultBranch, cancellationToken);
 
-                return createdBranch.IsError ? createdBranch.Errors : createdProject;
+                if (createdBranch.IsError)
+                {
+                    return createdBranch.Errors;
+                }
+
+                var createdHead = await this.HeadRepository.CreateHeadAsync(transaction, defaultBranch.Id, null, cancellationToken);
+
+                return createdHead.IsError ? createdHead.Errors : createdProject;
             }, cancellationToken);
         }
 

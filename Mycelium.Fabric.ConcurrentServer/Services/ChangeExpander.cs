@@ -68,6 +68,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(versions);
 
+            var read = await context.PreviousState.ReadAsync([.. versions.Select(version => version.Identity.Id)], cancellationToken);
+
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
             List<DataVersion> effects = [];
             List<Error> errors = [];
 
@@ -102,7 +109,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <returns>The element, <c>null</c> when the data is not an element, and its <see cref="ChangeType"/>.</returns>
         private static (IElement Element, ChangeType ChangeType) Classify(IChangeContext context, DataVersion version)
         {
-            var previous = context.PreviousState.GetValueOrDefault(version.Identity.Id)?.Payload;
+            var previous = context.PreviousState.Find(version.Identity.Id)?.Payload;
 
             return version.Payload switch
             {

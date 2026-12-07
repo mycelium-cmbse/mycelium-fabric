@@ -21,6 +21,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
@@ -41,6 +42,38 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private static readonly TimeSpan TimestampResolution = TimeSpan.FromTicks(10);
 
         /// <summary>
+        /// The empty set of deleted identities, with which <see cref="IReferenceCatalog.WithoutReferencesTo"/> copies a payload unchanged.
+        /// </summary>
+        private static readonly IReadOnlySet<Guid> NothingDeleted = new HashSet<Guid>();
+
+        /// <summary>
+        /// The log template of a created commit.
+        /// </summary>
+        private const string CommittedTemplate = "Created commit {CommitId} in project {ProjectId}, recording {VersionCount} versions for {RequestedCount} requested, "
+                                                 + "restoring {RestoredCount} data and cascading {CascadedDeletionCount} deletions and {CascadedUpdateCount} updates";
+
+        /// <summary>
+        /// The log template of a merge commit.
+        /// </summary>
+        private const string MergedTemplate = "Merged commit {CommitId} into branch {BranchId} of project {ProjectId}, recording {VersionCount} versions, "
+                                              + "restoring {RestoredCount} data and cascading {CascadedDeletionCount} deletions and {CascadedUpdateCount} updates";
+
+        /// <summary>
+        /// The log template of a head graph built from the state at a commit.
+        /// </summary>
+        private const string HeadBuiltTemplate = "Built the head graph of branch {BranchId} of project {ProjectId} from commit {CommitId} with {DataCount} data";
+
+        /// <summary>
+        /// The number of rounds after which restoring what a change depends on is a defect rather than a long dependency chain.
+        /// </summary>
+        private const int MaxSettleRounds = 20;
+
+        /// <summary>
+        /// The number of data written to the head graph in one statement when it is built from the state at a commit.
+        /// </summary>
+        private const int HeadBuildBatchSize = 5000;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ProjectDataVersioningService"/> class.
         /// </summary>
         /// <param name="databaseHandler">The <see cref="IDatabaseHandler"/> that manages the transaction of the request.</param>
@@ -52,14 +85,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="dataVersionRepository">The <see cref="IDataVersionRepository"/> of the data versions.</param>
         /// <param name="commitGraphRepository">The <see cref="ICommitGraphRepository"/> that walks the commit graph.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> of the versioned payload.</param>
+        /// <param name="headRepository">The <see cref="IHeadRepository"/> of the head graph of each branch.</param>
+        /// <param name="referenceCatalog">The <see cref="IReferenceCatalog"/> that describes a payload for the head graph.</param>
         /// <param name="changeExpander">The <see cref="IChangeExpander"/> that adds the effects of a change to it before it is validated.</param>
         /// <param name="changeValidator">The <see cref="IChangeValidator"/> that validates a change before it is committed.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectDataVersioningService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
             ITagRepository tagRepository, ICommitRepository commitRepository, IDataVersionRepository dataVersionRepository,
-            ICommitGraphRepository commitGraphRepository, IDataRepository dataRepository, IChangeExpander changeExpander, IChangeValidator changeValidator,
-            ILogger<ProjectDataVersioningService> logger)
+            ICommitGraphRepository commitGraphRepository, IDataRepository dataRepository, IHeadRepository headRepository, IReferenceCatalog referenceCatalog,
+            IChangeExpander changeExpander, IChangeValidator changeValidator, ILogger<ProjectDataVersioningService> logger)
             : base(databaseHandler, projectScope, projectRepository, logger)
         {
             this.ChangeExpander = changeExpander ?? throw new ArgumentNullException(nameof(changeExpander));
@@ -70,6 +105,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             this.DataVersionRepository = dataVersionRepository ?? throw new ArgumentNullException(nameof(dataVersionRepository));
             this.CommitGraphRepository = commitGraphRepository ?? throw new ArgumentNullException(nameof(commitGraphRepository));
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));
+            this.HeadRepository = headRepository ?? throw new ArgumentNullException(nameof(headRepository));
+            this.ReferenceCatalog = referenceCatalog ?? throw new ArgumentNullException(nameof(referenceCatalog));
         }
 
         /// <summary>
@@ -108,6 +145,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private IDataVersionRepository DataVersionRepository { get; }
 
         /// <summary>
+        /// Gets the <see cref="IHeadRepository"/> of the head graph of each branch.
+        /// </summary>
+        private IHeadRepository HeadRepository { get; }
+
+        /// <summary>
+        /// Gets the <see cref="IReferenceCatalog"/> that describes a payload for the head graph.
+        /// </summary>
+        private IReferenceCatalog ReferenceCatalog { get; }
+
+        /// <summary>
         /// Gets the <see cref="ITagRepository"/> of the tags.
         /// </summary>
         private ITagRepository TagRepository { get; }
@@ -135,8 +182,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             var projectId = branch.OwningProject;
+            int? builtCount = null;
 
-            return await this.WriteInProjectAsync(projectId, async transaction =>
+            var createdBranch = await this.WriteInProjectAsync<Branch>(projectId, async transaction =>
             {
                 var head = await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, branch.Head, cancellationToken);
 
@@ -154,7 +202,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var created = new Branch
                 {
-                    Id = Guid.NewGuid(),
+                    Id = Guid.CreateVersion7(),
                     Name = branch.Name,
                     Alias = AliasIncludingName(branch.Alias, branch.Name),
                     Description = branch.Description,
@@ -163,8 +211,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     Created = DateTime.UtcNow
                 };
 
-                return await this.BranchRepository.CreateAsync(transaction, created, cancellationToken);
+                var stored = await this.BranchRepository.CreateAsync(transaction, created, cancellationToken);
+
+                if (stored.IsError)
+                {
+                    return stored.Errors;
+                }
+
+                var headed = await this.CreateBranchHeadAsync(transaction, projectId, stored.Value, cancellationToken);
+
+                if (headed.IsError)
+                {
+                    return headed.Errors;
+                }
+
+                builtCount = headed.Value;
+
+                return stored;
             }, cancellationToken);
+
+            if (!createdBranch.IsError)
+            {
+                this.LogHeadBuilt(new OpenedChange(createdBranch.Value, builtCount), projectId);
+            }
+
+            return createdBranch;
         }
 
         /// <summary>
@@ -179,9 +250,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <exception cref="InvalidOperationException">The commit names a project other than the one of the request.</exception>
         /// <remarks>
         /// Annex A (PIM-PCB-010): the previous commits are the head of the branch together with the given ones, and the head moves to the
-        /// created commit. The recorded change can exceed the requested one: §7.2.3 adds the deletion of the data a deleted element takes with
-        /// it, §7.1.2 the versions that settle what the previous commits disagree on, and each <see cref="IElementEffect"/> what the change of
-        /// an element entails.
+        /// created commit. The recorded change can exceed the requested one: §7.2.3 adds what the deletion of an element cascades to, the data the
+        /// change depends on and the branch no longer holds is restored, §7.1.2 adds the versions that settle what the previous commits disagree on,
+        /// and each <see cref="IElementEffect"/> what the change of an element entails.
         /// </remarks>
         public async Task<ErrorOr<Commit>> CreateCommitAsync(IReadOnlyList<DataVersion> change, Guid? branchId, Commit commit, CancellationToken cancellationToken)
         {
@@ -194,8 +265,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             var projectId = commit.OwningProject;
+            ChangeCounts counts = null;
+            OpenedChange opened = null;
+            var settled = false;
 
-            var created = await this.WriteInProjectAsync(projectId, async transaction =>
+            var created = await this.WriteInProjectAsync<Commit>(projectId, async transaction =>
             {
                 var branch = await this.ReadBranchOrDefaultAsync(transaction, projectId, branchId, cancellationToken);
 
@@ -204,19 +278,54 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return branch.Errors;
                 }
 
-                List<Guid> otherParents = [.. (commit.PreviousCommits ?? []).Where(parentId => parentId != Guid.Empty && parentId != branch.Value.Head).Distinct()];
+                var locked = await this.BeginChangeAsync(transaction, projectId, branch.Value, cancellationToken);
 
-                var fullChange = await this.IncludeParentChangesAsync(transaction, projectId, branch.Value.Head, otherParents, change, cancellationToken);
+                if (locked.IsError)
+                {
+                    return locked.Errors;
+                }
 
-                return fullChange.IsError
-                    ? fullChange.Errors
-                    : await this.CommitChangeAsync(transaction, projectId, branch.Value, fullChange.Value, otherParents, commit, cancellationToken);
-            }, cancellationToken);
+                opened = locked.Value;
+                var head = opened.Branch.Head;
+
+                List<Guid> otherParents = [.. (commit.PreviousCommits ?? []).Where(parentId => parentId != Guid.Empty && parentId != head).Distinct()];
+
+                var fullChange = await this.IncludeParentChangesAsync(transaction, projectId, head, otherParents, change, cancellationToken);
+
+                if (fullChange.IsError)
+                {
+                    return fullChange.Errors;
+                }
+
+                var committed = await this.CommitChangeAsync(transaction, projectId, opened.Branch, fullChange.Value, otherParents, commit, cancellationToken);
+
+                if (committed.IsError)
+                {
+                    return committed.Errors;
+                }
+
+                counts = committed.Value.Counts;
+                settled = !committed.Value.IsRecorded;
+
+                return committed.Value.Commit;
+            }, _ => settled, cancellationToken);
+
+            if (!created.IsError && settled)
+            {
+                this.LogSettled(opened.Branch.Id, projectId, created.Value.Id, change.Count);
+
+                return created;
+            }
+
+            if (!created.IsError)
+            {
+                this.LogHeadBuilt(opened, projectId);
+            }
 
             if (!created.IsError && this.Logger.IsEnabled(LogLevel.Information))
             {
-                this.Logger.LogInformation("Created commit {CommitId} in project {ProjectId}, recording {VersionCount} versions for {RequestedCount} requested", created.Value.Id,
-                    projectId, created.Value.Change.Count, change.Count);
+                this.Logger.LogInformation(CommittedTemplate, created.Value.Id, projectId, created.Value.Change.Count, change.Count, counts.RestoredCount,
+                    counts.CascadedDeletionCount, counts.CascadedUpdateCount);
             }
 
             return created;
@@ -264,7 +373,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var created = new Tag
                 {
-                    Id = Guid.NewGuid(),
+                    Id = Guid.CreateVersion7(),
                     Name = tag.Name,
                     Alias = AliasIncludingName(tag.Alias, tag.Name),
                     Description = tag.Description,
@@ -592,16 +701,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return Error.Validation("resolution.invalid", "Every resolving data carries its own, distinct identifier.");
             }
 
-            return await this.WriteInProjectAsync<MergeResult>(projectId, async transaction =>
-            {
-                var branch = await this.ReadReferencedBranchAsync(transaction, projectId, baseBranchId, cancellationToken);
+            ChangeCounts counts = null;
+            OpenedChange opened = null;
+            var settled = false;
+            var mergedCount = 0;
 
-                if (branch.IsError)
+            var merged = await this.WriteInProjectAsync<MergeResult>(projectId, async transaction =>
+            {
+                var referenced = await this.ReadReferencedBranchAsync(transaction, projectId, baseBranchId, cancellationToken);
+
+                if (referenced.IsError)
                 {
-                    return branch.Errors;
+                    return referenced.Errors;
                 }
 
-                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, branch.Value.Head, commitsToMergeIds, cancellationToken);
+                var locked = await this.BeginChangeAsync(transaction, projectId, referenced.Value, cancellationToken);
+
+                if (locked.IsError)
+                {
+                    return locked.Errors;
+                }
+
+                opened = locked.Value;
+                var branch = opened.Branch;
+
+                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, branch.Head, commitsToMergeIds, cancellationToken);
 
                 if (pending.IsError)
                 {
@@ -610,10 +734,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 if (pending.Value.Count == 0)
                 {
-                    return new MergeResult { MergeCommit = branch.Value.Head };
+                    return new MergeResult { MergeCommit = branch.Head };
                 }
 
-                var plan = await this.PlanMergeAsync(transaction, branch.Value.Head, pending.Value, cancellationToken);
+                var plan = await this.PlanMergeAsync(transaction, branch.Head, pending.Value, cancellationToken);
 
                 if (plan.IsError)
                 {
@@ -636,21 +760,49 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 if (change.Count == 0)
                 {
-                    return new MergeResult { MergeCommit = branch.Value.Head };
+                    return new MergeResult { MergeCommit = branch.Head };
                 }
 
-                var mergeCommit = await this.CommitChangeAsync(transaction, projectId, branch.Value, change, pending.Value, new Commit { Description = description },
+                mergedCount = change.Count;
+
+                var mergeCommit = await this.CommitChangeAsync(transaction, projectId, branch, change, pending.Value, new Commit { Description = description },
                     cancellationToken);
 
-                if (mergeCommit.IsError && mergeCommit.Errors.TrueForAll(error => error.Code == DependentUpdatedError.Code))
+                if (mergeCommit.IsError)
                 {
-                    List<Guid> conflicts = [.. mergeCommit.Errors.SelectMany(error => (List<Guid>)error.Metadata[DependentUpdatedError.IdentitiesMetadataKey]).Distinct()];
-
-                    return this.Conflicted(pending.Value.Count, baseBranchId, projectId, conflicts);
+                    return mergeCommit.Errors;
                 }
 
-                return mergeCommit.IsError ? mergeCommit.Errors : new MergeResult { MergeCommit = mergeCommit.Value.Id };
-            }, cancellationToken);
+                counts = mergeCommit.Value.Counts;
+                settled = !mergeCommit.Value.IsRecorded;
+
+                return new MergeResult { MergeCommit = mergeCommit.Value.Commit.Id };
+            }, _ => settled, cancellationToken);
+
+            if (!merged.IsError && settled)
+            {
+                this.LogSettled(baseBranchId, projectId, merged.Value.MergeCommit.Value, mergedCount);
+
+                return merged;
+            }
+
+            if (merged.IsError && merged.Errors.TrueForAll(error => error.Code == DependentUpdatedError.Code))
+            {
+                return new MergeResult { Conflict = [.. merged.Errors.SelectMany(error => (List<Guid>)error.Metadata[DependentUpdatedError.IdentitiesMetadataKey]).Distinct()] };
+            }
+
+            if (!merged.IsError)
+            {
+                this.LogHeadBuilt(opened, projectId);
+            }
+
+            if (!merged.IsError && counts != null && this.Logger.IsEnabled(LogLevel.Information))
+            {
+                this.Logger.LogInformation(MergedTemplate, merged.Value.MergeCommit, baseBranchId, projectId, counts.VersionCount, counts.RestoredCount,
+                    counts.CascadedDeletionCount, counts.CascadedUpdateCount);
+            }
+
+            return merged;
         }
 
         /// <summary>
@@ -690,6 +842,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gives the error of a change that creates or updates data that its own deletions delete.
+        /// </summary>
+        /// <param name="dependentIds">The identifiers of the data the change creates or updates.</param>
+        /// <param name="deletedIds">The identifiers of the deletions of the change they depend on.</param>
+        /// <returns>The <see cref="ErrorType.Validation"/> error, whose metadata names every identity involved.</returns>
+        private static Error DependentUpdated(IReadOnlyCollection<Guid> dependentIds, IReadOnlyCollection<Guid> deletedIds)
+        {
+            List<Guid> involved = [.. dependentIds.Concat(deletedIds).Distinct()];
+
+            return Error.Validation(DependentUpdatedError.Code,
+                $"The change creates or updates {string.Join(", ", dependentIds)}, which the deletion of {string.Join(", ", deletedIds)} deletes.",
+                new Dictionary<string, object> { [DependentUpdatedError.IdentitiesMetadataKey] = involved });
+        }
+
+        /// <summary>
         /// Gives the clause of the contract of an effect phase that a version returned by one of its effects breaks.
         /// </summary>
         /// <param name="phase">The <see cref="EffectPhase"/> of the effect.</param>
@@ -698,14 +865,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="changedIds">The identifiers of the data identities the change already versions.</param>
         /// <param name="previousState">The state at the previous commits, by data identity.</param>
         /// <returns>The breach, or <c>null</c> when the version keeps to the contract.</returns>
-        private static string EffectBreach(EffectPhase phase, DataVersion effect, Guid identityId, HashSet<Guid> changedIds, Dictionary<Guid, DataVersion> previousState)
+        private static string EffectBreach(EffectPhase phase, DataVersion effect, Guid identityId, HashSet<Guid> changedIds, IPreviousState previousState)
         {
             return (phase, effect.Payload) switch
             {
                 _ when identityId == Guid.Empty => "names no data",
                 _ when changedIds.Contains(identityId) => "versions data the change already versions",
                 (EffectPhase.Deletion, not null) => "creates or updates data",
-                (EffectPhase.Deletion, null) when !previousState.ContainsKey(identityId) => "deletes data the previous commits do not hold",
+                (EffectPhase.Deletion, null) when !previousState.Contains(identityId) => "deletes data the previous commits do not hold",
                 (EffectPhase.Update, null) => "deletes data",
                 (EffectPhase.Update, _) when effect.Identity is { } identity && identity.Id != Guid.Empty && identity.Id != identityId =>
                     "names an identity that is not the identifier of its payload",
@@ -717,12 +884,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Gives the data identity a version of the given identifier belongs to, reusing the one at the previous commits.
         /// </summary>
         /// <param name="identityId">The identifier of the data identity.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <param name="previousState">The <see cref="IPreviousState"/> of the change, which has read the identity.</param>
         /// <returns>The existing <see cref="DataIdentity"/>, or a new one when the data is created.</returns>
-        private static DataIdentity ExistingOrNewIdentity(Guid identityId, Dictionary<Guid, DataVersion> previousState)
+        private static DataIdentity ExistingOrNewIdentity(Guid identityId, IPreviousState previousState)
         {
-            return previousState.TryGetValue(identityId, out var previous) && previous.Identity != null ? previous.Identity : new DataIdentity { Id = identityId };
+            return previousState.Find(identityId)?.Identity ?? new DataIdentity { Id = identityId };
         }
+
+        /// <summary>
+        /// Mints the identifier of a new <see cref="DataVersion"/>.
+        /// </summary>
+        /// <returns>A version 7 UUID.</returns>
+        /// <remarks>
+        /// §7.1.2 asks for a randomly generated UUID; RFC 9562 version 7 keeps 74 random bits behind its time prefix, which makes the inserts on the
+        /// primary key of <c>element_version</c> time-ordered.
+        /// </remarks>
+        private static Guid NewVersionId() => Guid.CreateVersion7();
 
         /// <summary>
         /// Gives the creation timestamp of a commit, strictly newer than every one of its previous commits at the resolution of the store.
@@ -741,6 +918,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gives the composite owner of data and the list of the owner that holds it.
+        /// </summary>
+        /// <param name="data">The payload, or <c>null</c> for a deletion.</param>
+        /// <returns>
+        /// The owner with <c>true</c> when the data is listed in its <c>ownedRelatedElement</c>, with <c>false</c> when in its <c>ownedRelationship</c>,
+        /// or <c>null</c> when the data has no owner.
+        /// </returns>
+        private static (Guid OwnerId, bool OwnsRelatedElement)? OwnerOf(IData data) => data switch
+        {
+            IElement { OwningRelationship: { } owningRelationship } => (owningRelationship, true),
+            IRelationship { OwningRelatedElement: { } owningRelatedElement } => (owningRelatedElement, false),
+            _ => null
+        };
+
+        /// <summary>
+        /// Gives the list of the data an owner owns that holds an owned data.
+        /// </summary>
+        /// <param name="owner">The payload of the owner.</param>
+        /// <param name="ownsRelatedElement">Whether the owned data names the owner as its <c>owningRelationship</c>, rather than as its <c>owningRelatedElement</c>.</param>
+        /// <returns>The <c>ownedRelatedElement</c> or the <c>ownedRelationship</c> of the owner, or <c>null</c> when the owner has none.</returns>
+        private static List<Guid> OwnedData(IData owner, bool ownsRelatedElement) =>
+            ownsRelatedElement ? (owner as IRelationship)?.OwnedRelatedElement : (owner as IElement)?.OwnedRelationship;
+
+        /// <summary>
         /// Reads one page of the records of a project.
         /// </summary>
         /// <typeparam name="TRecord">The type of record that is read.</typeparam>
@@ -757,17 +958,79 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gives the owned data of an owner once a change is applied.
+        /// </summary>
+        /// <param name="headList">The owned data of the owner at the head.</param>
+        /// <param name="clientList">The owned data the request gives the owner, or <c>null</c> when the owner is not in the request.</param>
+        /// <param name="arrived">The data the change creates, restores or moves in under the owner.</param>
+        /// <param name="survives">Whether owned data is neither deleted nor moved out by the change.</param>
+        /// <returns>
+        /// The client's list restricted to surviving data the owner holds or receives, in the client's order, then the surviving data at the head the
+        /// client does not list, then the received data it does not list; without client list, the surviving data at the head then the received data.
+        /// </returns>
+        /// <remarks>
+        /// Data a stale client list leaves out is kept, since a concurrent change may have added it; only a deletion or a move removes data.
+        /// </remarks>
+        private static List<Guid> ReconcileOwnedData(IReadOnlyList<Guid> headList, IReadOnlyList<Guid> clientList, IReadOnlyList<Guid> arrived, Func<Guid, bool> survives)
+        {
+            var held = headList.Concat(arrived).ToHashSet();
+            IReadOnlyList<Guid> listed = clientList ?? [];
+
+            return
+            [
+                .. listed.Where(ownedId => survives(ownedId) && held.Contains(ownedId))
+                    .Concat(headList.Where(ownedId => survives(ownedId) && !listed.Contains(ownedId)))
+                    .Concat(arrived.Where(ownedId => !listed.Contains(ownedId)))
+                    .Distinct()
+            ];
+        }
+
+        /// <summary>
+        /// Resolves versions requested for a change into the versions that are written.
+        /// </summary>
+        /// <param name="pending">The <see cref="PendingChange"/> resolved so far.</param>
+        /// <param name="requested">The versions requested.</param>
+        /// <returns>The versions to add to the change, or the validation errors of the request.</returns>
+        /// <remarks>
+        /// Systems Modeling API and Services 1.0 §7.1.2 keeps the identity of a version unique within a change.
+        /// </remarks>
+        private static ErrorOr<List<DataVersion>> ResolveChange(PendingChange pending, IReadOnlyList<DataVersion> requested)
+        {
+            List<DataVersion> versions = [];
+            var identityIds = pending.ByIdentity.Keys.ToHashSet();
+
+            foreach (var request in requested)
+            {
+                var version = ResolveVersion(request, pending.PreviousState);
+
+                if (version.IsError)
+                {
+                    return version.Errors;
+                }
+
+                if (!identityIds.Add(version.Value.Identity.Id))
+                {
+                    return Error.Validation("change.identity.duplicate", $"The change versions the data {version.Value.Identity.Id} more than once.");
+                }
+
+                versions.Add(version.Value);
+            }
+
+            return versions;
+        }
+
+        /// <summary>
         /// Resolves one <see cref="DataVersion"/> of a requested change into the version that is written.
         /// </summary>
         /// <param name="version">The requested <see cref="DataVersion"/>.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <param name="previousState">The <see cref="IPreviousState"/> of the change, which has read the identity.</param>
         /// <returns>The version that is written, or the validation error of the request.</returns>
         /// <remarks>
         /// Systems Modeling API and Services 1.0 §7.2.3: a creation may leave its identity empty, an update names an existing identity,
-        /// and a deletion names the existing identity it deletes and has no payload. §7.1.2 requires every data to provide its identifier
+        /// and a deletion names the identity it deletes and has no payload. §7.1.2 requires every data to provide its identifier
         /// and makes it the identifier of its identity; every version gets a new identifier.
         /// </remarks>
-        private static ErrorOr<DataVersion> ResolveVersion(DataVersion version, Dictionary<Guid, DataVersion> previousState)
+        private static ErrorOr<DataVersion> ResolveVersion(DataVersion version, IPreviousState previousState)
         {
             if (version == null)
             {
@@ -781,11 +1044,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 if (identityId == Guid.Empty)
                 {
                     return Error.Validation("change.identity.missing", "A deletion names the identity of the data it deletes.");
-                }
-
-                if (!previousState.ContainsKey(identityId))
-                {
-                    return Error.Validation("change.identity.unknown", $"The data {identityId} does not exist at the previous commits, so it cannot be deleted.");
                 }
             }
             else
@@ -805,7 +1063,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return new DataVersion
             {
-                Id = Guid.NewGuid(),
+                Id = NewVersionId(),
                 Identity = ExistingOrNewIdentity(identityId, previousState),
                 Payload = version.Payload
             };
@@ -827,14 +1085,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="phase">The <see cref="EffectPhase"/> of the effects.</param>
         /// <param name="effects">The versions the effects return.</param>
         /// <param name="versions">The versions of the change so far.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <param name="previousState">The <see cref="IPreviousState"/> of the change, which has read the identities of the effects.</param>
         /// <returns>The versions, a deletion that several effects return being kept once.</returns>
         /// <exception cref="InvalidOperationException">A version breaks the contract of the phase, or update effects version the same data twice.</exception>
         /// <remarks>
         /// A breach is a defect of an effect, not of the request, so it is not reported as a validation error of the change.
         /// </remarks>
         private static List<DataVersion> VerifyEffects(EffectPhase phase, IReadOnlyList<DataVersion> effects, IReadOnlyList<DataVersion> versions,
-            Dictionary<Guid, DataVersion> previousState)
+            IPreviousState previousState)
         {
             var changedIds = versions.Select(version => version.Identity.Id).ToHashSet();
             var effectIds = new HashSet<Guid>();
@@ -864,20 +1122,384 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Writes a commit of a change on a branch and moves the head of the branch to it.
+        /// Leaves out of the description of data the owner and the references that a state does not hold.
+        /// </summary>
+        /// <param name="element">The <see cref="HeadElement"/> that describes the data.</param>
+        /// <param name="heldIds">The identifiers of the data the state holds.</param>
+        /// <returns>The description restricted to the state.</returns>
+        private static HeadElement WithinState(HeadElement element, HashSet<Guid> heldIds)
+        {
+            return element with
+            {
+                OwnerId = element.OwnerId is { } ownerId && heldIds.Contains(ownerId) ? ownerId : null,
+                References = [.. element.References.Where(reference => heldIds.Contains(reference.TargetId))]
+            };
+        }
+
+        /// <summary>
+        /// Adds to a change what the cascade of its deletions touched in the head graph: the deletion of the data it deleted, and a version without the
+        /// references to deleted data of the data it kept.
+        /// </summary>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="cascade">The data the cascade touched since the change was opened.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions added to the change, or <see cref="DependentUpdatedError.Code"/> when the cascade deleted data the change creates or updates.</returns>
+        /// <exception cref="InvalidOperationException">The cascade touched data that neither the previous commits nor the change hold.</exception>
+        /// <remarks>
+        /// Systems Modeling API and Services 1.0 §7.2.3: deleting an element deletes its incoming relationships and removes the references to it. A version
+        /// the change already holds is rewritten rather than duplicated.
+        /// </remarks>
+        private async Task<ErrorOr<List<DataVersion>>> AbsorbCascadeAsync(PendingChange pending, IReadOnlyList<HeadChange> cascade,
+            CancellationToken cancellationToken)
+        {
+            var read = await pending.PreviousState.ReadAsync([.. cascade.Select(change => change.IdentityId)], cancellationToken);
+
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
+            List<DataVersion> added = [];
+            List<Guid> dependentIds = [];
+
+            foreach (var (identityId, isDeleted) in cascade)
+            {
+                var changed = pending.ByIdentity.GetValueOrDefault(identityId);
+                var previous = pending.PreviousState.Find(identityId);
+
+                if (changed is { Payload: null })
+                {
+                    continue;
+                }
+
+                if (changed != null && isDeleted && !pending.CascadedIds.Contains(identityId))
+                {
+                    dependentIds.Add(identityId);
+                }
+                else if (changed != null)
+                {
+                    changed.Payload = isDeleted ? null : this.ReferenceCatalog.WithoutReferencesTo(changed.Payload, pending.DeletedIds);
+                }
+                else if (previous?.Payload == null)
+                {
+                    throw new InvalidOperationException(
+                        $"The head graph of branch {pending.BranchId} cascaded to {identityId}, which neither the previous commits nor the change hold.");
+                }
+                else
+                {
+                    added.Add(new DataVersion
+                    {
+                        Id = NewVersionId(),
+                        Identity = previous.Identity,
+                        Payload = isDeleted ? null : this.ReferenceCatalog.WithoutReferencesTo(previous.Payload, pending.DeletedIds)
+                    });
+                }
+            }
+
+            if (dependentIds.Count > 0)
+            {
+                var causes = await this.CausingDeletionsAsync(pending, dependentIds, cancellationToken);
+
+                return causes.IsError ? causes.Errors : DependentUpdated(dependentIds, causes.Value);
+            }
+
+            pending.Add(added);
+            pending.CascadedIds.UnionWith(added.Select(version => version.Identity.Id));
+
+            return added;
+        }
+
+        /// <summary>
+        /// Applies versions to the head graph of the branch of a change and adds them to the change, together with the data their writes depend on,
+        /// what their deletions cascade to and the owners whose owned data they change.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="versions">The resolved versions.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions added to the change, or the errors that prevented applying them.</returns>
+        /// <remarks>
+        /// Writes precede deletions, so that data the change moves out of a deleted owner survives it. A deletion of data the head graph no longer holds is
+        /// left out of the change, since an earlier deletion of the change took it and its cascade records it (§7.1.2: a change only versions what it changes).
+        /// </remarks>
+        private async Task<ErrorOr<List<DataVersion>>> ApplyAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> versions,
+            CancellationToken cancellationToken)
+        {
+            List<DataVersion> applied = [.. versions.Where(version => version.Payload != null)];
+
+            var written = await this.PutToHeadAsync(transaction, pending, applied, cancellationToken);
+
+            if (written.IsError)
+            {
+                return written.Errors;
+            }
+
+            List<Guid> writtenIds = [.. applied.Select(version => version.Identity.Id)];
+
+            foreach (var deletion in versions.Where(version => version.Payload == null))
+            {
+                pending.RequestedDeletionIds.Add(deletion.Identity.Id);
+                pending.DeletedIds.Add(deletion.Identity.Id);
+
+                var deleted = await this.HeadRepository.DeleteAsync(transaction, pending.BranchId, deletion.Identity.Id, cancellationToken);
+
+                if (deleted.IsError)
+                {
+                    return deleted.Errors;
+                }
+
+                if (deleted.Value)
+                {
+                    applied.Add(deletion);
+                }
+            }
+
+            pending.Add(applied);
+
+            var cascade = await this.HeadRepository.ReadChangesAsync(transaction, pending.BranchId, cancellationToken);
+
+            if (cascade.IsError)
+            {
+                return cascade.Errors;
+            }
+
+            pending.DeletedIds.UnionWith(cascade.Value.Where(change => change.IsDeleted).Select(change => change.IdentityId));
+
+            var restored = await this.SettleAsync(transaction, pending, writtenIds, cancellationToken);
+
+            if (restored.IsError)
+            {
+                return restored.Errors;
+            }
+
+            var cascaded = await this.AbsorbCascadeAsync(pending, cascade.Value, cancellationToken);
+
+            if (cascaded.IsError)
+            {
+                return cascaded.Errors;
+            }
+
+            var reconciled = await this.ReconcileOwnershipAsync(pending, cancellationToken);
+
+            if (reconciled.IsError)
+            {
+                return reconciled.Errors;
+            }
+
+            return (List<DataVersion>)[.. applied, .. restored.Value, .. cascaded.Value, .. reconciled.Value];
+        }
+
+        /// <summary>
+        /// Opens a change on a branch: waits for any other change on it to commit, then builds its head graph when it has none yet.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branch">The <see cref="Branch"/>, whose head is set to the one the change builds on.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The <see cref="OpenedChange"/>, or the errors that prevented opening it.</returns>
+        /// <remarks>
+        /// The REST/HTTP PSM carries no previous commit for a change (§8.1.3), so a change builds on the head of its branch at the time it is applied.
+        /// </remarks>
+        private async Task<ErrorOr<OpenedChange>> BeginChangeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, CancellationToken cancellationToken)
+        {
+            var head = await this.HeadRepository.BeginChangeAsync(transaction, branch.Id, cancellationToken);
+
+            if (head.IsError)
+            {
+                return head.Errors;
+            }
+
+            branch.Head = head.Value;
+
+            var exists = await this.HeadRepository.ExistsAsync(transaction, branch.Id, cancellationToken);
+
+            if (exists.IsError)
+            {
+                return exists.Errors;
+            }
+
+            if (exists.Value)
+            {
+                return new OpenedChange(branch, null);
+            }
+
+            var created = await this.HeadRepository.CreateHeadAsync(transaction, branch.Id, null, cancellationToken);
+
+            if (created.IsError)
+            {
+                return created.Errors;
+            }
+
+            var built = await this.BuildHeadAsync(transaction, projectId, branch.Id, head.Value, cancellationToken);
+
+            return built.IsError ? built.Errors : new OpenedChange(branch, built.Value);
+        }
+
+        /// <summary>
+        /// Fills the empty, attached head graph of a branch from the state at a commit.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branchId">The identifier of the branch, whose head graph is empty.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The number of data in the head graph, or the errors that prevented building it.</returns>
+        /// <remarks>
+        /// An owner or a reference the state does not hold is left out, so that the head graph accepts whatever the history recorded.
+        /// </remarks>
+        private async Task<ErrorOr<int>> BuildHeadAsync(IDataStoreTransaction transaction, Guid projectId, Guid branchId, Guid commitId, CancellationToken cancellationToken)
+        {
+            var state = await this.CommitGraphRepository.ReadVersionedDataAsync(transaction, commitId, cancellationToken);
+
+            if (state.IsError)
+            {
+                return state.Errors;
+            }
+
+            var loaded = await this.HeadRepository.LoadHeadAsync(transaction, branchId, projectId, commitId, cancellationToken);
+
+            if (loaded.IsError)
+            {
+                return loaded.Errors;
+            }
+
+            var heldIds = state.Value.Select(version => version.Identity.Id).ToHashSet();
+
+            List<HeadElement> elements =
+            [
+                .. state.Value.Where(version => version.Payload != null).Select(version => WithinState(this.ReferenceCatalog.Describe(version.Payload, version.Id), heldIds))
+            ];
+
+            foreach (var batch in elements.Chunk(HeadBuildBatchSize))
+            {
+                var put = await this.HeadRepository.PutAsync(transaction, branchId, projectId, batch, cancellationToken);
+
+                if (put.IsError)
+                {
+                    return put.Errors;
+                }
+            }
+
+            return elements.Count;
+        }
+
+        /// <summary>
+        /// Finds the deletions requested by a change that the deletion of the given data follows from, through their owners, their relationship ends and,
+        /// for a relationship, its owned related elements.
+        /// </summary>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="deletedIds">The identifiers of the deleted data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the requested deletions found, or of every requested deletion when none is found, or the errors of the reads.</returns>
+        private async Task<ErrorOr<List<Guid>>> CausingDeletionsAsync(PendingChange pending, IEnumerable<Guid> deletedIds, CancellationToken cancellationToken)
+        {
+            var visited = deletedIds.ToHashSet();
+            List<Guid> frontier = [.. visited];
+            List<Guid> causes = [];
+
+            while (frontier.Count > 0)
+            {
+                causes.AddRange(frontier.Where(pending.RequestedDeletionIds.Contains));
+                List<Guid> unexplained = [.. frontier.Where(identityId => !pending.RequestedDeletionIds.Contains(identityId))];
+
+                var read = await pending.PreviousState.ReadAsync(unexplained, cancellationToken);
+
+                if (read.IsError)
+                {
+                    return read.Errors;
+                }
+
+                frontier =
+                [
+                    .. unexplained.Select(identityId => pending.ByIdentity.GetValueOrDefault(identityId)?.Payload ?? pending.PreviousState.Find(identityId)?.Payload)
+                        .Where(payload => payload != null)
+                        .SelectMany(this.DependedOnIds)
+                        .Where(visited.Add)
+                ];
+            }
+
+            return causes.Count > 0 ? causes : [.. pending.RequestedDeletionIds];
+        }
+
+        /// <summary>
+        /// Creates the head graph of a new branch: a copy of the head graph of a branch whose head is the same commit or a descendant of it, rewound to that
+        /// commit, or one built from the state at it when no live branch has such a head.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branch">The new <see cref="Branch"/>.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The number of data the head graph was built with, <c>null</c> when it was copied, or the errors that prevented creating it.</returns>
+        /// <remarks>
+        /// The source is copied in one snapshot and never locked, so the changes on it go on while the branch is created; the rewind costs as much as the
+        /// changes made on the source since the commit, not as much as the model.
+        /// </remarks>
+        private async Task<ErrorOr<int?>> CreateBranchHeadAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, CancellationToken cancellationToken)
+        {
+            var sources = await this.CommitGraphRepository.ReadBranchesAtOrAfterAsync(transaction, branch.Head, branch.Id, cancellationToken);
+
+            if (sources.IsError)
+            {
+                return sources.Errors;
+            }
+
+            var sourceId = sources.Value.Count > 0 ? sources.Value[0] : (Guid?)null;
+            var staged = await this.HeadRepository.StageHeadAsync(transaction, branch.Id, sourceId, cancellationToken);
+
+            if (staged.IsError)
+            {
+                return staged.Errors;
+            }
+
+            var copied = staged.Value.HasValue;
+
+            if (staged.Value is { } sourceHeadId && sourceHeadId != branch.Head)
+            {
+                var rewound = await this.RewindStagedHeadAsync(transaction, projectId, branch, sourceId.Value, sourceHeadId, cancellationToken);
+
+                if (rewound.IsError)
+                {
+                    return rewound.Errors;
+                }
+
+                copied = rewound.Value;
+            }
+
+            var attached = await this.HeadRepository.AttachHeadAsync(transaction, branch.Id, cancellationToken);
+
+            if (attached.IsError)
+            {
+                return attached.Errors;
+            }
+
+            if (copied)
+            {
+                return (int?)null;
+            }
+
+            var built = await this.BuildHeadAsync(transaction, projectId, branch.Id, branch.Head, cancellationToken);
+
+            return built.IsError ? built.Errors : built.Value;
+        }
+
+        /// <summary>
+        /// Writes a commit of a change on a branch, whose change is open, and moves the head of the branch to it.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the writes take part in.</param>
         /// <param name="projectId">The identifier of the project.</param>
-        /// <param name="branch">The <see cref="Branch"/> the commit is made on.</param>
+        /// <param name="branch">The <see cref="Branch"/> the commit is made on, with the head the change builds on.</param>
         /// <param name="change">The change, including the versions that settle what the previous commits disagree on.</param>
         /// <param name="otherParentIds">The identifiers of the previous commits besides the head of the branch.</param>
         /// <param name="template">The commit whose name, aliases and description are kept.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The created commit, or the errors that prevented creating it.</returns>
+        /// <returns>
+        /// The created commit with the counts of what it records, the head commit when the change leaves nothing to record, or the errors that prevented
+        /// creating it.
+        /// </returns>
         /// <remarks>
         /// Annex A (PIM-PCB-010) has the service generate the identifier of the commit, so none supplied by the caller is kept.
         /// </remarks>
-        private async Task<ErrorOr<Commit>> CommitChangeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, IReadOnlyList<DataVersion> change,
+        private async Task<ErrorOr<CommittedChange>> CommitChangeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, IReadOnlyList<DataVersion> change,
             IReadOnlyList<Guid> otherParentIds, Commit template, CancellationToken cancellationToken)
         {
             IEnumerable<Guid> parentIds = [branch.Head, .. otherParentIds];
@@ -890,21 +1512,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return previousCommits.Errors;
             }
 
-            var previousState = await this.ReadStateAsync(transaction, previousIds, cancellationToken);
+            var previousState = await PreviousState.CreateAsync(transaction, branch.Id, previousIds, this.NeededIds(change), this.CommitGraphRepository,
+                cancellationToken);
 
             if (previousState.IsError)
             {
                 return previousState.Errors;
             }
 
-            var versions = await this.ExpandChangeAsync(transaction, previousIds, change, previousState.Value, cancellationToken);
+            var pending = new PendingChange(projectId, branch, previousState.Value);
+            var expanded = await this.ExpandChangeAsync(transaction, pending, change, cancellationToken);
 
-            if (versions.IsError)
+            if (expanded.IsError)
             {
-                return versions.Errors;
+                return expanded.Errors;
             }
 
-            var validated = await this.ChangeValidator.ValidateAsync(new ChangeContext(transaction, versions.Value, previousState.Value, this.DataRepository), cancellationToken);
+            if (pending.Versions.Count == 0)
+            {
+                var head = await this.ReadCommitAsync(transaction, projectId, branch.Head, cancellationToken);
+
+                return head.IsError ? head.Errors : new CommittedChange(head.Value, pending.Count(), false);
+            }
+
+            var validated = await this.ChangeValidator.ValidateAsync(new ChangeContext(transaction, pending.Versions, pending.PreviousState, this.DataRepository),
+                cancellationToken);
 
             if (validated.IsError)
             {
@@ -913,14 +1545,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             var commit = new Commit
             {
-                Id = Guid.NewGuid(),
+                Id = Guid.CreateVersion7(),
                 Name = template.Name,
                 Alias = AliasIncludingName(template.Alias, template.Name),
                 Description = template.Description,
                 OwningProject = projectId,
                 Created = NextCreated(previousCommits.Value),
                 PreviousCommits = previousIds,
-                Change = [.. versions.Value.Select(version => version.Id)]
+                Change = [.. pending.Versions.Select(version => version.Id)]
             };
 
             var created = await this.CommitRepository.CreateAsync(transaction, commit, cancellationToken);
@@ -930,16 +1562,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return created.Errors;
             }
 
-            var written = await this.WriteVersionsAsync(transaction, commit.Id, versions.Value, cancellationToken);
+            var written = await this.WriteVersionsAsync(transaction, commit.Id, pending.Versions, cancellationToken);
 
             if (written.IsError)
             {
                 return written.Errors;
             }
 
+            var pointed = await this.HeadRepository.SetVersionsAsync(transaction, branch.Id,
+                pending.Versions.Where(version => version.Payload != null).ToDictionary(version => version.Identity.Id, version => version.Id), cancellationToken);
+
+            if (pointed.IsError)
+            {
+                return pointed.Errors;
+            }
+
             var moved = await this.CommitGraphRepository.MoveHeadAsync(transaction, branch.Id, branch.Head, commit.Id, cancellationToken);
 
-            return moved.IsError ? moved.Errors : created;
+            return moved.IsError ? moved.Errors : new CommittedChange(created.Value, pending.Count(), true);
         }
 
         /// <summary>
@@ -996,39 +1636,81 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Resolves a change into the versions that are written, together with the versions its effects entail.
+        /// Gives the owner and the reference targets of a payload.
         /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
-        /// <param name="previousIds">The identifiers of the previous commits.</param>
+        /// <param name="payload">The payload.</param>
+        /// <returns>The identifiers of the data the payload names.</returns>
+        private IEnumerable<Guid> DescribedIds(IData payload)
+        {
+            var described = this.ReferenceCatalog.Describe(payload, Guid.Empty);
+
+            return described.References.Select(reference => reference.TargetId).Prepend(described.OwnerId ?? Guid.Empty);
+        }
+
+        /// <summary>
+        /// Gives the data whose deletion takes the given data with it: its owner, its relationship ends and, for a relationship, its owned related elements.
+        /// </summary>
+        /// <param name="payload">The payload of the data.</param>
+        /// <returns>The identifiers of the data depended on.</returns>
+        private IEnumerable<Guid> DependedOnIds(IData payload)
+        {
+            var described = this.ReferenceCatalog.Describe(payload, Guid.Empty);
+
+            return
+            [
+                .. described.OwnerId.HasValue ? [described.OwnerId.Value] : Array.Empty<Guid>(),
+                .. described.References.Where(reference => reference.IsRelationshipEnd).Select(reference => reference.TargetId),
+                .. (payload as IRelationship)?.OwnedRelatedElement ?? []
+            ];
+        }
+
+        /// <summary>
+        /// Resolves a change and applies it to the head graph of its branch, together with what it cascades to, what it depends on and what its effects entail.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/> that collects the versions.</param>
         /// <param name="change">The change.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The versions that are written, or the errors that prevented resolving them.</returns>
+        /// <returns>Success, or the errors that prevented resolving the change.</returns>
         /// <exception cref="InvalidOperationException">An effect breaks the contract of its <see cref="EffectPhase"/>.</exception>
         /// <remarks>
         /// Each <see cref="EffectPhase"/> computes the effects of every version of the change, then of the versions it adds, until it adds none,
         /// before the next phase starts; since only the deletion phase deletes, and it only deletes, every deletion is known before an update
         /// effect runs. An effect cannot version data the change already versions, so the change only grows.
         /// </remarks>
-        private async Task<ErrorOr<List<DataVersion>>> ExpandChangeAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> previousIds, IReadOnlyList<DataVersion> change,
-            Dictionary<Guid, DataVersion> previousState, CancellationToken cancellationToken)
+        private async Task<ErrorOr<Success>> ExpandChangeAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> change,
+            CancellationToken cancellationToken)
         {
-            var resolved = await this.ResolveChangeAsync(transaction, previousIds, [], change, previousState, cancellationToken);
+            var requested = ResolveChange(pending, change);
 
-            if (resolved.IsError)
+            if (requested.IsError)
             {
-                return resolved.Errors;
+                return requested.Errors;
             }
 
-            var versions = resolved.Value;
+            pending.RequestedIds.UnionWith(requested.Value.Where(version => version.Payload != null).Select(version => version.Identity.Id));
+
+            var known = await this.VerifyDeletionsKnownAsync(transaction, pending, requested.Value, cancellationToken);
+
+            if (known.IsError)
+            {
+                return known.Errors;
+            }
+
+            var applied = await this.ApplyAsync(transaction, pending, requested.Value, cancellationToken);
+
+            if (applied.IsError)
+            {
+                return applied.Errors;
+            }
 
             foreach (var phase in Enum.GetValues<EffectPhase>())
             {
-                IReadOnlyList<DataVersion> unseen = [.. versions];
+                IReadOnlyList<DataVersion> unseen = [.. pending.Versions];
 
                 while (unseen.Count > 0)
                 {
-                    var context = new ChangeContext(transaction, versions, previousState, this.DataRepository);
+                    var context = new ChangeContext(transaction, pending.Versions, pending.PreviousState, this.DataRepository);
                     var effects = await this.ChangeExpander.ComputeEffectsAsync(context, unseen, phase, cancellationToken);
 
                     if (effects.IsError)
@@ -1036,20 +1718,34 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                         return effects.Errors;
                     }
 
-                    var verified = VerifyEffects(phase, effects.Value, versions, previousState);
-                    var added = await this.ResolveChangeAsync(transaction, previousIds, versions, verified, previousState, cancellationToken);
+                    var effectsRead = await pending.PreviousState.ReadAsync([.. effects.Value.Select(effect => effect.Payload?.Id ?? effect.Identity?.Id ?? Guid.Empty)],
+                        cancellationToken);
+
+                    if (effectsRead.IsError)
+                    {
+                        return effectsRead.Errors;
+                    }
+
+                    var verified = VerifyEffects(phase, effects.Value, pending.Versions, pending.PreviousState);
+                    var resolved = ResolveChange(pending, verified);
+
+                    if (resolved.IsError)
+                    {
+                        return resolved.Errors;
+                    }
+
+                    var added = await this.ApplyAsync(transaction, pending, resolved.Value, cancellationToken);
 
                     if (added.IsError)
                     {
                         return added.Errors;
                     }
 
-                    versions.AddRange(added.Value);
                     unseen = added.Value;
                 }
             }
 
-            return versions;
+            return Result.Success;
         }
 
         /// <summary>
@@ -1112,6 +1808,35 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Logs that the head graph of a branch was built from the state at a commit, which costs a read of the whole state.
+        /// </summary>
+        /// <param name="opened">The <see cref="OpenedChange"/>, or <c>null</c> when the operation ended before opening a change.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        private void LogHeadBuilt(OpenedChange opened, Guid projectId)
+        {
+            if (opened?.BuiltCount is { } builtCount && this.Logger.IsEnabled(LogLevel.Information))
+            {
+                this.Logger.LogInformation(HeadBuiltTemplate, opened.Branch.Id, projectId, opened.Branch.Head, builtCount);
+            }
+        }
+
+        /// <summary>
+        /// Logs that a change left nothing to record, so that no commit was created and the head of its branch stayed where it was.
+        /// </summary>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="headId">The identifier of the head commit returned instead of a new commit.</param>
+        /// <param name="requestedCount">The number of versions requested.</param>
+        private void LogSettled(Guid branchId, Guid projectId, Guid headId, int requestedCount)
+        {
+            if (this.Logger.IsEnabled(LogLevel.Information))
+            {
+                this.Logger.LogInformation("Created no commit on branch {BranchId} of project {ProjectId}: its head {CommitId} already settles the {RequestedCount} "
+                                           + "requested versions", branchId, projectId, headId, requestedCount);
+            }
+        }
+
+        /// <summary>
         /// Computes the changes a merge brings in and the data identities it cannot merge.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
@@ -1167,6 +1892,52 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             return plan;
+        }
+
+        /// <summary>
+        /// Gives the data identities a requested change reads at its previous commits: those it versions, and the owners and reference targets of its payloads.
+        /// </summary>
+        /// <param name="change">The requested change.</param>
+        /// <returns>The identifiers of the data identities.</returns>
+        private List<Guid> NeededIds(IReadOnlyList<DataVersion> change)
+        {
+            return
+            [
+                .. change.Where(version => version != null)
+                    .SelectMany(version => version.Payload == null
+                        ? [version.Identity?.Id ?? Guid.Empty]
+                        : (IEnumerable<Guid>)[version.Identity?.Id ?? Guid.Empty, version.Payload.Id, .. this.DescribedIds(version.Payload)])
+                    .Where(identityId => identityId != Guid.Empty)
+                    .Distinct()
+            ];
+        }
+
+        /// <summary>
+        /// Creates the identities of versions with a payload and writes them to the head graph of the branch of a change.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="versions">The versions, each with a payload.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>Success, or the errors that prevented the write.</returns>
+        private async Task<ErrorOr<Success>> PutToHeadAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> versions,
+            CancellationToken cancellationToken)
+        {
+            if (versions.Count == 0)
+            {
+                return Result.Success;
+            }
+
+            var identities = await this.DataVersionRepository.CreateIdentitiesAsync(transaction, pending.ProjectId, [.. versions.Select(version => version.Payload)],
+                cancellationToken);
+
+            if (identities.IsError)
+            {
+                return identities.Errors;
+            }
+
+            return await this.HeadRepository.PutAsync(transaction, pending.BranchId, pending.ProjectId,
+                [.. versions.Select(version => this.ReferenceCatalog.Describe(version.Payload, version.Id))], cancellationToken);
         }
 
         /// <summary>
@@ -1281,43 +2052,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Reads which of the elements a change deletes take the given data with them.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
-        /// <param name="previousIds">The identifiers of the previous commits the dependent data is read at.</param>
-        /// <param name="deletedElementIds">The identifiers of the deleted elements.</param>
-        /// <param name="dependentIds">The identifiers of the dependent data.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifiers of the deleted elements the dependent data depends on, or the errors that prevented reading them.</returns>
-        private async Task<ErrorOr<List<Guid>>> ReadDeletedElementsDependedOnAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> previousIds,
-            IReadOnlyList<Guid> deletedElementIds, IReadOnlySet<Guid> dependentIds, CancellationToken cancellationToken)
-        {
-            List<Guid> dependedOn = [];
-
-            foreach (var elementId in deletedElementIds)
-            {
-                foreach (var commitId in previousIds)
-                {
-                    var dependent = await this.DataRepository.ReadDependentDataClosureAsync(transaction, commitId, [elementId], cancellationToken);
-
-                    if (dependent.IsError)
-                    {
-                        return dependent.Errors;
-                    }
-
-                    if (dependent.Value.Any(dependentIds.Contains))
-                    {
-                        dependedOn.Add(elementId);
-
-                        break;
-                    }
-                }
-            }
-
-            return dependedOn;
-        }
-
-        /// <summary>
         /// Reads a branch that an operation takes as an input reference.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the read takes part in.</param>
@@ -1378,95 +2112,277 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Resolves versions requested for a change into the versions that are written, adding the deletion of the data a deleted element takes with it.
+        /// Rewrites the owned data of every owner a change touches, without the data the change deletes or moves out and with the data it creates, restores
+        /// or moves in, keeping the order the client gave when the owner is in the request.
         /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
-        /// <param name="previousIds">The identifiers of the previous commits the dependent data is read at.</param>
-        /// <param name="resolved">The versions of the change resolved so far.</param>
-        /// <param name="requested">The versions requested.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The versions to add to the change, or the errors that prevented resolving them.</returns>
+        /// <returns>The versions of the owners the change did not version yet, or the errors of the reads.</returns>
         /// <remarks>
-        /// Systems Modeling API and Services 1.0 §7.2.3: deleting an element deletes its incoming relationships, read at every previous
-        /// commit so that a merge also drops those only one parent holds; §7.1.2 keeps the identity of a version unique within a change.
+        /// A list is never written as the client sent it, so that a stale list neither brings back data deleted since nor drops data created since.
         /// </remarks>
-        private async Task<ErrorOr<List<DataVersion>>> ResolveChangeAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> previousIds,
-            IReadOnlyList<DataVersion> resolved, IReadOnlyList<DataVersion> requested, Dictionary<Guid, DataVersion> previousState, CancellationToken cancellationToken)
+        private async Task<ErrorOr<List<DataVersion>>> ReconcileOwnershipAsync(PendingChange pending, CancellationToken cancellationToken)
         {
-            List<DataVersion> versions = [];
-            var byIdentity = resolved.ToDictionary(version => version.Identity.Id);
+            var changedRead = await pending.PreviousState.ReadAsync([.. pending.ByIdentity.Keys], cancellationToken);
 
-            foreach (var request in requested)
+            if (changedRead.IsError)
             {
-                var version = ResolveVersion(request, previousState);
-
-                if (version.IsError)
-                {
-                    return version.Errors;
-                }
-
-                if (!byIdentity.TryAdd(version.Value.Identity.Id, version.Value))
-                {
-                    return Error.Validation("change.identity.duplicate", $"The change versions the data {version.Value.Identity.Id} more than once.");
-                }
-
-                versions.Add(version.Value);
+                return changedRead.Errors;
             }
 
-            List<Guid> deletedElementIds =
+            var moves = pending.Versions
+                .Select(version => (Id: version.Identity.Id, Before: OwnerOf(pending.PreviousState.Find(version.Identity.Id)?.Payload),
+                    After: OwnerOf(version.Payload)))
+                .Where(move => !move.Before.Equals(move.After))
+                .ToList();
+
+            var departures = moves.Where(move => move.Before.HasValue).ToLookup(move => move.Before.Value, move => move.Id);
+            var arrivals = moves.Where(move => move.After.HasValue).ToLookup(move => move.After.Value, move => move.Id);
+
+            List<(Guid OwnerId, bool OwnsRelatedElement)> owners =
             [
-                .. versions.Where(version => version.Payload == null && previousState[version.Identity.Id].Payload is IElement).Select(version => version.Identity.Id)
+                .. departures.Select(group => group.Key)
+                    .Concat(arrivals.Select(group => group.Key))
+                    .Concat(pending.Versions.Where(version => version.Payload is IElement).Select(version => (OwnerId: version.Identity.Id, OwnsRelatedElement: false)))
+                    .Concat(pending.Versions.Where(version => version.Payload is IRelationship).Select(version => (OwnerId: version.Identity.Id, OwnsRelatedElement: true)))
+                    .Distinct()
+                    .Where(owner => !pending.DeletedIds.Contains(owner.OwnerId))
             ];
 
-            if (deletedElementIds.Count == 0)
+            var ownersRead = await pending.PreviousState.ReadAsync([.. owners.Select(owner => owner.OwnerId)], cancellationToken);
+
+            if (ownersRead.IsError)
             {
-                return versions;
+                return ownersRead.Errors;
             }
 
-            var updatedDependents = new HashSet<Guid>();
+            List<DataVersion> added = [];
 
-            foreach (var commitId in previousIds)
+            foreach (var (ownerId, ownsRelatedElement) in owners)
             {
-                var dependent = await this.DataRepository.ReadDependentDataClosureAsync(transaction, commitId, deletedElementIds, cancellationToken);
+                var changed = pending.ByIdentity.GetValueOrDefault(ownerId);
+                var previous = pending.PreviousState.Find(ownerId);
+                var payload = changed == null ? previous?.Payload : changed.Payload;
 
-                if (dependent.IsError)
+                if (OwnedData(payload, ownsRelatedElement) is not { } owned)
                 {
-                    return dependent.Errors;
+                    continue;
                 }
 
-                foreach (var dataId in dependent.Value.Where(previousState.ContainsKey))
+                var key = (ownerId, ownsRelatedElement);
+                var departed = departures[key].ToHashSet();
+                var requested = changed?.Payload != null && pending.RequestedIds.Contains(ownerId);
+
+                var reconciled = ReconcileOwnedData(OwnedData(previous?.Payload, ownsRelatedElement) ?? [], requested ? owned : null, [.. arrivals[key]],
+                    ownedId => !pending.DeletedIds.Contains(ownedId) && !departed.Contains(ownedId));
+
+                if (owned.SequenceEqual(reconciled))
                 {
-                    if (!byIdentity.TryGetValue(dataId, out var existing))
-                    {
-                        var cascaded = new DataVersion { Id = Guid.NewGuid(), Identity = ExistingOrNewIdentity(dataId, previousState) };
-                        byIdentity.Add(dataId, cascaded);
-                        versions.Add(cascaded);
-                    }
-                    else if (existing.Payload != null)
-                    {
-                        updatedDependents.Add(dataId);
-                    }
+                    continue;
+                }
+
+                var rewritten = this.ReferenceCatalog.WithoutReferencesTo(payload, NothingDeleted);
+                var rewrittenList = OwnedData(rewritten, ownsRelatedElement);
+                rewrittenList.Clear();
+                rewrittenList.AddRange(reconciled);
+
+                if (changed != null)
+                {
+                    changed.Payload = rewritten;
+                }
+                else
+                {
+                    var version = new DataVersion { Id = NewVersionId(), Identity = previous.Identity, Payload = rewritten };
+                    pending.Add([version]);
+                    pending.CascadedIds.Add(ownerId);
+                    added.Add(version);
                 }
             }
 
-            if (updatedDependents.Count == 0)
+            return added;
+        }
+
+        /// <summary>
+        /// Rewinds the head graph staged for a new branch from the head of its source to the head commit of the new branch.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branch">The new <see cref="Branch"/>.</param>
+        /// <param name="sourceId">The identifier of the branch the head graph was copied from.</param>
+        /// <param name="sourceHeadId">The head commit of the source in the copied snapshot.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// <c>true</c> once rewound, <c>false</c> with the stage emptied when the head commit of the new branch is not an ancestor of the source's, or the
+        /// errors that prevented the rewind.
+        /// </returns>
+        private async Task<ErrorOr<bool>> RewindStagedHeadAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, Guid sourceId, Guid sourceHeadId,
+            CancellationToken cancellationToken)
+        {
+            var changed = await this.CommitGraphRepository.ReadIdentitiesChangedSinceAsync(transaction, branch.Head, sourceHeadId, cancellationToken);
+
+            if (changed.IsError && changed.FirstError.Code == "commit.notAncestor")
             {
-                return versions;
+                var reset = await this.HeadRepository.ResetStagedHeadAsync(transaction, branch.Id, cancellationToken);
+
+                return reset.IsError ? reset.Errors : false;
             }
 
-            var dependedOn = await this.ReadDeletedElementsDependedOnAsync(transaction, previousIds, deletedElementIds, updatedDependents, cancellationToken);
-
-            if (dependedOn.IsError)
+            if (changed.IsError)
             {
-                return dependedOn.Errors;
+                return changed.Errors;
             }
 
-            List<Guid> involved = [.. updatedDependents, .. dependedOn.Value];
+            var atHead = await this.CommitGraphRepository.ReadVersionsByIdsInHistoryAsync(transaction, branch.Head, changed.Value, cancellationToken);
 
-            return Error.Validation(DependentUpdatedError.Code,
-                $"The change updates {string.Join(", ", updatedDependents)}, which the deletion of {string.Join(", ", dependedOn.Value)} deletes.",
-                new Dictionary<string, object> { [DependentUpdatedError.IdentitiesMetadataKey] = involved });
+            if (atHead.IsError)
+            {
+                return atHead.Errors;
+            }
+
+            var rewound = await this.HeadRepository.RewindStagedHeadAsync(transaction, branch.Id, projectId, changed.Value,
+                [.. atHead.Value.Select(version => this.ReferenceCatalog.Describe(version.Payload, version.Id))], cancellationToken);
+
+            if (rewound.IsError)
+            {
+                return rewound.Errors;
+            }
+
+            if (this.Logger.IsEnabled(LogLevel.Debug))
+            {
+                this.Logger.LogDebug("Copied the head graph of branch {SourceId} at commit {SourceHeadId} for branch {BranchId} and rewound {ChangedCount} data "
+                                     + "to commit {CommitId}", sourceId, sourceHeadId, branch.Id, changed.Value.Count, branch.Head);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Restores the data that written data depends on and the head graph of the branch no longer holds, from its last version on the branch, until
+        /// nothing is missing.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="writtenIds">The identifiers of the written data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The restoring versions, <see cref="DependentUpdatedError.Code"/> when a deletion of the change removed missing
+        /// data, <c>change.dependency.missing</c> when the branch never held it, or the errors of the store.
+        /// </returns>
+        /// <exception cref="InvalidOperationException">The restoration does not converge.</exception>
+        /// <remarks>
+        /// A change lands on the head of its branch whatever state its client saw, so data deleted since is restored rather than the change refused.
+        /// </remarks>
+        private async Task<ErrorOr<List<DataVersion>>> SettleAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyCollection<Guid> writtenIds,
+            CancellationToken cancellationToken)
+        {
+            List<DataVersion> restored = [];
+            var dependentIds = writtenIds;
+
+            for (var round = 0; dependentIds.Count > 0; round++)
+            {
+                if (round == MaxSettleRounds)
+                {
+                    throw new InvalidOperationException($"Restoring what the change on branch {pending.BranchId} depends on did not settle in {MaxSettleRounds} rounds.");
+                }
+
+                var unsettled = await this.HeadRepository.ReadUnsettledAsync(transaction, pending.BranchId, dependentIds, cancellationToken);
+
+                if (unsettled.IsError)
+                {
+                    return unsettled.Errors;
+                }
+
+                if (unsettled.Value.Count == 0)
+                {
+                    break;
+                }
+
+                List<UnsettledDependency> deleted = [.. unsettled.Value.Where(dependency => pending.DeletedIds.Contains(dependency.MissingId))];
+
+                if (deleted.Count > 0)
+                {
+                    var causes = await this.CausingDeletionsAsync(pending, deleted.Select(dependency => dependency.MissingId), cancellationToken);
+
+                    return causes.IsError ? causes.Errors : DependentUpdated([.. deleted.Select(dependency => dependency.IdentityId).Distinct()], causes.Value);
+                }
+
+                List<Guid> missingIds = [.. unsettled.Value.Select(dependency => dependency.MissingId).Distinct()];
+
+                var found = await this.CommitGraphRepository.ReadLastLiveVersionsAsync(transaction, pending.PreviousHeadId, missingIds, cancellationToken);
+
+                if (found.IsError)
+                {
+                    return found.Errors;
+                }
+
+                var foundIds = found.Value.Select(version => version.Identity.Id).ToHashSet();
+                List<UnsettledDependency> unknown = [.. unsettled.Value.Where(dependency => !foundIds.Contains(dependency.MissingId))];
+
+                if (unknown.Count > 0)
+                {
+                    return Error.Validation("change.dependency.missing",
+                        $"The change makes {string.Join(", ", unknown.Select(dependency => dependency.IdentityId).Distinct())} depend on "
+                        + $"{string.Join(", ", unknown.Select(dependency => dependency.MissingId).Distinct())}, which branch {pending.BranchId} never held.");
+                }
+
+                List<DataVersion> restoring =
+                [
+                    .. found.Value.Select(version => new DataVersion { Id = NewVersionId(), Identity = new DataIdentity { Id = version.Identity.Id }, Payload = version.Payload })
+                ];
+
+                var written = await this.PutToHeadAsync(transaction, pending, restoring, cancellationToken);
+
+                if (written.IsError)
+                {
+                    return written.Errors;
+                }
+
+                pending.Add(restoring);
+                pending.RestoredIds.UnionWith(foundIds);
+                restored.AddRange(restoring);
+                dependentIds = foundIds;
+            }
+
+            return restored;
+        }
+
+        /// <summary>
+        /// Verifies that every requested deletion of data absent from the previous commits names data the branch held earlier.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="requested">The resolved versions of the request.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>Success, or <c>change.identity.unknown</c> naming data the branch never held.</returns>
+        /// <remarks>
+        /// A deletion of data a concurrent commit deleted first is a stale request, not an error, and leaves nothing to record (§7.1.2).
+        /// </remarks>
+        private async Task<ErrorOr<Success>> VerifyDeletionsKnownAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> requested,
+            CancellationToken cancellationToken)
+        {
+            List<Guid> absentIds =
+            [
+                .. requested.Where(version => version.Payload == null && !pending.PreviousState.Contains(version.Identity.Id)).Select(version => version.Identity.Id)
+            ];
+
+            if (absentIds.Count == 0)
+            {
+                return Result.Success;
+            }
+
+            var held = await this.CommitGraphRepository.ReadLastLiveVersionsAsync(transaction, pending.PreviousHeadId, absentIds, cancellationToken);
+
+            if (held.IsError)
+            {
+                return held.Errors;
+            }
+
+            var heldIds = held.Value.Select(version => version.Identity.Id).ToHashSet();
+            List<Guid> unknownIds = [.. absentIds.Where(identityId => !heldIds.Contains(identityId))];
+
+            return unknownIds.Count == 0
+                ? Result.Success
+                : Error.Validation("change.identity.unknown", $"The data {string.Join(", ", unknownIds)} does not exist at the previous commits, so it cannot be deleted.");
         }
 
         /// <summary>
@@ -1487,6 +2403,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return this.DataVersionRepository.CreateChangeAsync(transaction, versions, cancellationToken);
         }
+
+        /// <summary>
+        /// The number of versions a change records, by origin.
+        /// </summary>
+        /// <param name="VersionCount">The number of versions.</param>
+        /// <param name="RestoredCount">The number of data restored because the change depends on them.</param>
+        /// <param name="CascadedDeletionCount">The number of deletions the cascade added.</param>
+        /// <param name="CascadedUpdateCount">The number of versions the cascade added to remove references to deleted data.</param>
+        private sealed record ChangeCounts(int VersionCount, int RestoredCount, int CascadedDeletionCount, int CascadedUpdateCount);
+
+        /// <summary>
+        /// The commit a change ends on and the counts of what it records.
+        /// </summary>
+        /// <param name="Commit">The created <see cref="SysML2.NET.PIM.DTO.Commit"/>, or the head commit when nothing was recorded.</param>
+        /// <param name="Counts">The <see cref="ChangeCounts"/>.</param>
+        /// <param name="IsRecorded">Whether a commit was created; a change whose every version is already settled by the head creates none.</param>
+        private sealed record CommittedChange(Commit Commit, ChangeCounts Counts, bool IsRecorded);
+
+        /// <summary>
+        /// A change opened on a branch.
+        /// </summary>
+        /// <param name="Branch">The <see cref="SysML2.NET.PIM.DTO.Branch"/>, with the head the change builds on.</param>
+        /// <param name="BuiltCount">The number of data its head graph was built with, or <c>null</c> when it had one already.</param>
+        private sealed record OpenedChange(Branch Branch, int? BuiltCount);
 
         /// <summary>
         /// The changes a merge brings in and the data identities it cannot merge.
@@ -1538,6 +2478,106 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     Identity = merged?.Identity ?? theirs.Prepend(ours).First(parent => parent != null).Identity,
                     Payload = merged?.Payload
                 });
+            }
+        }
+
+        /// <summary>
+        /// A change being applied to the head graph of its branch.
+        /// </summary>
+        private sealed class PendingChange
+        {
+            /// <summary>
+            /// Initializes a new instance of the <see cref="PendingChange"/> class.
+            /// </summary>
+            /// <param name="projectId">The identifier of the project.</param>
+            /// <param name="branch">The <see cref="Branch"/>, with the head the change builds on.</param>
+            /// <param name="previousState">The <see cref="IPreviousState"/> of the change.</param>
+            public PendingChange(Guid projectId, Branch branch, IPreviousState previousState)
+            {
+                this.ProjectId = projectId;
+                this.BranchId = branch.Id;
+                this.PreviousHeadId = branch.Head;
+                this.PreviousState = previousState;
+            }
+
+            /// <summary>
+            /// Gets the identifier of the branch.
+            /// </summary>
+            public Guid BranchId { get; }
+
+            /// <summary>
+            /// Gets the versions of the change, by data identity.
+            /// </summary>
+            public Dictionary<Guid, DataVersion> ByIdentity { get; } = [];
+
+            /// <summary>
+            /// Gets the identifiers of the data whose version the cascade added.
+            /// </summary>
+            public HashSet<Guid> CascadedIds { get; } = [];
+
+            /// <summary>
+            /// Gets the identifiers of the data the change deletes, requested or cascaded.
+            /// </summary>
+            public HashSet<Guid> DeletedIds { get; } = [];
+
+            /// <summary>
+            /// Gets the identifier of the head commit the change builds on.
+            /// </summary>
+            public Guid PreviousHeadId { get; }
+
+            /// <summary>
+            /// Gets the state at the previous commits, by data identity.
+            /// </summary>
+            public IPreviousState PreviousState { get; }
+
+            /// <summary>
+            /// Gets the identifier of the project.
+            /// </summary>
+            public Guid ProjectId { get; }
+
+            /// <summary>
+            /// Gets the identifiers of the data whose deletion was requested, by the client or by an effect.
+            /// </summary>
+            public HashSet<Guid> RequestedDeletionIds { get; } = [];
+
+            /// <summary>
+            /// Gets the identifiers of the data restored because the change depends on them.
+            /// </summary>
+            public HashSet<Guid> RestoredIds { get; } = [];
+
+            /// <summary>
+            /// Gets the identifiers of the data the client's request creates or updates.
+            /// </summary>
+            public HashSet<Guid> RequestedIds { get; } = [];
+
+            /// <summary>
+            /// Gets the versions of the change, in the order they were added.
+            /// </summary>
+            public List<DataVersion> Versions { get; } = [];
+
+            /// <summary>
+            /// Adds versions to the change.
+            /// </summary>
+            /// <param name="versions">The versions, of data the change does not version yet.</param>
+            public void Add(IEnumerable<DataVersion> versions)
+            {
+                foreach (var version in versions)
+                {
+                    this.Versions.Add(version);
+                    this.ByIdentity.Add(version.Identity.Id, version);
+                }
+            }
+
+            /// <summary>
+            /// Counts the versions of the change by origin.
+            /// </summary>
+            /// <returns>The <see cref="ChangeCounts"/>.</returns>
+            public ChangeCounts Count()
+            {
+                List<DataVersion> cascaded = [.. this.Versions.Where(version => this.CascadedIds.Contains(version.Identity.Id))];
+
+                return new ChangeCounts(this.Versions.Count, this.RestoredIds.Count, cascaded.Count(version => version.Payload == null),
+                    cascaded.Count(version => version.Payload != null));
             }
         }
     }

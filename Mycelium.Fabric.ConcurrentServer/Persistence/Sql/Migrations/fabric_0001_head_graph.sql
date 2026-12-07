@@ -1,0 +1,427 @@
+-- Mycelium Fabric migration: head graph v2 on top of SysML2.NET.Dal 0001_initial.sql.
+--
+-- The sysml2 schema stays the system of record for history (element_version and its subtype and link
+-- tables, commit graph, checkpoints, resolvers). This migration adds, in schema fabric:
+--   1. the head graph: the live state of each branch, one partition per branch, with the foreign keys
+--      that let PostgreSQL cascade a deletion (owned closure, references, relationship ends), declared
+--      per partition so that a branch head can be detached and dropped without checking its rows;
+--   2. the capture of what a cascade touched, for the versions the commit must record;
+--   3. the functions the commit pipeline calls, and those that stage, rewind, attach and fill a branch
+--      head; a deleted branch's head is detached and dropped by the service in the background.
+-- The head graph is a projection of the history: no key ties it to the sysml2 tables, so creating or
+-- dropping a branch head locks none of them; the service keeps it consistent with the branches and the
+-- versions it writes. Only one object outside fabric is created: an index on sysml2.branch (head_commit_id).
+
+CREATE SCHEMA IF NOT EXISTS fabric;
+
+SET search_path = fabric, sysml2, public;
+
+------------------------------------------------------------------------------------------------
+-- 1. Head graph
+------------------------------------------------------------------------------------------------
+
+CREATE TABLE fabric.head_element (
+    branch_id       uuid    NOT NULL,
+    identity_id     uuid    NOT NULL,
+    project_id      uuid    NOT NULL,
+    version_id      uuid    NOT NULL,
+
+    -- the composite owner: owningRelationship of an element, owningRelatedElement of a relationship
+    owner_id        uuid    NULL,
+    is_relationship boolean NOT NULL,
+
+    PRIMARY KEY (branch_id, identity_id)
+) PARTITION BY LIST (branch_id);
+
+CREATE INDEX ix_head_element_owner ON fabric.head_element (branch_id, owner_id) WHERE owner_id IS NOT NULL;
+
+-- Every stored non-composite reference between elements of the project. References into a used
+-- project are left out: a pinned usedProjectCommit never loses data.
+CREATE TABLE fabric.head_reference (
+    branch_id           uuid    NOT NULL,
+    source_id           uuid    NOT NULL,
+    property            text    NOT NULL,
+    ordinal             int     NOT NULL DEFAULT 0,
+    target_id           uuid    NOT NULL,
+
+    -- the property subsets Relationship::relatedElement: the relationship goes with its end (API §7.2.3)
+    is_relationship_end boolean NOT NULL,
+
+    PRIMARY KEY (branch_id, source_id, property, ordinal)
+) PARTITION BY LIST (branch_id);
+
+CREATE INDEX ix_head_reference_target ON fabric.head_reference (branch_id, target_id);
+
+-- Is this commit the head of a branch, and so is the state at it in a head graph?
+CREATE INDEX IF NOT EXISTS ix_branch_head_commit ON sysml2.branch (head_commit_id);
+
+------------------------------------------------------------------------------------------------
+-- 2. Capture of the cascade
+------------------------------------------------------------------------------------------------
+
+-- The capture table of the session, emptied at every commit.
+CREATE OR REPLACE FUNCTION fabric.ensure_head_change()
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    CREATE TEMP TABLE IF NOT EXISTS head_change (
+        branch_id   uuid    NOT NULL,
+        identity_id uuid    NOT NULL,
+        is_deleted  boolean NOT NULL,
+        PRIMARY KEY (branch_id, identity_id)
+    ) ON COMMIT DELETE ROWS;
+END;
+$$;
+
+-- A deleted element takes its owning relationship with it (its related element is gone, API §7.2.3);
+-- a surviving element owner gets a new version, since its ownedRelationship changed.
+CREATE OR REPLACE FUNCTION fabric.capture_element_deletion()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM gone) THEN
+        RETURN NULL;
+    END IF;
+
+    PERFORM fabric.ensure_head_change();
+
+    INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted)
+    SELECT branch_id, identity_id, true FROM gone
+    ON CONFLICT (branch_id, identity_id) DO UPDATE SET is_deleted = true;
+
+    DELETE FROM fabric.head_element owner
+    USING gone
+    WHERE owner.branch_id = gone.branch_id AND owner.identity_id = gone.owner_id AND owner.is_relationship;
+
+    INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted)
+    SELECT DISTINCT gone.branch_id, gone.owner_id, false
+    FROM gone
+    JOIN fabric.head_element owner ON owner.branch_id = gone.branch_id AND owner.identity_id = gone.owner_id
+    ON CONFLICT (branch_id, identity_id) DO NOTHING;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER trg_head_element_deletion
+    AFTER DELETE ON fabric.head_element
+    REFERENCING OLD TABLE AS gone
+    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_element_deletion();
+
+-- A reference that disappears because its target did either deletes its relationship (an end) or
+-- gives its surviving source a new version without it. A reference the change rewrites keeps its
+-- target alive and is ignored.
+CREATE OR REPLACE FUNCTION fabric.capture_reference_deletion()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM gone) THEN
+        RETURN NULL;
+    END IF;
+
+    PERFORM fabric.ensure_head_change();
+
+    DELETE FROM fabric.head_element relationship
+    USING gone
+    WHERE relationship.branch_id = gone.branch_id AND relationship.identity_id = gone.source_id AND gone.is_relationship_end
+      AND NOT EXISTS (SELECT 1 FROM fabric.head_element target WHERE target.branch_id = gone.branch_id AND target.identity_id = gone.target_id);
+
+    INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted)
+    SELECT DISTINCT gone.branch_id, gone.source_id, false
+    FROM gone
+    JOIN fabric.head_element source ON source.branch_id = gone.branch_id AND source.identity_id = gone.source_id
+    WHERE NOT gone.is_relationship_end
+      AND NOT EXISTS (SELECT 1 FROM fabric.head_element target WHERE target.branch_id = gone.branch_id AND target.identity_id = gone.target_id)
+    ON CONFLICT (branch_id, identity_id) DO NOTHING;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER trg_head_reference_deletion
+    AFTER DELETE ON fabric.head_reference
+    REFERENCING OLD TABLE AS gone
+    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_reference_deletion();
+
+------------------------------------------------------------------------------------------------
+-- 3. Functions of the commit pipeline
+------------------------------------------------------------------------------------------------
+
+-- Opens a change on a branch: queues behind any other change on the same branch until it commits,
+-- makes sure the session's capture table exists, and returns the head the new commit builds on.
+CREATE OR REPLACE FUNCTION fabric.begin_head_change(p_branch_id uuid)
+RETURNS uuid
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_head uuid;
+BEGIN
+    SELECT head_commit_id INTO v_head FROM sysml2.branch WHERE id = p_branch_id AND deleted IS NULL FOR UPDATE;
+
+    IF v_head IS NULL THEN
+        RAISE EXCEPTION 'branch % does not exist' , p_branch_id USING ERRCODE = 'no_data_found';
+    END IF;
+
+    PERFORM fabric.ensure_head_change();
+
+    RETURN v_head;
+END;
+$$;
+
+-- Writes an element of the change into the head: the row is created or replaced whatever its history,
+-- so a stale write on deleted data restores it (update wins). The service restores what it depends on
+-- through fabric.unsettled.
+CREATE OR REPLACE FUNCTION fabric.put_head_element(p_branch_id uuid, p_identity_id uuid, p_project_id uuid, p_version_id uuid,
+    p_owner_id uuid, p_is_relationship boolean)
+RETURNS void
+LANGUAGE sql
+AS $$
+    INSERT INTO fabric.head_element (branch_id, identity_id, project_id, version_id, owner_id, is_relationship)
+    VALUES (p_branch_id, p_identity_id, p_project_id, p_version_id, p_owner_id, p_is_relationship)
+    ON CONFLICT (branch_id, identity_id) DO UPDATE SET version_id = EXCLUDED.version_id, owner_id = EXCLUDED.owner_id;
+$$;
+
+-- Deletes an element from the head; false when it was already gone (a no-op deletion, API §7.1.2).
+CREATE OR REPLACE FUNCTION fabric.delete_head_element(p_branch_id uuid, p_identity_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    DELETE FROM fabric.head_element WHERE branch_id = p_branch_id AND identity_id = p_identity_id;
+
+    RETURN FOUND;
+END;
+$$;
+
+-- What the change wrote that depends on data the head does not hold: an element whose owner is
+-- missing, a reference whose target is missing. The service restores the missing data (update wins)
+-- and calls again.
+CREATE OR REPLACE FUNCTION fabric.unsettled(p_branch_id uuid, p_written uuid[])
+RETURNS TABLE (identity_id uuid, missing_id uuid, kind text)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT element.identity_id, element.owner_id, 'owner'
+    FROM fabric.head_element element
+    WHERE element.branch_id = p_branch_id AND element.identity_id = ANY (p_written) AND element.owner_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM fabric.head_element owner WHERE owner.branch_id = p_branch_id AND owner.identity_id = element.owner_id)
+    UNION ALL
+    SELECT reference.source_id, reference.target_id, CASE WHEN reference.is_relationship_end THEN 'end' ELSE 'reference' END
+    FROM fabric.head_reference reference
+    WHERE reference.branch_id = p_branch_id AND reference.source_id = ANY (p_written)
+      AND NOT EXISTS (SELECT 1 FROM fabric.head_element target WHERE target.branch_id = p_branch_id AND target.identity_id = reference.target_id);
+$$;
+
+-- What the cascade touched since begin_head_change: deleted identities need a tombstone when they
+-- existed before the change; the others need a new version.
+CREATE OR REPLACE FUNCTION fabric.head_changes(p_branch_id uuid)
+RETURNS TABLE (identity_id uuid, is_deleted boolean)
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    RETURN QUERY SELECT change.identity_id, change.is_deleted FROM pg_temp.head_change change WHERE change.branch_id = p_branch_id;
+END;
+$$;
+
+-- Points the head rows of the versions a commit wrote at those versions.
+CREATE OR REPLACE FUNCTION fabric.set_head_versions(p_branch_id uuid, p_identity_ids uuid[], p_version_ids uuid[])
+RETURNS void
+LANGUAGE sql
+AS $$
+    UPDATE fabric.head_element head
+    SET version_id = written.version_id
+    FROM unnest(p_identity_ids, p_version_ids) AS written (identity_id, version_id)
+    WHERE head.branch_id = p_branch_id AND head.identity_id = written.identity_id;
+$$;
+
+------------------------------------------------------------------------------------------------
+-- 4. Branch heads: one partition per branch
+------------------------------------------------------------------------------------------------
+
+-- A branch head is created in two steps around standalone tables, so that its rows are loaded, and
+-- rewound when needed, before any key, index or trigger exists: fabric.stage_branch_head creates
+-- and fills the tables, fabric.attach_branch_head builds keys and indexes set-wise, then attaches.
+
+-- Stages the head of a new branch as two standalone tables. From another branch, both tables are
+-- copied by one statement, so that they hold that branch's head graph in one snapshot, and the head
+-- commit of that snapshot is returned; the source is not locked, so changes on it go on meanwhile.
+-- NULL, with nothing copied, when there is no source or it is deleted or has an empty head graph.
+CREATE OR REPLACE FUNCTION fabric.stage_branch_head(p_branch_id uuid, p_from_branch_id uuid DEFAULT NULL)
+RETURNS uuid
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
+    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+    v_head uuid;
+BEGIN
+    EXECUTE format('CREATE TABLE fabric.%I (LIKE fabric.head_element INCLUDING DEFAULTS INCLUDING CONSTRAINTS)', v_elements);
+    EXECUTE format('CREATE TABLE fabric.%I (LIKE fabric.head_reference INCLUDING DEFAULTS INCLUDING CONSTRAINTS)', v_references);
+
+    IF p_from_branch_id IS NOT NULL THEN
+        EXECUTE format('
+            WITH source AS (
+                SELECT branch.head_commit_id FROM sysml2.branch AS branch
+                WHERE branch.id = $2 AND branch.deleted IS NULL
+                    AND EXISTS (SELECT 1 FROM fabric.head_element AS held WHERE held.branch_id = $2)
+            ), copied_elements AS (
+                INSERT INTO fabric.%I
+                SELECT $1, identity_id, project_id, version_id, owner_id, is_relationship
+                FROM fabric.head_element WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)
+            ), copied_references AS (
+                INSERT INTO fabric.%I
+                SELECT $1, source_id, property, ordinal, target_id, is_relationship_end
+                FROM fabric.head_reference WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)
+            )
+            SELECT head_commit_id FROM source', v_elements, v_references) INTO v_head USING p_branch_id, p_from_branch_id;
+    END IF;
+
+    RETURN v_head;
+END;
+$$;
+
+-- Rewinds a staged head to the state at an older commit: the data versioned since that commit is
+-- removed with its references and the references to the data that commit did not hold, then the data
+-- it held is written back with its version, owner and references at that commit; references are kept
+-- to data identities of the project only, as the commit pipeline keeps them. Finally an owner or a
+-- reference target the rewound head does not hold is dropped, copied rows included, as a head built
+-- from the state at that commit drops them, so that a history holding a reference to data deleted
+-- before reference removal existed still attaches.
+CREATE OR REPLACE FUNCTION fabric.rewind_staged_head(p_branch_id uuid, p_project_id uuid, p_changed_ids uuid[],
+    p_identity_ids uuid[], p_version_ids uuid[], p_owner_ids uuid[], p_is_relationships boolean[],
+    p_source_ids uuid[], p_properties text[], p_ordinals int[], p_target_ids uuid[], p_is_ends boolean[])
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
+    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+BEGIN
+    EXECUTE format('DELETE FROM fabric.%I WHERE identity_id = ANY ($1)', v_elements) USING p_changed_ids;
+    EXECUTE format('DELETE FROM fabric.%I WHERE source_id = ANY ($1) OR (target_id = ANY ($1) AND target_id <> ALL ($2))', v_references)
+        USING p_changed_ids, p_identity_ids;
+
+    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_relationship)
+                    SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_relationship
+                    FROM unnest($3, $4, $5, $6) AS element (identity_id, version_id, owner_id, is_relationship)', v_elements)
+        USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_relationships;
+
+    EXECUTE format('INSERT INTO fabric.%I (branch_id, source_id, property, ordinal, target_id, is_relationship_end)
+                    SELECT $1, reference.source_id, reference.property, reference.ordinal, reference.target_id, reference.is_end
+                    FROM unnest($3, $4, $5, $6, $7) AS reference (source_id, property, ordinal, target_id, is_end)
+                    JOIN sysml2.data_identity AS target ON target.id = reference.target_id AND target.project_id = $2', v_references)
+        USING p_branch_id, p_project_id, p_source_ids, p_properties, p_ordinals, p_target_ids, p_is_ends;
+
+    EXECUTE format('UPDATE fabric.%I AS element SET owner_id = NULL
+                    WHERE element.owner_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fabric.%I AS owner WHERE owner.identity_id = element.owner_id)',
+                   v_elements, v_elements);
+    EXECUTE format('DELETE FROM fabric.%I AS reference
+                    WHERE NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = reference.target_id)
+                       OR NOT EXISTS (SELECT 1 FROM fabric.%I AS source WHERE source.identity_id = reference.source_id)',
+                   v_references, v_elements, v_elements);
+END;
+$$;
+
+-- Attaches a staged head. Keys and indexes are built set-wise on the loaded rows. The owner, source
+-- and target keys reference the partition's own element table: every row of a branch lives in its
+-- partition, and no key references the parents or the partitions from outside. A cascade through
+-- those keys deletes from the partition itself, which does not fire the statement triggers of the
+-- parents, so the partitions carry the capture triggers as well.
+-- Referential actions run immediately even on a deferrable constraint; only the existence checks wait
+-- for the commit, so a change may insert an owned element before its owner.
+-- The parents are locked first, elements before references as a change touches them, in SHARE UPDATE
+-- EXCLUSIVE, the mode ATTACH needs, which changes and reads do not wait for.
+CREATE OR REPLACE FUNCTION fabric.attach_branch_head(p_branch_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
+    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+BEGIN
+    LOCK TABLE ONLY fabric.head_element, ONLY fabric.head_reference IN SHARE UPDATE EXCLUSIVE MODE;
+
+    EXECUTE format('ALTER TABLE fabric.%I ADD PRIMARY KEY (branch_id, identity_id)', v_elements);
+    EXECUTE format('CREATE INDEX ON fabric.%I (branch_id, owner_id) WHERE owner_id IS NOT NULL', v_elements);
+    EXECUTE format('ALTER TABLE fabric.%I ADD PRIMARY KEY (branch_id, source_id, property, ordinal)', v_references);
+    EXECUTE format('CREATE INDEX ON fabric.%I (branch_id, target_id)', v_references);
+    EXECUTE format('ALTER TABLE fabric.%I ADD CHECK (branch_id = %L)', v_elements, p_branch_id);
+    EXECUTE format('ALTER TABLE fabric.%I ADD CHECK (branch_id = %L)', v_references, p_branch_id);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, owner_id) REFERENCES fabric.%I (branch_id, identity_id)
+                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_elements, v_elements);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, source_id) REFERENCES fabric.%I (branch_id, identity_id)
+                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_references, v_elements);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, target_id) REFERENCES fabric.%I (branch_id, identity_id)
+                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_references, v_elements);
+
+    EXECUTE format('ALTER TABLE fabric.head_element ATTACH PARTITION fabric.%I FOR VALUES IN (%L)', v_elements, p_branch_id);
+    EXECUTE format('ALTER TABLE fabric.head_reference ATTACH PARTITION fabric.%I FOR VALUES IN (%L)', v_references, p_branch_id);
+
+    EXECUTE format('CREATE TRIGGER trg_head_element_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone
+                    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_element_deletion()', v_elements);
+    EXECUTE format('CREATE TRIGGER trg_head_reference_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone
+                    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_reference_deletion()', v_references);
+END;
+$$;
+
+-- Creates the head of a branch in one call: a copy of the head graph of another branch as it stands,
+-- or empty, which the service then fills from the state at the branch's head commit
+-- (fabric.load_head_elements, then the references).
+CREATE OR REPLACE FUNCTION fabric.create_branch_head(p_branch_id uuid, p_from_branch_id uuid DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    PERFORM fabric.stage_branch_head(p_branch_id, p_from_branch_id);
+    PERFORM fabric.attach_branch_head(p_branch_id);
+END;
+$$;
+
+-- Empties a staged head before it is attached, when it is built rather than copied: its tables are
+-- not partitions yet, so no reader can hold them. An attached head is never emptied in a request; a
+-- deleted branch keeps its head until the service detaches and drops it in the background.
+CREATE OR REPLACE FUNCTION fabric.reset_staged_head(p_branch_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
+    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_inherits WHERE inhrelid = to_regclass('fabric.' || v_elements)) THEN
+        RAISE EXCEPTION 'the head of branch % is attached and cannot be reset', p_branch_id USING ERRCODE = 'object_in_use';
+    END IF;
+
+    EXECUTE format('TRUNCATE fabric.%I, fabric.%I', v_elements, v_references);
+END;
+$$;
+
+-- Fills an empty head with the data in effect at a commit, API data records included (they have
+-- neither owner nor relationship row). Ownership comes from the child side
+-- (element_version.owning_relationship, relationship_version.owning_related_element); the
+-- references are loaded by the service.
+CREATE OR REPLACE FUNCTION fabric.load_head_elements(p_branch_id uuid, p_project_id uuid, p_commit_id uuid)
+RETURNS bigint
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_count bigint;
+BEGIN
+    INSERT INTO fabric.head_element (branch_id, identity_id, project_id, version_id, owner_id, is_relationship)
+    SELECT p_branch_id, state.identity_id, p_project_id, state.version_id,
+           COALESCE(element.owning_relationship, relationship.owning_related_element),
+           relationship.version_id IS NOT NULL
+    FROM sysml2.resolve_commit_state(p_project_id, p_commit_id) state
+    JOIN sysml2.element_version element ON element.project_id = p_project_id AND element.version_id = state.version_id
+    LEFT JOIN sysml2.relationship_version relationship ON relationship.project_id = p_project_id AND relationship.version_id = state.version_id;
+
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+
+    RETURN v_count;
+END;
+$$;
+

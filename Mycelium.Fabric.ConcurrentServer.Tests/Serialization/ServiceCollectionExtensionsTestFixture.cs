@@ -31,6 +31,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using Npgsql;
 
@@ -143,7 +144,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
             ];
 
             var outcome = await provider.GetRequiredService<IChangeValidator>()
-                .ValidateAsync(new ChangeContext(new Mock<IDataStoreTransaction>().Object, change, new Dictionary<Guid, DataVersion>(),
+                .ValidateAsync(new ChangeContext(new Mock<IDataStoreTransaction>().Object, change, PreviousStateMocks.Of(new Dictionary<Guid, DataVersion>()).Object,
                     new Mock<IDataRepository>(MockBehavior.Strict).Object), CancellationToken.None);
 
             Assert.That(outcome.Errors.ConvertAll(error => error.Code), Is.EqualTo(["dependency.supplier.dangling"]));

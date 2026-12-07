@@ -30,9 +30,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         IReadOnlyList<DataVersion> Change { get; }
 
         /// <summary>
-        /// Gets the state at the previous commits, by data identity.
+        /// Gets the <see cref="IPreviousState"/>, the state at the previous commits as far as the change reads it.
         /// </summary>
-        IReadOnlyDictionary<Guid, DataVersion> PreviousState { get; }
+        IPreviousState PreviousState { get; }
 
         /// <summary>
         /// Gets, in one call, the data with any of the given identities that a change can reference once it is committed.

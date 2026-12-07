@@ -34,6 +34,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         private const string ForeignKeyViolation = "23503";
 
         /// <summary>
+        /// The SQLSTATE a PL/pgSQL function raises when the row it needs does not exist.
+        /// </summary>
+        private const string NoDataFound = "P0002";
+
+        /// <summary>
         /// The SQLSTATE class of the integrity constraint violations.
         /// </summary>
         private const string IntegrityConstraintViolationClass = "23";
@@ -61,7 +66,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
             /// </summary>
             /// <returns>
             /// A <see cref="ErrorType.Conflict"/> for a uniqueness or concurrency failure, a <see cref="ErrorType.Validation"/> for a broken
-            /// integrity constraint or an invalid value, and an <see cref="ErrorType.Unexpected"/> error otherwise, which carries the exception in its
+            /// integrity constraint or an invalid value, a <see cref="ErrorType.NotFound"/> for a row a function needs and does not find, and an
+            /// <see cref="ErrorType.Unexpected"/> error otherwise, which carries the exception in its
             /// metadata so that the failure is logged with it.
             /// </returns>
             /// <exception cref="ArgumentNullException">The exception is <c>null</c>.</exception>
@@ -73,6 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
                 {
                     UniqueViolation => Error.Conflict("store.unique", exception.Message),
                     ForeignKeyViolation => Error.Validation("store.reference", exception.Message),
+                    NoDataFound => Error.NotFound("store.notFound", exception.Message),
                     { } sqlState when sqlState.StartsWith(TransactionRollbackClass, StringComparison.Ordinal) => Error.Conflict("store.concurrency", exception.Message),
                     { } sqlState when sqlState.StartsWith(IntegrityConstraintViolationClass, StringComparison.Ordinal)
                                       || sqlState.StartsWith(DataExceptionClass, StringComparison.Ordinal) => Error.Validation("store.constraint", exception.Message),

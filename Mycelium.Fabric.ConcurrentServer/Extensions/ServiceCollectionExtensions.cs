@@ -80,6 +80,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                 services.AddSingleton<ICoreDataServiceProvider, CoreDataServiceProvider>();
                 services.AddSingleton<IChangeExpander, ChangeExpander>();
                 services.AddSingleton<IChangeValidator, ChangeValidator>();
+                services.AddSingleton<IReferenceCatalog, ReferenceCatalog>();
 
                 return services;
             }

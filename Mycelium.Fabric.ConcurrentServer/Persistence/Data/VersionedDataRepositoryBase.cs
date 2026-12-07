@@ -33,8 +33,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
     /// Reads the versions of data in effect at a commit, with their payloads, for the repositories that read the commit graph.
     /// </summary>
     /// <remarks>
-    /// The state at a commit is the fold of <c>resolve_commit_state</c> over its ancestry (Systems Modeling API and Services 1.0 §7.1.2), read
-    /// in full for every query.
+    /// The state at a commit (Systems Modeling API and Services 1.0 §7.1.2) is read from the head graph of a branch whose head is the commit, and
+    /// from the fold of the commit's ancestry otherwise.
     /// </remarks>
     public abstract class VersionedDataRepositoryBase
     {
@@ -50,18 +50,151 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             "data_version.project_id, data_version.identity_id, data_version.version_id, data_version.commit_id, data_version.class_kind, data_version.tombstone";
 
         /// <summary>
-        /// The SQL of the live versions in effect at the commit <c>@commit_id</c>, aliased <c>state_commit</c> and <c>data_version</c>.
+        /// The SQL scalar of the live branch whose head graph holds the state at the commit <c>@commit_id</c>, <c>null</c> when there is none.
         /// </summary>
-        protected const string StateAtCommit = """
+        /// <remarks>
+        /// Uncorrelated, so that it is computed once and the head graph is read by its primary key, in order.
+        /// </remarks>
+        protected const string HeadBranchAtCommit = """
+            (SELECT branch.id
+             FROM sysml2.branch AS branch
+             WHERE branch.head_commit_id = @commit_id AND branch.deleted IS NULL
+                 AND (SELECT TRUE FROM fabric.head_element AS held WHERE held.branch_id = branch.id LIMIT 1)
+             LIMIT 1)
+            """;
+
+        /// <summary>
+        /// The SQL of the identities and versions in effect at the commit <c>@commit_id</c>, aliased <c>state_commit</c> and <c>state</c>: the head graph
+        /// rows when a branch holds the state, the fold of the ancestry otherwise.
+        /// </summary>
+        protected const string CommitState = $"""
             sysml2.commit AS state_commit
-            CROSS JOIN LATERAL sysml2.resolve_commit_state(state_commit.project_id, state_commit.id) AS state
+            CROSS JOIN (
+                SELECT head.identity_id, head.version_id FROM fabric.head_element AS head WHERE head.branch_id = {HeadBranchAtCommit}
+                UNION ALL
+                SELECT folded.identity_id, folded.version_id
+                FROM sysml2.resolve_commit_state((SELECT folded_commit.project_id FROM sysml2.commit AS folded_commit WHERE folded_commit.id = @commit_id), @commit_id) AS folded
+                WHERE {HeadBranchAtCommit} IS NULL
+            ) AS state
+            """;
+
+        /// <summary>
+        /// The SQL of the live versions in effect at the commit <c>@commit_id</c>, aliased <c>state_commit</c>, <c>state</c> and <c>data_version</c>, to be
+        /// narrowed by <c>state_commit.id = @commit_id</c> and paged on <see cref="StateKeyColumn"/>.
+        /// </summary>
+        protected const string StateAtCommit = $"""
+            {CommitState}
             JOIN sysml2.element_version AS data_version ON data_version.project_id = state_commit.project_id AND data_version.version_id = state.version_id
             """;
+
+        /// <summary>
+        /// The SQL that reads, as <c>data_version</c>, the version of each <c>state</c> row by its primary key.
+        /// </summary>
+        /// <remarks>
+        /// The <c>LIMIT</c> keeps the subquery from being flattened into a join, which PostgreSQL may otherwise drive from every version of the project.
+        /// </remarks>
+        protected const string VersionOfState = """
+            CROSS JOIN LATERAL (
+                SELECT version_row.* FROM sysml2.element_version AS version_row
+                WHERE version_row.project_id = state_commit.project_id AND version_row.version_id = state.version_id
+                LIMIT 1
+            ) AS data_version
+            """;
+
+        /// <summary>
+        /// The SQL of the live versions in effect at the commit <c>@commit_id</c>, read from the head graph of the branch <c>@head_branch_id</c> and
+        /// aliased as in <see cref="StateAtCommit"/>; it holds no row once that branch no longer has the commit as head.
+        /// </summary>
+        /// <remarks>
+        /// A page reads it rather than <see cref="StateAtCommit"/>, whose union PostgreSQL cannot order by the primary key of the head graph.
+        /// </remarks>
+        protected const string HeadStateAtCommit = $"""
+            sysml2.commit AS state_commit
+            JOIN sysml2.branch AS head_branch
+                ON head_branch.id = @head_branch_id AND head_branch.head_commit_id = state_commit.id AND head_branch.deleted IS NULL
+            JOIN fabric.head_element AS state ON state.branch_id = head_branch.id
+            {VersionOfState}
+            """;
+
+        /// <summary>
+        /// The name of the parameter that carries the identifier of the branch whose head graph a query reads.
+        /// </summary>
+        protected const string HeadBranchIdParameter = "head_branch_id";
+
+        /// <summary>
+        /// The SQL of the versions in effect at the commit <c>@commit_id</c> of the identities <c>@data_ids</c>, from the head graph of the branch
+        /// that holds the state when there is one.
+        /// </summary>
+        protected const string IdentitiesAtCommit = $"""
+            sysml2.commit AS state_commit
+            CROSS JOIN LATERAL unnest(@data_ids) AS requested(identity_id)
+            CROSS JOIN LATERAL (
+                SELECT head.version_id FROM fabric.head_element AS head WHERE head.branch_id = {HeadBranchAtCommit} AND head.identity_id = requested.identity_id
+                UNION ALL
+                SELECT resolved.version_id FROM sysml2.resolve_element_at_commit(state_commit.project_id, state_commit.id, requested.identity_id) AS resolved
+                WHERE {HeadBranchAtCommit} IS NULL
+            ) AS state
+            {VersionOfState}
+            """;
+
+        /// <summary>
+        /// The SQL of the versions in effect at the commit <c>@commit_id</c> of the identities <c>@data_ids</c>, from the history of the commit alone.
+        /// </summary>
+        /// <remarks>
+        /// A commit reads its previous state this way once it has written to the head graph, which still names the previous head commit.
+        /// </remarks>
+        protected const string IdentitiesInHistoryAtCommit = $"""
+            sysml2.commit AS state_commit
+            CROSS JOIN LATERAL unnest(@data_ids) AS requested(identity_id)
+            CROSS JOIN LATERAL sysml2.resolve_element_at_commit(state_commit.project_id, state_commit.id, requested.identity_id) AS state
+            {VersionOfState}
+            """;
+
+        /// <summary>
+        /// The SQL of the versions of the kinds <c>@class_kinds</c> in the head graph of the branch <c>@head_branch_id</c>, found from the versions of
+        /// those kinds the project ever wrote, aliased <c>head_branch</c>, <c>state</c> and <c>data_version</c>.
+        /// </summary>
+        protected const string HeadDataOfKinds = """
+            sysml2.branch AS head_branch
+            JOIN sysml2.element_version AS data_version
+                ON data_version.project_id = head_branch.project_id AND data_version.class_kind = ANY(@class_kinds) AND head_branch.deleted IS NULL
+            JOIN fabric.head_element AS state
+                ON state.branch_id = head_branch.id AND state.identity_id = data_version.identity_id AND state.version_id = data_version.version_id
+            """;
+
+        /// <summary>
+        /// The SQL of the versions of the identities <c>@data_ids</c> in the head graph of the branch <c>@head_branch_id</c>, aliased <c>state</c> and
+        /// <c>data_version</c>.
+        /// </summary>
+        protected const string HeadIdentities = """
+            fabric.head_element AS state
+            JOIN sysml2.branch AS head_branch ON head_branch.id = state.branch_id AND head_branch.deleted IS NULL
+            CROSS JOIN LATERAL (
+                SELECT version_row.* FROM sysml2.element_version AS version_row
+                WHERE version_row.project_id = state.project_id AND version_row.version_id = state.version_id
+                LIMIT 1
+            ) AS data_version
+            """;
+
+        /// <summary>
+        /// The key on which <see cref="StateAtCommit"/> and <see cref="HeadStateAtCommit"/> page, which the head graph serves from its primary key.
+        /// </summary>
+        protected const string StateKeyColumn = "state.identity_id";
+
+        /// <summary>
+        /// The key on which a query over versions alone pages.
+        /// </summary>
+        protected const string VersionKeyColumn = "data_version.identity_id";
 
         /// <summary>
         /// The query that tells whether a commit exists.
         /// </summary>
         private const string CommitExistsSql = "SELECT EXISTS (SELECT 1 FROM sysml2.commit WHERE id = @commit_id)";
+
+        /// <summary>
+        /// The query that reads the live branch whose head graph holds the state at the commit <c>@commit_id</c>.
+        /// </summary>
+        private const string HeadBranchSql = $"SELECT {HeadBranchAtCommit}";
 
         /// <summary>
         /// Initializes a new instance of the <see cref="VersionedDataRepositoryBase"/> class.
@@ -114,6 +247,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         );
 
         /// <summary>
+        /// Reads the live branch whose head graph holds the state at a commit.
+        /// </summary>
+        /// <param name="transaction">The <see cref="ISqlTransaction"/> the read takes part in.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifier of the branch, <c>null</c> when the state is read from the fold, or the errors the store raised.</returns>
+        protected static async Task<ErrorOr<Guid?>> ReadHeadBranchAsync(ISqlTransaction transaction, Guid commitId, CancellationToken cancellationToken)
+        {
+            var branch = await transaction.ExecuteReaderAsync(HeadBranchSql, [CreateCommitParameter(commitId)], reader => reader.IsDBNull(0) ? (Guid?)null : reader.GetGuid(0),
+                cancellationToken);
+
+            return branch.IsError ? branch.Errors : branch.Value[0];
+        }
+
+        /// <summary>
         /// Verifies that commits exist, which a query that reads nothing at them cannot tell.
         /// </summary>
         /// <param name="transaction">The <see cref="ISqlTransaction"/> the operation takes part in.</param>
@@ -145,13 +293,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         /// </summary>
         /// <param name="transaction">The <see cref="ISqlTransaction"/> the operation takes part in.</param>
         /// <param name="from">The SQL of the tables, which selects <see cref="StoredColumns"/>.</param>
+        /// <param name="keyColumn">The column of the identity the page is keyed and ordered on.</param>
         /// <param name="condition">The SQL condition that keeps the versions.</param>
         /// <param name="parameters">The parameters the tables and the condition refer to.</param>
         /// <param name="commitIds">The identifiers of the commits the versions are read at, verified to exist when the page is empty.</param>
         /// <param name="queryParameters">The paging parameters applied to the result.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The page of versions, <see cref="ErrorType.NotFound"/> when a commit does not exist, or the errors the store raised.</returns>
-        protected async Task<ErrorOr<PagedResult<DataVersion>>> ReadVersionPageAsync(ISqlTransaction transaction, string from, string condition,
+        protected async Task<ErrorOr<PagedResult<DataVersion>>> ReadVersionPageAsync(ISqlTransaction transaction, string from, string keyColumn, string condition,
             List<NpgsqlParameter> parameters, IReadOnlyList<Guid> commitIds, QueryParameters queryParameters, CancellationToken cancellationToken)
         {
             var page = KeysetPage.From(queryParameters);
@@ -161,13 +310,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
                 return page.Errors;
             }
 
-            var bounds = page.Value.Condition(KeysetPage.NoTimestamp, "data_version.identity_id", parameters);
+            var bounds = page.Value.Condition(KeysetPage.NoTimestamp, keyColumn, parameters);
 
             var sql = $"""
                 SELECT {StoredColumns}
                 FROM {from}
                 WHERE {condition} AND {bounds}
-                {page.Value.OrderAndLimit(KeysetPage.NoTimestamp, "data_version.identity_id")}
+                {page.Value.OrderAndLimit(KeysetPage.NoTimestamp, keyColumn)}
                 """;
 
             var versions = await this.ReadVersionsAsync(transaction, sql, parameters, cancellationToken);
