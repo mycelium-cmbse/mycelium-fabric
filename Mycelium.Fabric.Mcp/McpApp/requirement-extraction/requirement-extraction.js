@@ -925,14 +925,15 @@ async function showImport(result, choices) {
 }
 
 /**
- * Gives a message to the assistant: in the chat box when the host allows it, otherwise as context of the conversation.
+ * Sends a message to the conversation (some hosts put it in the chat box first), or gives it to the assistant as context
+ * when the host refuses it.
  * @param {string} text The message.
  * @returns {Promise<string>} What the user does next.
  */
 async function tellAssistant(text) {
     const content = [{ type: "text", text }];
     const result = await request("ui/message", { role: "user", content }).catch(() => ({ isError: true }));
-    if (!result?.isError) return "The message is in the chat box: check it and press Enter.";
+    if (!result?.isError) return "Sent to the assistant. If the message waits in the chat box, press Enter.";
     return request("ui/update-model-context", { content })
         .then(() => "Sent to the assistant: type \"go\" in the chat.")
         .catch(() => "The host refused the message: tell the assistant what you have imported.");

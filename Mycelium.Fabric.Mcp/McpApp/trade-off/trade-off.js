@@ -1343,8 +1343,8 @@ function describeSettings(state) {
 }
 
 /**
- * Sends the message of an option to the conversation: put in the chat box when the host allows it, otherwise given to the
- * assistant as context; the button is disabled once sent.
+ * Sends the message of an option to the conversation (some hosts put it in the chat box first), or gives it to the
+ * assistant as context when the host refuses it; the button is disabled once sent.
  * @param {object} option The option.
  * @param {HTMLButtonElement} button The button of the option.
  * @param {HTMLElement} note Where to tell the user what to do next.
@@ -1355,7 +1355,7 @@ async function sendChoice(option, button, note) {
     try {
         const result = await request("ui/message", { role: "user", content });
         if (result?.isError) throw new Error("ui/message refused");
-        note.textContent = "The message is in the chat box: check it and press Enter.";
+        note.textContent = "Sent to the assistant. If the message waits in the chat box, press Enter.";
     } catch {
         try {
             await request("ui/update-model-context", { content });

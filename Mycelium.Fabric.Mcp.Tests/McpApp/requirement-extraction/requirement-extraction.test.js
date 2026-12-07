@@ -839,7 +839,7 @@ describe("requirement extraction view", () => {
             await answer(page, message, {});
 
             assert.equal(summary(page), "Imported in one commit: REQ-PAY-001, REQ-PAY-002, REQ-PAY-003.");
-            assert.equal(page.document.getElementById("note").textContent, "The message is in the chat box: check it and press Enter.");
+            assert.equal(page.document.getElementById("note").textContent, "Sent to the assistant. If the message waits in the chat box, press Enter.");
             assert.equal(page.document.getElementById("import").hidden, true);
             assert.equal(page.document.getElementById("export").hidden, true);
             assert.equal(page.document.getElementById("all").hidden, true);
