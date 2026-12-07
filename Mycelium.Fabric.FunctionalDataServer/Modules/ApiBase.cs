@@ -108,5 +108,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
             return context.Response.NegotiateErrorAsync(StatusCodes.Status400BadRequest, $"{operationId}: {detail}");
         }
+
+        /// <summary>
+        /// Writes the <c>401</c> response for a request that carries no valid bearer token.
+        /// </summary>
+        /// <param name="context">The <see cref="HttpContext" /> of the request.</param>
+        /// <param name="operationId">The operation id of the route.</param>
+        /// <returns>A <see cref="Task" /> that completes once the response is written.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        protected static Task Unauthenticated(HttpContext context, string operationId)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            return context.Response.NegotiateErrorAsync(StatusCodes.Status401Unauthorized, $"{operationId}: the request is not authenticated.");
+        }
     }
 }

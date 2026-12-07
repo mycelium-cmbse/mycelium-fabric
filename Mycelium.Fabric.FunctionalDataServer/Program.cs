@@ -111,7 +111,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
         /// <returns>
         /// <see langword="null"/> when the data source resolves; otherwise the captured rejection, to be rethrown unchanged once the host is disposed.
         /// </returns>
-        private static ExceptionDispatchInfo ResolveDataSource(IHost host)
+        private static ExceptionDispatchInfo ResolveDataSource(WebApplication host)
         {
             using var scope = host.Services.CreateScope();
 

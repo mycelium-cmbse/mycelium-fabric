@@ -60,7 +60,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
             };
         }
 
-        private static async Task<JsonElement> WrittenAsync(HttpContext context)
+        private static async Task<JsonElement> WrittenAsync(DefaultHttpContext context)
         {
             context.Response.Body.Seek(0, SeekOrigin.Begin);
 

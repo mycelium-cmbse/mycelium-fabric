@@ -11,6 +11,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 {
     using System.Threading.Tasks;
 
+    using Microsoft.AspNetCore.Authentication;
+    using Microsoft.AspNetCore.Authentication.JwtBearer;
     using Microsoft.AspNetCore.Http;
     using Microsoft.AspNetCore.Mvc;
     using Microsoft.Extensions.Logging;
@@ -48,15 +50,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
         /// <returns>A <see cref="Task"/> that completes once the response has been written.</returns>
         /// <remarks>
-        /// Both headers are required by the interface control document, so a request missing either is answered <c>400</c>. Not yet implemented
-        /// otherwise — answers <c>500</c> with an interface control document <c>Error</c> payload.
+        /// Both headers are required by the interface control document, so a request missing either is answered <c>400</c>. The bearer token the
+        /// nginx subrequest forwards is then validated against the <c>bearerAuth</c> JWT scheme the interface control document declares, and a request
+        /// without a valid token is answered <c>401</c>. Authorizing the action (<c>403</c>) and stamping the resolved account onto the request are not
+        /// yet implemented — an authenticated request is answered <c>500</c> with an interface control document <c>Error</c> payload.
         /// </remarks>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
-        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(typeof(Error), StatusCodes.Status401Unauthorized)]
         [ProducesResponseType(StatusCodes.Status403Forbidden)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
-        private static Task CheckAccess(HttpContext context, [FromHeader(Name = OriginalUriHeader)] string originalUri, [FromHeader(Name = OriginalMethodHeader)] string originalMethod, ILogger<AuthApi> logger)
+        private static async Task CheckAccess(HttpContext context, [FromHeader(Name = OriginalUriHeader)] string originalUri, [FromHeader(Name = OriginalMethodHeader)] string originalMethod, ILogger<AuthApi> logger)
         {
             const string operationId = "checkAccess";
 
@@ -67,10 +71,21 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
             if (string.IsNullOrWhiteSpace(originalUri) || string.IsNullOrWhiteSpace(originalMethod))
             {
-                return Invalid(context, operationId, $"the {OriginalUriHeader} and {OriginalMethodHeader} headers are required.");
+                await Invalid(context, operationId, $"the {OriginalUriHeader} and {OriginalMethodHeader} headers are required.");
+
+                return;
             }
 
-            return NotYetImplemented(context, operationId);
+            var authentication = await context.AuthenticateAsync(JwtBearerDefaults.AuthenticationScheme);
+
+            if (!authentication.Succeeded)
+            {
+                await Unauthenticated(context, operationId);
+
+                return;
+            }
+
+            await NotYetImplemented(context, operationId);
         }
     }
 }

@@ -14,8 +14,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
     using Carter;
 
+    using Microsoft.AspNetCore.Authentication;
+    using Microsoft.AspNetCore.Authentication.JwtBearer;
     using Microsoft.AspNetCore.Diagnostics;
     using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.FunctionalDataServer.Http;
     using Mycelium.Fabric.FunctionalDataServer.Modules;
@@ -37,6 +40,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
             var moduleTypes = typeof(ApiBase).Assembly.GetTypes().Where(type => typeof(ICarterModule).IsAssignableFrom(type) && !type.IsAbstract).ToList();
 
+            using var serviceProvider = services.BuildServiceProvider();
+
+            var authentication = serviceProvider.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
+
             using (Assert.EnterMultipleScope())
             {
                 // Carter's own negotiator is replaced, so a single negotiator writes every payload.
@@ -45,6 +52,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
                 Assert.That(services.Count(descriptor => descriptor.ServiceType == typeof(IExceptionHandler) && descriptor.ImplementationType == typeof(NegotiatedExceptionHandler)),
                     Is.EqualTo(1));
+
+                // The bearerAuth scheme of the interface control document is the default, and the only one.
+                Assert.That(authentication.DefaultScheme, Is.EqualTo(JwtBearerDefaults.AuthenticationScheme));
+                Assert.That(authentication.Schemes.Select(scheme => scheme.HandlerType), Is.EqualTo([typeof(JwtBearerHandler)]));
 
                 Assert.That(moduleTypes, Has.Count.EqualTo(7));
                 Assert.That(moduleTypes, Is.SubsetOf(services.Where(descriptor => descriptor.ServiceType == typeof(ICarterModule)).Select(descriptor => descriptor.ImplementationType)));

@@ -20,6 +20,7 @@
     <ItemGroup>
         <PackageReference Include="Carter" />
         <PackageReference Include="ErrorOr" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Mycelium.SDK" />
         <PackageReference Include="Mycelium.SDK.Dal" />
