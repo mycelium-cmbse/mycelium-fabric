@@ -242,6 +242,23 @@ $$;
 -- 4. Branch heads: one partition per branch
 ------------------------------------------------------------------------------------------------
 
+-- The names of the two partitions that hold the head of a branch.
+CREATE OR REPLACE FUNCTION fabric.head_element_partition(p_branch_id uuid)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT 'head_element_' || replace(p_branch_id::text, '-', '');
+$$;
+
+CREATE OR REPLACE FUNCTION fabric.head_reference_partition(p_branch_id uuid)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT 'head_reference_' || replace(p_branch_id::text, '-', '');
+$$;
+
 -- A branch head is created in two steps around standalone tables, so that its rows are loaded, and
 -- rewound when needed, before any key, index or trigger exists: fabric.stage_branch_head creates
 -- and fills the tables, fabric.attach_branch_head builds keys and indexes set-wise, then attaches.
@@ -255,29 +272,28 @@ RETURNS uuid
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
-    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+    v_elements text := fabric.head_element_partition(p_branch_id);
+    v_references text := fabric.head_reference_partition(p_branch_id);
     v_head uuid;
 BEGIN
     EXECUTE format('CREATE TABLE fabric.%I (LIKE fabric.head_element INCLUDING DEFAULTS INCLUDING CONSTRAINTS)', v_elements);
     EXECUTE format('CREATE TABLE fabric.%I (LIKE fabric.head_reference INCLUDING DEFAULTS INCLUDING CONSTRAINTS)', v_references);
 
     IF p_from_branch_id IS NOT NULL THEN
-        EXECUTE format('
-            WITH source AS (
-                SELECT branch.head_commit_id FROM sysml2.branch AS branch
-                WHERE branch.id = $2 AND branch.deleted IS NULL
-                    AND EXISTS (SELECT 1 FROM fabric.head_element AS held WHERE held.branch_id = $2)
-            ), copied_elements AS (
-                INSERT INTO fabric.%I
-                SELECT $1, identity_id, project_id, version_id, owner_id, is_relationship
-                FROM fabric.head_element WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)
-            ), copied_references AS (
-                INSERT INTO fabric.%I
-                SELECT $1, source_id, property, ordinal, target_id, is_relationship_end
-                FROM fabric.head_reference WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)
-            )
-            SELECT head_commit_id FROM source', v_elements, v_references) INTO v_head USING p_branch_id, p_from_branch_id;
+        EXECUTE format(
+            'WITH source AS ('
+            || 'SELECT branch.head_commit_id FROM sysml2.branch AS branch '
+            || 'WHERE branch.id = $2 AND branch.deleted IS NULL '
+            || 'AND EXISTS (SELECT 1 FROM fabric.head_element AS held WHERE held.branch_id = $2)'
+            || '), copied_elements AS ('
+            || 'INSERT INTO fabric.%I '
+            || 'SELECT $1, identity_id, project_id, version_id, owner_id, is_relationship '
+            || 'FROM fabric.head_element WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)'
+            || '), copied_references AS ('
+            || 'INSERT INTO fabric.%I '
+            || 'SELECT $1, source_id, property, ordinal, target_id, is_relationship_end '
+            || 'FROM fabric.head_reference WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)'
+            || ') SELECT head_commit_id FROM source', v_elements, v_references) INTO v_head USING p_branch_id, p_from_branch_id;
     END IF;
 
     RETURN v_head;
@@ -298,30 +314,30 @@ RETURNS void
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
-    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+    v_elements text := fabric.head_element_partition(p_branch_id);
+    v_references text := fabric.head_reference_partition(p_branch_id);
 BEGIN
     EXECUTE format('DELETE FROM fabric.%I WHERE identity_id = ANY ($1)', v_elements) USING p_changed_ids;
     EXECUTE format('DELETE FROM fabric.%I WHERE source_id = ANY ($1) OR (target_id = ANY ($1) AND target_id <> ALL ($2))', v_references)
         USING p_changed_ids, p_identity_ids;
 
-    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_relationship)
-                    SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_relationship
-                    FROM unnest($3, $4, $5, $6) AS element (identity_id, version_id, owner_id, is_relationship)', v_elements)
+    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_relationship) '
+                   || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_relationship '
+                   || 'FROM unnest($3, $4, $5, $6) AS element (identity_id, version_id, owner_id, is_relationship)', v_elements)
         USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_relationships;
 
-    EXECUTE format('INSERT INTO fabric.%I (branch_id, source_id, property, ordinal, target_id, is_relationship_end)
-                    SELECT $1, reference.source_id, reference.property, reference.ordinal, reference.target_id, reference.is_end
-                    FROM unnest($3, $4, $5, $6, $7) AS reference (source_id, property, ordinal, target_id, is_end)
-                    JOIN sysml2.data_identity AS target ON target.id = reference.target_id AND target.project_id = $2', v_references)
+    EXECUTE format('INSERT INTO fabric.%I (branch_id, source_id, property, ordinal, target_id, is_relationship_end) '
+                   || 'SELECT $1, reference.source_id, reference.property, reference.ordinal, reference.target_id, reference.is_end '
+                   || 'FROM unnest($3, $4, $5, $6, $7) AS reference (source_id, property, ordinal, target_id, is_end) '
+                   || 'JOIN sysml2.data_identity AS target ON target.id = reference.target_id AND target.project_id = $2', v_references)
         USING p_branch_id, p_project_id, p_source_ids, p_properties, p_ordinals, p_target_ids, p_is_ends;
 
-    EXECUTE format('UPDATE fabric.%I AS element SET owner_id = NULL
-                    WHERE element.owner_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fabric.%I AS owner WHERE owner.identity_id = element.owner_id)',
+    EXECUTE format('UPDATE fabric.%I AS element SET owner_id = NULL '
+                   || 'WHERE element.owner_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fabric.%I AS owner WHERE owner.identity_id = element.owner_id)',
                    v_elements, v_elements);
-    EXECUTE format('DELETE FROM fabric.%I AS reference
-                    WHERE NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = reference.target_id)
-                       OR NOT EXISTS (SELECT 1 FROM fabric.%I AS source WHERE source.identity_id = reference.source_id)',
+    EXECUTE format('DELETE FROM fabric.%I AS reference '
+                   || 'WHERE NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = reference.target_id) '
+                   || 'OR NOT EXISTS (SELECT 1 FROM fabric.%I AS source WHERE source.identity_id = reference.source_id)',
                    v_references, v_elements, v_elements);
 END;
 $$;
@@ -340,8 +356,9 @@ RETURNS void
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
-    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+    v_elements text := fabric.head_element_partition(p_branch_id);
+    v_references text := fabric.head_reference_partition(p_branch_id);
+    v_cascade text := 'ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED';
 BEGIN
     LOCK TABLE ONLY fabric.head_element, ONLY fabric.head_reference IN SHARE UPDATE EXCLUSIVE MODE;
 
@@ -351,20 +368,20 @@ BEGIN
     EXECUTE format('CREATE INDEX ON fabric.%I (branch_id, target_id)', v_references);
     EXECUTE format('ALTER TABLE fabric.%I ADD CHECK (branch_id = %L)', v_elements, p_branch_id);
     EXECUTE format('ALTER TABLE fabric.%I ADD CHECK (branch_id = %L)', v_references, p_branch_id);
-    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, owner_id) REFERENCES fabric.%I (branch_id, identity_id)
-                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_elements, v_elements);
-    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, source_id) REFERENCES fabric.%I (branch_id, identity_id)
-                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_references, v_elements);
-    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, target_id) REFERENCES fabric.%I (branch_id, identity_id)
-                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED', v_references, v_elements);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, owner_id) REFERENCES fabric.%I (branch_id, identity_id) %s',
+                   v_elements, v_elements, v_cascade);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, source_id) REFERENCES fabric.%I (branch_id, identity_id) %s',
+                   v_references, v_elements, v_cascade);
+    EXECUTE format('ALTER TABLE fabric.%I ADD FOREIGN KEY (branch_id, target_id) REFERENCES fabric.%I (branch_id, identity_id) %s',
+                   v_references, v_elements, v_cascade);
 
     EXECUTE format('ALTER TABLE fabric.head_element ATTACH PARTITION fabric.%I FOR VALUES IN (%L)', v_elements, p_branch_id);
     EXECUTE format('ALTER TABLE fabric.head_reference ATTACH PARTITION fabric.%I FOR VALUES IN (%L)', v_references, p_branch_id);
 
-    EXECUTE format('CREATE TRIGGER trg_head_element_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone
-                    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_element_deletion()', v_elements);
-    EXECUTE format('CREATE TRIGGER trg_head_reference_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone
-                    FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_reference_deletion()', v_references);
+    EXECUTE format('CREATE TRIGGER trg_head_element_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone '
+                   || 'FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_element_deletion()', v_elements);
+    EXECUTE format('CREATE TRIGGER trg_head_reference_deletion AFTER DELETE ON fabric.%I REFERENCING OLD TABLE AS gone '
+                   || 'FOR EACH STATEMENT EXECUTE FUNCTION fabric.capture_reference_deletion()', v_references);
 END;
 $$;
 
@@ -389,8 +406,8 @@ RETURNS void
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_elements text := format('head_element_%s', replace(p_branch_id::text, '-', ''));
-    v_references text := format('head_reference_%s', replace(p_branch_id::text, '-', ''));
+    v_elements text := fabric.head_element_partition(p_branch_id);
+    v_references text := fabric.head_reference_partition(p_branch_id);
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_catalog.pg_inherits WHERE inhrelid = to_regclass('fabric.' || v_elements)) THEN
         RAISE EXCEPTION 'the head of branch % is attached and cannot be reset', p_branch_id USING ERRCODE = 'object_in_use';

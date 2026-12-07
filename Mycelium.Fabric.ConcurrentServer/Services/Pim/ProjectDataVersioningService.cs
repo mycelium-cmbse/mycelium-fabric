@@ -1453,9 +1453,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             var copied = staged.Value.HasValue;
 
-            if (staged.Value is { } sourceHeadId && sourceHeadId != branch.Head)
+            if (sourceId is { } source && staged.Value is { } sourceHeadId && sourceHeadId != branch.Head)
             {
-                var rewound = await this.RewindStagedHeadAsync(transaction, projectId, branch, sourceId.Value, sourceHeadId, cancellationToken);
+                var rewound = await this.RewindStagedHeadAsync(transaction, projectId, branch, source, sourceHeadId, cancellationToken);
 
                 if (rewound.IsError)
                 {
@@ -1706,7 +1706,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             foreach (var phase in Enum.GetValues<EffectPhase>())
             {
-                IReadOnlyList<DataVersion> unseen = [.. pending.Versions];
+                List<DataVersion> unseen = [.. pending.Versions];
 
                 while (unseen.Count > 0)
                 {
@@ -1920,7 +1920,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="versions">The versions, each with a payload.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>Success, or the errors that prevented the write.</returns>
-        private async Task<ErrorOr<Success>> PutToHeadAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> versions,
+        private async Task<ErrorOr<Success>> PutToHeadAsync(IDataStoreTransaction transaction, PendingChange pending, List<DataVersion> versions,
             CancellationToken cancellationToken)
         {
             if (versions.Count == 0)
@@ -2192,7 +2192,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
                 else
                 {
-                    var version = new DataVersion { Id = NewVersionId(), Identity = previous.Identity, Payload = rewritten };
+                    var version = new DataVersion { Id = NewVersionId(), Identity = new DataIdentity { Id = ownerId }, Payload = rewritten };
                     pending.Add([version]);
                     pending.CascadedIds.Add(ownerId);
                     added.Add(version);
@@ -2224,7 +2224,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             {
                 var reset = await this.HeadRepository.ResetStagedHeadAsync(transaction, branch.Id, cancellationToken);
 
-                return reset.IsError ? reset.Errors : false;
+                if (reset.IsError)
+                {
+                    return reset.Errors;
+                }
+
+                return false;
             }
 
             if (changed.IsError)
@@ -2277,10 +2282,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             List<DataVersion> restored = [];
             var dependentIds = writtenIds;
+            var round = 0;
 
-            for (var round = 0; dependentIds.Count > 0; round++)
+            while (dependentIds.Count > 0)
             {
-                if (round == MaxSettleRounds)
+                if (round++ == MaxSettleRounds)
                 {
                     throw new InvalidOperationException($"Restoring what the change on branch {pending.BranchId} depends on did not settle in {MaxSettleRounds} rounds.");
                 }

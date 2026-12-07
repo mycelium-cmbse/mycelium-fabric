@@ -748,7 +748,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return this.versioning.CreateCommitAsync(change, branchId, new Commit { OwningProject = this.projectId }, CancellationToken.None);
         }
 
-        private async Task<(Guid CreatedId, ErrorOr<Commit> Result)> CommitInOwnScopeAsync(IData created, params IData[] alongside)
+        private async Task<(Guid CreatedId, ErrorOr<Commit> Result)> CommitInOwnScopeAsync(Namespace created, params IData[] alongside)
         {
             await using var session = this.services.CreateAsyncScope();
             using var entered = session.ServiceProvider.GetRequiredService<IProjectScope>().Enter(this.projectId);

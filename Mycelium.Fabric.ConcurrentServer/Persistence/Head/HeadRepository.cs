@@ -94,7 +94,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <summary>
         /// Gives whether the element partition of the branch exists.
         /// </summary>
-        private const string ExistsSql = "SELECT to_regclass(format('fabric.head_element_%s', replace(@branch_id::text, '-', ''))) IS NOT NULL";
+        private const string ExistsSql = "SELECT to_regclass('fabric.' || fabric.head_element_partition(@branch_id)) IS NOT NULL";
 
         /// <summary>
         /// Creates the partitions of the branch.

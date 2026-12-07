@@ -349,7 +349,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return [.. page.Records.Select(data => (data.Id, (data as IElement)?.DeclaredName))];
         }
 
-        private static DataVersion Version(IData payload) => new() { Identity = new DataIdentity { Id = payload.Id }, Payload = payload };
+        private static DataVersion Version(Namespace payload) => new() { Identity = new DataIdentity { Id = payload.Id }, Payload = payload };
 
         private static async Task WaitUntilBlockedAsync()
         {
