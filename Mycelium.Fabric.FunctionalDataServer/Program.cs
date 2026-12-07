@@ -20,7 +20,6 @@ namespace Mycelium.Fabric.FunctionalDataServer
     using Microsoft.Extensions.Logging;
 
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
-    using Mycelium.Fabric.FunctionalDataServer.Services;
 
     using Npgsql;
 
@@ -46,9 +45,8 @@ namespace Mycelium.Fabric.FunctionalDataServer
         }
 
         /// <summary>
-        /// Builds, without starting it, the host with the data source, the awaited database initialization, the Functional Data access registrations and
-        /// the Functional Data service registrations, then resolves the data source from a scope of the built host so that a rejected connection string
-        /// is logged and stops startup.
+        /// Builds, without starting it, the host with the data source, the awaited database initialization and the Functional Data access registrations,
+        /// then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
         /// </summary>
         /// <param name="args">The command-line configuration arguments.</param>
         /// <returns>The built host.</returns>
@@ -64,7 +62,6 @@ namespace Mycelium.Fabric.FunctionalDataServer
             builder.Services.AddSingleton<IFunctionalDataInitializer, FunctionalDataInitializer>();
             builder.Services.AddHostedService<FunctionalDataInitializationService>();
             builder.Services.AddFunctionalDataAccess();
-            builder.Services.AddFunctionalDataServices();
 
             var host = builder.Build();
 
