@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Users routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Users</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control document
+    /// Binds the operations of the <c>Users</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control document
     /// describes the tag as: The mirror of a Keycloak identity, which is readable here but owned there.
     /// <para>
     /// No operation is implemented yet: each handler logs its invocation and answers <c>500</c> until the Functional Data services behind it exist.
@@ -31,7 +31,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class UsersApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/users</c>: <c>getUsers</c>, “Get users” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/users</c>: <c>getUsers</c>, “Get users” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -54,7 +54,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>POST /mycelium/users</c>: <c>createUser</c>, “Create user” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>POST /mycelium/users</c>: <c>createUser</c>, “Create user” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -81,7 +81,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>GET /mycelium/users/{userId}</c>: <c>getUser</c>, “Get user” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/users/{userId}</c>: <c>getUser</c>, “Get user” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="userId">The identifier of the user.</param>
@@ -106,7 +106,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>DELETE /mycelium/users/{userId}</c>: <c>deleteUser</c>, “Delete user” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>DELETE /mycelium/users/{userId}</c>: <c>deleteUser</c>, “Delete user” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="userId">The identifier of the user.</param>
@@ -135,7 +135,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>PATCH /mycelium/users/{userId}</c>: <c>updateUser</c>, “Update user” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>PATCH /mycelium/users/{userId}</c>: <c>updateUser</c>, “Update user” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="userId">The identifier of the user.</param>
@@ -165,7 +165,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/users/{userId}/projects</c>: <c>getUserProjects</c>, “Get user projects” (Mycelium Functional Data Service ICD
-        /// 0.4.1).
+        /// 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="userId">The identifier of the user.</param>

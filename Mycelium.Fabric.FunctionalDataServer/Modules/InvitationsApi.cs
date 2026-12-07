@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Invitations routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Invitations</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control
+    /// Binds the operations of the <c>Invitations</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control
     /// document describes the tag as: Invitations to join an organization or a project, visible only to their sender, their invitee and the
     /// administrators of the organization or project they target.
     /// <para>
@@ -32,7 +32,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class InvitationsApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/invitations</c>: <c>getInvitations</c>, “Get invitations” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/invitations</c>: <c>getInvitations</c>, “Get invitations” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -60,7 +60,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/invitations/{invitationId}</c>: <c>revokeInvitation</c>, “Revoke invitation” (Mycelium Functional Data Service
-        /// ICD 0.4.1).
+        /// ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="invitationId">The identifier of the invitation.</param>
@@ -91,7 +91,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/invitations/{invitationId}/accept</c>: <c>acceptInvitation</c>, “Accept invitation” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="invitationId">The identifier of the invitation.</param>
@@ -122,7 +122,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/invitations/{invitationId}/decline</c>: <c>declineInvitation</c>, “Decline invitation” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="invitationId">The identifier of the invitation.</param>

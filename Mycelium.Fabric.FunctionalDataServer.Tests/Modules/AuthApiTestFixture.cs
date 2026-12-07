@@ -63,48 +63,47 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             }
         }
 
-        private static Dictionary<string, string> Authorized(Dictionary<string, string> headers, string token)
+        private static Dictionary<string, string> Authorized(string token)
         {
-            return new Dictionary<string, string>(headers) { ["Authorization"] = $"Bearer {token}" };
+            return new Dictionary<string, string>(CheckedRequest) { ["Authorization"] = $"Bearer {token}" };
         }
 
         [Test]
         public async Task VerifyCheckAccess()
         {
-            var validToken = FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1));
-
-            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/internal/auth", Authorized(CheckedRequest, validToken));
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/internal/auth", CheckedRequest);
 
             invocation.AssertNotYetImplemented("checkAccess");
 
             EndpointInvocation.VerifyInformationLogged(this.logger, "checkAccess");
 
-            // A request without a valid bearer token is not authenticated: absent, expired, signed by an untrusted key, or not a token at all.
+            // The fallback authorization policy rejects a request without a valid bearer token before the handler runs: absent, expired, signed by an
+            // untrusted key, or not a token at all.
             Dictionary<string, string>[] unauthenticatedRequests =
             [
                 CheckedRequest,
-                Authorized(CheckedRequest, FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(-1))),
-                Authorized(CheckedRequest, FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1), new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)))),
-                Authorized(CheckedRequest, "not-a-token")
+                Authorized(FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(-1))),
+                Authorized(FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1), new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)))),
+                Authorized("not-a-token")
             ];
 
             foreach (var unauthenticatedRequest in unauthenticatedRequests)
             {
                 this.logger.Collector.Clear();
 
-                invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/internal/auth", unauthenticatedRequest);
+                invocation = await EndpointInvocation.SendAsync(EndpointHost.AnonymousClient, HttpMethod.Get, "/internal/auth", unauthenticatedRequest);
 
-                invocation.AssertError(StatusCodes.Status401Unauthorized, "checkAccess: ");
+                invocation.AssertError(StatusCodes.Status401Unauthorized, "Unauthorized: GET /internal/auth");
 
-                EndpointInvocation.VerifyInformationLogged(this.logger, "checkAccess");
+                Assert.That(this.logger.Collector.Count, Is.Zero);
             }
 
-            // Both headers are required, so a request missing either is rejected even when it is authenticated.
+            // Both headers are required, so a request missing either is rejected.
             foreach (var header in CheckedRequest.Keys)
             {
                 this.logger.Collector.Clear();
 
-                var headers = Authorized(CheckedRequest.Where(entry => entry.Key != header).ToDictionary(), validToken);
+                var headers = CheckedRequest.Where(entry => entry.Key != header).ToDictionary();
 
                 invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, "/internal/auth", headers);
 

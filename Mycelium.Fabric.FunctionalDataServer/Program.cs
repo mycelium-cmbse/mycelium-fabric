@@ -53,7 +53,9 @@ namespace Mycelium.Fabric.FunctionalDataServer
         /// <summary>
         /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access registrations and
         /// the HTTP surface, then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
-        /// Once the data source resolves, the request pipeline is configured: negotiated error answers, routing and the Carter modules.
+        /// Once the data source resolves, the request pipeline is configured: negotiated error answers, routing, authentication and authorization, and
+        /// the Carter modules. A request the authorization policy rejects is answered without a body, which the status code pages fill with the
+        /// interface control document <c>Error</c> model.
         /// </summary>
         /// <param name="args">The command-line configuration arguments.</param>
         /// <returns>The built host.</returns>
@@ -86,6 +88,8 @@ namespace Mycelium.Fabric.FunctionalDataServer
             host.UseExceptionHandler(_ => { });
             host.UseStatusCodePages(NegotiateStatusCodeAsync);
             host.UseRouting();
+            host.UseAuthentication();
+            host.UseAuthorization();
             host.MapCarter();
 
             return host;

@@ -13,6 +13,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using System.Collections.Generic;
     using System.Linq;
     using System.Net.Http;
+    using System.Net.Http.Headers;
 
     using Carter;
 
@@ -37,7 +38,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private static WebApplicationFactory<ApiBase> application;
 
+        /// <summary>
+        /// Gets the client every module test sends through, carrying a valid bearer token so that requests pass the fallback authorization policy.
+        /// </summary>
         internal static HttpClient Client { get; private set; }
+
+        /// <summary>
+        /// Gets a client carrying no bearer token of its own, for the requests the fallback authorization policy rejects.
+        /// </summary>
+        internal static HttpClient AnonymousClient { get; private set; }
 
         internal static IReadOnlyCollection<Type> Modules => Loggers.Keys;
 
@@ -60,12 +69,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             application = new FunctionalDataApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterLoggers));
 
             Client = application.CreateClient();
+            Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1)));
+
+            AnonymousClient = application.CreateClient();
         }
 
         [OneTimeTearDown]
         public void Stop()
         {
             Client.Dispose();
+            AnonymousClient.Dispose();
             application.Dispose();
         }
 

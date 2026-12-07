@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Organizations routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Organizations</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control
+    /// Binds the operations of the <c>Organizations</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control
     /// document describes the tag as: The organization tree and its membership, including user creation since a user cannot exist outside an
     /// organization.
     /// <para>
@@ -32,7 +32,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class OrganizationsApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/organizations</c>: <c>getOrganizations</c>, “Get organizations” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/organizations</c>: <c>getOrganizations</c>, “Get organizations” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -56,7 +56,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/organizations</c>: <c>createOrganization</c>, “Create organization” (Mycelium Functional Data Service ICD
-        /// 0.4.1).
+        /// 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -84,7 +84,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/organizations/{organizationId}</c>: <c>getOrganization</c>, “Get organization” (Mycelium Functional Data Service
-        /// ICD 0.4.1).
+        /// ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -110,7 +110,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/organizations/{organizationId}</c>: <c>deleteOrganization</c>, “Delete organization” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -139,7 +139,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/organizations/{organizationId}</c>: <c>updateOrganization</c>, “Update organization” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -165,7 +165,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/organizations/{organizationId}/invitations</c>: <c>getOrganizationInvitations</c>, “Get organization invitations”
-        /// (Mycelium Functional Data Service ICD 0.4.1).
+        /// (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -195,7 +195,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/organizations/{organizationId}/invitations</c>: <c>createOrganizationInvitation</c>, “Create organization
-        /// invitation” (Mycelium Functional Data Service ICD 0.4.1).
+        /// invitation” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -227,7 +227,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/organizations/{organizationId}/members</c>: <c>getOrganizationMembers</c>, “Get organization members” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -253,7 +253,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/organizations/{organizationId}/members</c>: <c>addOrganizationMember</c>, “Add organization member” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -283,7 +283,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/organizations/{organizationId}/members/{memberId}</c>: <c>removeOrganizationMember</c>, “Remove organization
-        /// member” (Mycelium Functional Data Service ICD 0.4.1).
+        /// member” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -315,7 +315,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/organizations/{organizationId}/members/{memberId}</c>: <c>updateOrganizationMember</c>, “Update organization
-        /// member” (Mycelium Functional Data Service ICD 0.4.1).
+        /// member” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -346,7 +346,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/organizations/{organizationId}/policy</c>: <c>getOrganizationPolicy</c>, “Get organization policy” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>
@@ -372,7 +372,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/organizations/{organizationId}/policy</c>: <c>updateOrganizationPolicy</c>, “Update organization policy”
-        /// (Mycelium Functional Data Service ICD 0.4.1).
+        /// (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="organizationId">The identifier of the organization.</param>

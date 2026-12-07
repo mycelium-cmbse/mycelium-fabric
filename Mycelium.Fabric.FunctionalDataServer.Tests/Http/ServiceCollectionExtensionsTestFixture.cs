@@ -16,6 +16,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
     using Microsoft.AspNetCore.Authentication;
     using Microsoft.AspNetCore.Authentication.JwtBearer;
+    using Microsoft.AspNetCore.Authorization;
+    using Microsoft.AspNetCore.Authorization.Infrastructure;
     using Microsoft.AspNetCore.Diagnostics;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Options;
@@ -44,6 +46,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
             var authentication = serviceProvider.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
 
+            var fallbackPolicy = serviceProvider.GetRequiredService<IOptions<AuthorizationOptions>>().Value.FallbackPolicy;
+
             using (Assert.EnterMultipleScope())
             {
                 // Carter's own negotiator is replaced, so a single negotiator writes every payload.
@@ -56,6 +60,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
                 // The bearerAuth scheme of the interface control document is the default, and the only one.
                 Assert.That(authentication.DefaultScheme, Is.EqualTo(JwtBearerDefaults.AuthenticationScheme));
                 Assert.That(authentication.Schemes.Select(scheme => scheme.HandlerType), Is.EqualTo([typeof(JwtBearerHandler)]));
+
+                // Every route without a policy of its own requires a user the bearer scheme authenticates.
+                Assert.That(fallbackPolicy.AuthenticationSchemes, Is.EqualTo([JwtBearerDefaults.AuthenticationScheme]));
+                Assert.That(fallbackPolicy.Requirements.Select(requirement => requirement.GetType()), Is.EqualTo([typeof(DenyAnonymousAuthorizationRequirement)]));
 
                 Assert.That(moduleTypes, Has.Count.EqualTo(7));
                 Assert.That(moduleTypes, Is.SubsetOf(services.Where(descriptor => descriptor.ServiceType == typeof(ICarterModule)).Select(descriptor => descriptor.ImplementationType)));

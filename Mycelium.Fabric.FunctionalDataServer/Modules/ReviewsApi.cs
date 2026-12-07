@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Reviews routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Reviews</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control
+    /// Binds the operations of the <c>Reviews</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control
     /// document describes the tag as: Merge proposals on a project and the comment threads they carry.
     /// <para>
     /// No operation is implemented yet: each handler logs its invocation and answers <c>500</c> until the Functional Data services behind it exist.
@@ -31,7 +31,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class ReviewsApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/projects/{projectId}/reviews</c>: <c>getReviews</c>, “Get reviews” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/projects/{projectId}/reviews</c>: <c>getReviews</c>, “Get reviews” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -57,7 +57,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/reviews</c>: <c>createReview</c>, “Create review” (Mycelium Functional Data Service ICD
-        /// 0.4.1).
+        /// 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -88,7 +88,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/reviews/{reviewId}</c>: <c>getReview</c>, “Get review” (Mycelium Functional Data Service ICD
-        /// 0.4.1).
+        /// 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -115,7 +115,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/projects/{projectId}/reviews/{reviewId}</c>: <c>deleteReview</c>, “Delete review” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -145,7 +145,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/projects/{projectId}/reviews/{reviewId}</c>: <c>updateReview</c>, “Update review” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -177,7 +177,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/reviews/{reviewId}/comments</c>: <c>getReviewComments</c>, “Get review comments” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -207,7 +207,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/reviews/{reviewId}/comments</c>: <c>addReviewComment</c>, “Add review comment” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -238,7 +238,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}</c>: <c>deleteReviewComment</c>, “Delete review
-        /// comment” (Mycelium Functional Data Service ICD 0.4.1).
+        /// comment” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -269,7 +269,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}</c>: <c>updateReviewComment</c>, “Update review
-        /// comment” (Mycelium Functional Data Service ICD 0.4.1).
+        /// comment” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -300,7 +300,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}/replies</c>: <c>getReviewCommentReplies</c>, “Get
-        /// review comment replies” (Mycelium Functional Data Service ICD 0.4.1).
+        /// review comment replies” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -328,7 +328,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}/replies</c>: <c>addReviewCommentReply</c>, “Add
-        /// review comment reply” (Mycelium Functional Data Service ICD 0.4.1).
+        /// review comment reply” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -356,7 +356,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}/replies/{replyId}</c>:
-        /// <c>deleteReviewCommentReply</c>, “Delete review comment reply” (Mycelium Functional Data Service ICD 0.4.1).
+        /// <c>deleteReviewCommentReply</c>, “Delete review comment reply” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -385,7 +385,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/projects/{projectId}/reviews/{reviewId}/comments/{commentId}/replies/{replyId}</c>:
-        /// <c>updateReviewCommentReply</c>, “Update review comment reply” (Mycelium Functional Data Service ICD 0.4.1).
+        /// <c>updateReviewCommentReply</c>, “Update review comment reply” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>

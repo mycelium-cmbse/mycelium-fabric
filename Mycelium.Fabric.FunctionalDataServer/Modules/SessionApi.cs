@@ -21,7 +21,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Session routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Session</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control
+    /// Binds the operations of the <c>Session</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control
     /// document describes the tag as: The single call a client makes when it opens a session.
     /// <para>
     /// No operation is implemented yet: each handler logs its invocation and answers <c>500</c> until the Functional Data services behind it exist.
@@ -30,7 +30,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class SessionApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/session</c>: <c>getSession</c>, “Get session” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/session</c>: <c>getSession</c>, “Get session” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>

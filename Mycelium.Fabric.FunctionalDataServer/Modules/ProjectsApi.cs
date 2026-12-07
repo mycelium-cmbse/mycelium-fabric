@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// Hand-coded request handlers for the Projects routes registered by the generated companion partial.
     /// </summary>
     /// <remarks>
-    /// Binds the operations of the <c>Projects</c> tag of the Mycelium Functional Data Service ICD 0.4.1 to their routes. The interface control
+    /// Binds the operations of the <c>Projects</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control
     /// document describes the tag as: The project and everything composed into it except reviews, which have their own module.
     /// <para>
     /// No operation is implemented yet: each handler logs its invocation and answers <c>500</c> until the Functional Data services behind it exist.
@@ -31,7 +31,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public partial class ProjectsApi : ApiBase
     {
         /// <summary>
-        /// Handles <c>GET /mycelium/projects</c>: <c>getProjects</c>, “Get projects” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/projects</c>: <c>getProjects</c>, “Get projects” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -57,7 +57,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>POST /mycelium/projects</c>: <c>createProject</c>, “Create project” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>POST /mycelium/projects</c>: <c>createProject</c>, “Create project” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="logger">The <see cref="ILogger"/> resolved from the request services.</param>
@@ -85,7 +85,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>GET /mycelium/projects/{projectId}</c>: <c>getProject</c>, “Get project” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>GET /mycelium/projects/{projectId}</c>: <c>getProject</c>, “Get project” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -110,7 +110,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>DELETE /mycelium/projects/{projectId}</c>: <c>deleteProject</c>, “Delete project” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>DELETE /mycelium/projects/{projectId}</c>: <c>deleteProject</c>, “Delete project” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -139,7 +139,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Handles <c>PATCH /mycelium/projects/{projectId}</c>: <c>updateProject</c>, “Update project” (Mycelium Functional Data Service ICD 0.4.1).
+        /// Handles <c>PATCH /mycelium/projects/{projectId}</c>: <c>updateProject</c>, “Update project” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -169,7 +169,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/branch-protection-rules</c>: <c>getBranchProtectionRules</c>, “Get branch protection rules”
-        /// (Mycelium Functional Data Service ICD 0.4.1).
+        /// (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -195,7 +195,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PUT /mycelium/projects/{projectId}/branch-protection-rules</c>: <c>replaceBranchProtectionRules</c>, “Replace branch protection
-        /// rules” (Mycelium Functional Data Service ICD 0.4.1).
+        /// rules” (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -226,7 +226,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/invitations</c>: <c>getProjectInvitations</c>, “Get project invitations” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -256,7 +256,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/invitations</c>: <c>createProjectInvitation</c>, “Create project invitation” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -287,7 +287,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/members</c>: <c>getProjectMembers</c>, “Get project members” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -313,7 +313,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/members</c>: <c>addProjectMember</c>, “Add project member” (Mycelium Functional Data
-        /// Service ICD 0.4.1).
+        /// Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -344,7 +344,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/projects/{projectId}/members/{memberId}</c>: <c>removeProjectMember</c>, “Remove project member” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -375,7 +375,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/projects/{projectId}/members/{memberId}</c>: <c>updateProjectMember</c>, “Update project member” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -408,7 +408,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>GET /mycelium/projects/{projectId}/ownerships</c>: <c>getProjectOwnerships</c>, “Get project ownerships” (Mycelium Functional
-        /// Data Service ICD 0.4.1).
+        /// Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -434,7 +434,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>POST /mycelium/projects/{projectId}/ownerships</c>: <c>createProjectOwnership</c>, “Create project ownership” (Mycelium
-        /// Functional Data Service ICD 0.4.1).
+        /// Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -460,7 +460,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>DELETE /mycelium/projects/{projectId}/ownerships/{ownershipId}</c>: <c>deleteProjectOwnership</c>, “Delete project ownership”
-        /// (Mycelium Functional Data Service ICD 0.4.1).
+        /// (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
@@ -491,7 +491,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Handles <c>PATCH /mycelium/projects/{projectId}/ownerships/{ownershipId}</c>: <c>updateProjectOwnership</c>, “Update project ownership”
-        /// (Mycelium Functional Data Service ICD 0.4.1).
+        /// (Mycelium Functional Data Service ICD 0.4.2).
         /// </summary>
         /// <param name="context">The <see cref="HttpContext"/> of the request being handled.</param>
         /// <param name="projectId">The identifier of the project.</param>
