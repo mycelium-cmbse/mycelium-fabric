@@ -21,6 +21,8 @@ namespace Mycelium.Fabric.Agent.Tests.Extensions
     [TestFixture]
     public class CallToolResultExtensionsTestFixture
     {
+        private static readonly string[] NotAReview = ["not", "a", "review"];
+
         [Test]
         public void VerifyToModelContent()
         {
@@ -63,7 +65,7 @@ namespace Mycelium.Fabric.Agent.Tests.Extensions
             var pending = Review(BatchReviewStatus.Pending);
             var applied = Review(BatchReviewStatus.Applied);
             var rejected = Review(BatchReviewStatus.Rejected);
-            var otherView = new CallToolResult { Content = [], StructuredContent = JsonSerializer.SerializeToElement(new[] { "not", "a", "review" }) };
+            var otherView = new CallToolResult { Content = [], StructuredContent = JsonSerializer.SerializeToElement(NotAReview) };
             var withoutView = new CallToolResult { Content = [new TextContentBlock { Text = "Refused" }] };
 
             // Only a batch that Fabric has refused leaves the LLM something to do after its view.
