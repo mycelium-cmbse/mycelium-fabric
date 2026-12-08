@@ -84,7 +84,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
         private static IReadOnlyList<ChatResponseUpdate> Round(params FunctionCallContent[] calls)
         {
-            return [new ChatResponseUpdate(ChatRole.Assistant, [.. calls]) { MessageId = Guid.NewGuid().ToString() }];
+            return [new ChatResponseUpdate(ChatRole.Assistant, [.. calls]) { MessageId = Guid.CreateVersion7().ToString() }];
         }
 
         private static TextContent Shown(List<string> ranTools)
