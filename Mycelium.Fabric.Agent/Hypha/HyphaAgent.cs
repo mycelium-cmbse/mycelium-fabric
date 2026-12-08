@@ -125,7 +125,8 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <param name="cancellationToken">Cancels the answer, as when the user closes the stream or sends a message at once.</param>
         /// <returns>
         /// The parts of the answer as the LLM writes them, with the calls of tools and their results; for a client that shows
-        /// the apps, the part that holds the result of a tool with an MCP App also holds its <see cref="McpAppContent"/>.
+        /// the apps, the part that holds the result of a tool with an MCP App also holds its <see cref="McpAppContent"/>, and
+        /// ends the answer (see <see cref="AppAnswerTool"/>).
         /// </returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="threadId"/> is <c>null</c> or blank.</exception>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
@@ -220,7 +221,10 @@ namespace Mycelium.Fabric.Agent.Hypha
 
                 await using var tools = await this.Toolbox.OpenAsync(appCapability, cancellationToken);
                 using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = tools.Tools });
+
+                // For a client that shows the apps, a view that shows a result ends the answer: the user goes on from the view.
+                var answerTools = appCapability is null ? tools.Tools : AppAnswerTool.ForAnswer(tools.Tools, tools.AppResourceUris);
+                var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = answerTools });
                 await using var updates = this.Agent.RunStreamingAsync(request, conversation.Session, runOptions, silence.Token).GetAsyncEnumerator(silence.Token);
 
                 while (await this.MoveNextAsync(updates, silence, answer.LastOrDefault(), runningCalls.Count > 0, cancellationToken))

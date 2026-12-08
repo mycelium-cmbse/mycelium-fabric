@@ -130,18 +130,18 @@ namespace Mycelium.Fabric.Agent.Tests.Modules
 
             var calls = application.ChatClient.SetupAnswers(
                 ChatClientMockExtensions.ToolCall("call-1", "apply_changes", new Dictionary<string, object> { ["changes"] = NewPackage("WaitingPackage") }),
-                ChatClientMockExtensions.Text("The batch waits for you."),
                 ChatClientMockExtensions.ToolCall("call-2", "apply_changes", new Dictionary<string, object> { ["changes"] = NewPackage("AppliedPackage") }),
                 ChatClientMockExtensions.Text("The batch is applied."),
                 ChatClientMockExtensions.ToolCall("call-3", "apply_changes", new Dictionary<string, object> { ["changes"] = NewPackage("AlsoAppliedPackage") }),
                 ChatClientMockExtensions.Text("This batch is applied too."));
 
-            // The client shows the apps: the batch waits, and its app holds the preview with the token that decides on it.
+            // The client shows the apps: the batch waits, and its app holds the preview with the token that decides on it. The
+            // view ends the answer: the LLM reads the result with the next message.
             using var waiting = await PostRunAsync(client, Conversation, "run-1", "Add a package.", ShowsApps);
             var waitingResult = await ReadAppResultAsync(waiting);
             var preview = waitingResult.GetProperty("structuredContent").GetProperty("preview");
             var token = preview.GetProperty("token").GetString();
-            var resultForLlm = calls[1].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Single();
+            var callsAfterTheView = calls.Count;
 
             await using var view = await application.CreateMcpClientAsync();
             var decision = await view.CallToolAsync("decide_batch", new Dictionary<string, object>
@@ -155,7 +155,7 @@ namespace Mycelium.Fabric.Agent.Tests.Modules
             {
                 Assert.That(waitingResult.GetProperty("structuredContent").GetProperty("status").GetString(), Is.EqualTo("Pending"));
                 Assert.That(waitingResult.GetProperty("content")[0].GetProperty("text").GetString(), Does.Contain("waits for the decision of the user"));
-                Assert.That(JsonSerializer.Serialize(resultForLlm.Result, AIJsonUtilities.DefaultOptions), Does.Contain("waits for the decision of the user").And.Not.Contain(token));
+                Assert.That(callsAfterTheView, Is.EqualTo(1));
                 Assert.That(decision.StructuredContent?.GetProperty("status").GetString(), Is.EqualTo("Applied"));
             }
 
@@ -164,15 +164,18 @@ namespace Mycelium.Fabric.Agent.Tests.Modules
             // app comes.
             using var applied = await PostRunAsync(client, Conversation, "run-2", "Add another package.", new { mcpApps = "yes" });
             var appliedEvents = await ReadEventsAsync(applied);
-            var resultsForLlm = calls[3].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
+            var resultForLlm = calls[1].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Single();
+            var resultsForLlm = calls[2].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
 
             using var alsoApplied = await PostRunAsync(client, Conversation, "run-3", "Add a third package.", ShowsPlainHtml);
             var alsoAppliedEvents = await ReadEventsAsync(alsoApplied);
-            var alsoResultsForLlm = calls[5].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
+            var alsoResultsForLlm = calls[4].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToList();
             var warnings = application.ApiLogger.Collector.GetSnapshot().Where(record => record.Level == LogLevel.Warning).Select(record => record.Message).ToList();
 
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(resultForLlm.CallId, Is.EqualTo("call-1"));
+                Assert.That(JsonSerializer.Serialize(resultForLlm.Result, AIJsonUtilities.DefaultOptions), Does.Contain("waits for the decision of the user").And.Not.Contain(token));
                 Assert.That(appliedEvents, Does.Contain("TOOL_CALL_RESULT").And.Not.Contain("ACTIVITY_SNAPSHOT"));
                 Assert.That(resultsForLlm[^1].Result?.ToString(), Does.Contain("\"applied\":true"));
                 Assert.That(alsoAppliedEvents, Does.Contain("TOOL_CALL_RESULT").And.Not.Contain("ACTIVITY_SNAPSHOT"));
