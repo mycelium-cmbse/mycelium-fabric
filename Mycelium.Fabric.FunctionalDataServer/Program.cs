@@ -14,11 +14,17 @@ namespace Mycelium.Fabric.FunctionalDataServer
     using System.Runtime.ExceptionServices;
     using System.Threading.Tasks;
 
+    using Carter;
+
+    using Microsoft.AspNetCore.Builder;
+    using Microsoft.AspNetCore.Diagnostics;
+    using Microsoft.AspNetCore.WebUtilities;
     using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.FunctionalDataServer.Http;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
 
     using Npgsql;
@@ -45,23 +51,27 @@ namespace Mycelium.Fabric.FunctionalDataServer
         }
 
         /// <summary>
-        /// Builds, without starting it, the host with the data source, the awaited database initialization and the Functional Data access registrations,
-        /// then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
+        /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access registrations and
+        /// the HTTP surface, then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
+        /// Once the data source resolves, the request pipeline is configured: negotiated error answers, routing, authentication and authorization, and
+        /// the Carter modules. A request the authorization policy rejects is answered without a body, which the status code pages fill with the
+        /// interface control document <c>Error</c> model.
         /// </summary>
         /// <param name="args">The command-line configuration arguments.</param>
         /// <returns>The built host.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
         /// <exception cref="InvalidOperationException">The connection string is missing, blank or malformed, or host construction fails.</exception>
-        internal static IHost CreateHost(string[] args)
+        internal static WebApplication CreateHost(string[] args)
         {
             ArgumentNullException.ThrowIfNull(args);
 
-            var builder = Host.CreateApplicationBuilder(args);
+            var builder = WebApplication.CreateBuilder(args);
 
             builder.Services.AddSingleton(serviceProvider => CreateDataSource(serviceProvider.GetRequiredService<IConfiguration>()));
             builder.Services.AddSingleton<IFunctionalDataInitializer, FunctionalDataInitializer>();
             builder.Services.AddHostedService<FunctionalDataInitializationService>();
             builder.Services.AddFunctionalDataAccess();
+            builder.Services.AddFunctionalDataHttp();
 
             var host = builder.Build();
 
@@ -69,11 +79,33 @@ namespace Mycelium.Fabric.FunctionalDataServer
 
             if (rejection != null)
             {
-                host.Dispose();
+                // The host is disposed as the rethrown rejection leaves this scope.
+                using IHost rejectedHost = host;
+
                 rejection.Throw();
             }
 
+            host.UseExceptionHandler(_ => { });
+            host.UseStatusCodePages(NegotiateStatusCodeAsync);
+            host.UseRouting();
+            host.UseAuthentication();
+            host.UseAuthorization();
+            host.MapCarter();
+
             return host;
+        }
+
+        /// <summary>
+        /// Gives a bodiless error response raised outside the handlers, such as an unmatched route, the interface control document <c>Error</c> model.
+        /// </summary>
+        /// <param name="context">The <see cref="StatusCodeContext"/> of the response.</param>
+        /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
+        private static Task NegotiateStatusCodeAsync(StatusCodeContext context)
+        {
+            var response = context.HttpContext.Response;
+            var request = context.HttpContext.Request;
+
+            return response.NegotiateErrorAsync(response.StatusCode, $"{ReasonPhrases.GetReasonPhrase(response.StatusCode)}: {request.Method} {request.Path}");
         }
 
         /// <summary>
@@ -83,7 +115,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
         /// <returns>
         /// <see langword="null"/> when the data source resolves; otherwise the captured rejection, to be rethrown unchanged once the host is disposed.
         /// </returns>
-        private static ExceptionDispatchInfo ResolveDataSource(IHost host)
+        private static ExceptionDispatchInfo ResolveDataSource(WebApplication host)
         {
             using var scope = host.Services.CreateScope();
 

@@ -1,0 +1,93 @@
+// ------------------------------------------------------------------------------------------------
+//  <copyright file="EndpointHost.cs" company="Starion Group S.A.">
+//
+//    Copyright 2026 Starion Group S.A.
+//    SPDX-License-Identifier: Apache-2.0
+//
+//  </copyright>
+//  ------------------------------------------------------------------------------------------------
+
+namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Net.Http;
+    using System.Net.Http.Headers;
+
+    using Carter;
+
+    using Microsoft.AspNetCore.Mvc.Testing;
+    using Microsoft.AspNetCore.TestHost;
+    using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Logging.Testing;
+
+    using Mycelium.Fabric.FunctionalDataServer.Modules;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
+
+    using NUnit.Framework;
+
+    [SetUpFixture]
+    [NonParallelizable]
+    public class EndpointHost
+    {
+        private static readonly Dictionary<Type, FakeLogger> Loggers = typeof(ApiBase).Assembly.GetTypes()
+            .Where(type => typeof(ICarterModule).IsAssignableFrom(type) && !type.IsAbstract)
+            .ToDictionary(type => type, type => (FakeLogger)Activator.CreateInstance(typeof(FakeLogger<>).MakeGenericType(type), new FakeLogCollector()));
+
+        private static WebApplicationFactory<ApiBase> application;
+
+        /// <summary>
+        /// Gets the client every module test sends through, carrying a valid bearer token so that requests pass the fallback authorization policy.
+        /// </summary>
+        internal static HttpClient Client { get; private set; }
+
+        /// <summary>
+        /// Gets a client carrying no bearer token of its own, for the requests the fallback authorization policy rejects.
+        /// </summary>
+        internal static HttpClient AnonymousClient { get; private set; }
+
+        internal static IReadOnlyCollection<Type> Modules => Loggers.Keys;
+
+        internal static FakeLogger<TModule> Logger<TModule>()
+        {
+            return (FakeLogger<TModule>)Loggers[typeof(TModule)];
+        }
+
+        internal static void ResetLoggers()
+        {
+            foreach (var logger in Loggers.Values)
+            {
+                logger.Collector.Clear();
+            }
+        }
+
+        [OneTimeSetUp]
+        public void Start()
+        {
+            application = new FunctionalDataApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterLoggers));
+
+            Client = application.CreateClient();
+            Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1)));
+
+            AnonymousClient = application.CreateClient();
+        }
+
+        [OneTimeTearDown]
+        public void Stop()
+        {
+            Client.Dispose();
+            AnonymousClient.Dispose();
+            application.Dispose();
+        }
+
+        private static void RegisterLoggers(IServiceCollection services)
+        {
+            foreach (var (module, logger) in Loggers)
+            {
+                services.AddSingleton(typeof(ILogger<>).MakeGenericType(module), logger);
+            }
+        }
+    }
+}

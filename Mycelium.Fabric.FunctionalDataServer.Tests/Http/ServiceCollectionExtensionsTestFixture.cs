@@ -1,0 +1,73 @@
+// ------------------------------------------------------------------------------------------------
+//  <copyright file="ServiceCollectionExtensionsTestFixture.cs" company="Starion Group S.A.">
+//
+//    Copyright 2026 Starion Group S.A.
+//    SPDX-License-Identifier: Apache-2.0
+//
+//  </copyright>
+//  ------------------------------------------------------------------------------------------------
+
+namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
+{
+    using System;
+    using System.Linq;
+
+    using Carter;
+
+    using Microsoft.AspNetCore.Authentication;
+    using Microsoft.AspNetCore.Authentication.JwtBearer;
+    using Microsoft.AspNetCore.Authorization;
+    using Microsoft.AspNetCore.Authorization.Infrastructure;
+    using Microsoft.AspNetCore.Diagnostics;
+    using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.Options;
+
+    using Mycelium.Fabric.FunctionalDataServer.Http;
+    using Mycelium.Fabric.FunctionalDataServer.Modules;
+    using Mycelium.Fabric.FunctionalDataServer.Serialization;
+
+    using NUnit.Framework;
+
+    [TestFixture]
+    public class ServiceCollectionExtensionsTestFixture
+    {
+        [Test]
+        public void VerifyAddFunctionalDataHttp()
+        {
+            Assert.That(() => ((IServiceCollection)null).AddFunctionalDataHttp(), Throws.TypeOf<ArgumentNullException>());
+
+            var services = new ServiceCollection();
+
+            Assert.That(services.AddFunctionalDataHttp(), Is.SameAs(services));
+
+            var moduleTypes = typeof(ApiBase).Assembly.GetTypes().Where(type => typeof(ICarterModule).IsAssignableFrom(type) && !type.IsAbstract).ToList();
+
+            using var serviceProvider = services.BuildServiceProvider();
+
+            var authentication = serviceProvider.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
+
+            var fallbackPolicy = serviceProvider.GetRequiredService<IOptions<AuthorizationOptions>>().Value.FallbackPolicy;
+
+            using (Assert.EnterMultipleScope())
+            {
+                // Carter's own negotiator is replaced, so a single negotiator writes every payload.
+                Assert.That(services.Where(descriptor => descriptor.ServiceType == typeof(IResponseNegotiator)).Select(descriptor => descriptor.ImplementationType),
+                    Is.EqualTo([typeof(JsonResponseNegotiator)]));
+
+                Assert.That(services.Count(descriptor => descriptor.ServiceType == typeof(IExceptionHandler) && descriptor.ImplementationType == typeof(NegotiatedExceptionHandler)),
+                    Is.EqualTo(1));
+
+                // The bearerAuth scheme of the interface control document is the default, and the only one.
+                Assert.That(authentication.DefaultScheme, Is.EqualTo(JwtBearerDefaults.AuthenticationScheme));
+                Assert.That(authentication.Schemes.Select(scheme => scheme.HandlerType), Is.EqualTo([typeof(JwtBearerHandler)]));
+
+                // Every route without a policy of its own requires a user the bearer scheme authenticates.
+                Assert.That(fallbackPolicy.AuthenticationSchemes, Is.EqualTo([JwtBearerDefaults.AuthenticationScheme]));
+                Assert.That(fallbackPolicy.Requirements.Select(requirement => requirement.GetType()), Is.EqualTo([typeof(DenyAnonymousAuthorizationRequirement)]));
+
+                Assert.That(moduleTypes, Has.Count.EqualTo(7));
+                Assert.That(moduleTypes, Is.SubsetOf(services.Where(descriptor => descriptor.ServiceType == typeof(ICarterModule)).Select(descriptor => descriptor.ImplementationType)));
+            }
+        }
+    }
+}
