@@ -19,11 +19,14 @@ namespace Mycelium.Fabric.Agent.Hypha
 
     using ModelContextProtocol.Protocol;
 
+    using Mycelium.Fabric.Agent.Extensions;
+
     /// <summary>
     /// A tool of Fabric in an answer for a client that shows the MCP Apps. There, the view of a tool is the answer: the user reads
     /// the result in the view, and the LLM does not call more tools or write about it. The answer ends after the last call of the
     /// round of calls in which a tool with an app gave its result, so that each call of that round keeps its result, as the API
     /// of the LLM demands: ending at the call of the tool with an app would leave the next calls of the round without a result.
+    /// A batch that Fabric refuses does not end the answer: the user has nothing to decide, and the LLM corrects the batch.
     /// </summary>
     public sealed class AppAnswerTool : DelegatingAIFunction
     {
@@ -82,8 +85,9 @@ namespace Mycelium.Fabric.Agent.Hypha
                 var result = await base.InvokeCoreAsync(arguments, cancellationToken);
 
                 // The McpAppTool of a tool with an app keeps the whole result for the view; a failed call has no view, and the LLM
-                // reads its error and goes on.
-                if (this.HasApp && context is not null && result is AIContent { RawRepresentation: CallToolResult { IsError: not true } })
+                // reads its error and goes on. So does a batch that Fabric refuses: its view shows the problems, which the LLM corrects.
+                if (this.HasApp && context is not null && result is AIContent { RawRepresentation: CallToolResult { IsError: not true } toolResult }
+                    && !toolResult.IsRefusedBatch())
                 {
                     this.Answer.RoundWithView = context.Iteration;
                 }

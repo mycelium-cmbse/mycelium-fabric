@@ -31,7 +31,8 @@ namespace Mycelium.Fabric.Agent.Hypha
             - When a tool refuses a call, read the reason, correct the call and try again; if you still cannot, say why.
             - apply_changes, check_requirements, propose_requirements and solve_trade_off show their result to the user in a
               view, when the client of the user shows views: your answer then ends with the call, and the user goes on from
-              the view. Call such a tool once, as the last step, when you have everything that it needs.
+              the view. Call such a tool once, as the last step, when you have everything that it needs. When apply_changes
+              refuses the batch, nothing is applied: correct the batch and send it again.
             - When a request is unclear, ask one short question.
             - Answer briefly, in Markdown, in the language of the user.
             """;

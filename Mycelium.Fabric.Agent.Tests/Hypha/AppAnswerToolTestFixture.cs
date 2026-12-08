@@ -12,22 +12,29 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
 
     using Microsoft.Extensions.AI;
 
+    using ModelContextProtocol;
     using ModelContextProtocol.Protocol;
 
     using Moq;
 
     using Mycelium.Fabric.Agent.Hypha;
     using Mycelium.Fabric.Agent.Tests.TestHelpers;
+    using Mycelium.Fabric.Mcp.Tools;
 
     [TestFixture]
     public class AppAnswerToolTestFixture
     {
-        private static readonly Dictionary<string, string> AppResourceUris = new() { ["solve_trade_off"] = "ui://fabric/trade-off" };
+        private static readonly Dictionary<string, string> AppResourceUris = new()
+        {
+            ["solve_trade_off"] = "ui://fabric/trade-off",
+            ["apply_changes"] = "ui://fabric/review-batch"
+        };
 
         [Test]
         public void VerifyForAnswer()
@@ -80,6 +87,26 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(failingCalls, Has.Count.EqualTo(2));
                 Assert.That(string.Concat(failedAnswer.Select(update => update.Text)), Is.EqualTo("The solver failed."));
             }
+
+            // A batch that Fabric refuses shows its problems in its view, and the LLM corrects it: the answer ends with the
+            // view of the corrected batch, which waits for the user.
+            var batches = new Queue<BatchReviewStatus>([BatchReviewStatus.Refused, BatchReviewStatus.Pending]);
+            var batchCalls = inner.SetupAnswers(
+                Round(new FunctionCallContent("call-5", "apply_changes")),
+                Round(new FunctionCallContent("call-6", "apply_changes")),
+                ChatClientMockExtensions.Text("Never read."));
+            var batchTools = AppAnswerTool.ForAnswer([new FakeTool("apply_changes", () => Batch(batches.Dequeue()))], AppResourceUris);
+
+            var batchAnswer = await client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Add a battery.")], new ChatOptions { Tools = batchTools }).ToListAsync();
+            var batchResults = batchAnswer.SelectMany(update => update.Contents).OfType<FunctionResultContent>().Select(result => result.CallId).ToList();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(batchResults, Is.EqualTo(["call-5", "call-6"]));
+                Assert.That(batchCalls, Has.Count.EqualTo(2));
+                Assert.That(batches, Is.Empty);
+                Assert.That(string.Concat(batchAnswer.Select(update => update.Text)), Is.Empty);
+            }
         }
 
         private static IReadOnlyList<ChatResponseUpdate> Round(params FunctionCallContent[] calls)
@@ -92,6 +119,15 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
             ranTools.Add("solve_trade_off");
 
             return new TextContent("Three combinations.") { RawRepresentation = new CallToolResult() };
+        }
+
+        private static TextContent Batch(BatchReviewStatus status)
+        {
+            var review = JsonSerializer.SerializeToElement(new BatchReview(status, "The message of the batch."), McpJsonUtilities.DefaultOptions);
+
+            var toolResult = new CallToolResult { Content = [new TextContentBlock { Text = status.ToString() }], StructuredContent = review };
+
+            return new TextContent(status.ToString()) { RawRepresentation = toolResult };
         }
 
         private static string Ran(List<string> ranTools, string toolName)
