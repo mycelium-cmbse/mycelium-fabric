@@ -477,10 +477,10 @@ let chartBox = boxOf(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
 function measureBox() {
     const chart = $("chart");
     const style = typeof getComputedStyle === "function" ? getComputedStyle(chart) : null;
-    const across = style ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) : 0;
-    const down = style ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
+    const across = style ? Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight) : 0;
+    const down = style ? Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom) : 0;
     const width = Math.floor((chart.clientWidth ?? 0) - across);
-    if (!(width > 0)) return boxOf(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
+    if (Number.isNaN(width) || width <= 0) return boxOf(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
     if (window.matchMedia?.(WIDE_LAYOUT).matches) return boxOf(Math.max(width, 280), Math.max(Math.floor(chart.clientHeight - down), 240));
     return boxOf(Math.max(width, 280), Math.max(Math.min(Math.round(width * DEFAULT_SIZE.height / DEFAULT_SIZE.width), 360), 200));
 }
