@@ -37,6 +37,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
     [TestFixture]
     public class ServiceBaseTestFixture
     {
+        private static readonly string[] ContainmentErrorCodes = ["thing.owner.missing", "thing.reference.unknown"];
+
         private readonly Guid actingUserId = Guid.NewGuid();
         private readonly Guid organizationId = Guid.NewGuid();
         private Mock<IDao<IFunctionalProject>> dao;
@@ -196,7 +198,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(containment.Errors.Select(error => error.Code), Is.EquivalentTo(new[] { "thing.owner.missing", "thing.reference.unknown" }));
+                Assert.That(containment.Errors.Select(error => error.Code), Is.EquivalentTo(ContainmentErrorCodes));
 
                 Assert.That(containment.Errors.Single(error => error.Code == "thing.reference.unknown").Description,
                     Is.EqualTo($"No Organization with identifier {unknownOwner.OwningOrganization} exists in the request or in the data store"));
