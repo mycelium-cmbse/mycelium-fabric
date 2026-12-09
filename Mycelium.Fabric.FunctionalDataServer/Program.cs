@@ -26,6 +26,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
 
     using Mycelium.Fabric.FunctionalDataServer.Http;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
+    using Mycelium.Fabric.FunctionalDataServer.Services;
 
     using Npgsql;
 
@@ -51,7 +52,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
         }
 
         /// <summary>
-        /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access registrations and
+        /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access and service registrations and
         /// the HTTP surface, then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
         /// Once the data source resolves, the request pipeline is configured: negotiated error answers, routing, authentication and authorization, and
         /// the Carter modules. A request the authorization policy rejects is answered without a body, which the status code pages fill with the
@@ -71,6 +72,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
             builder.Services.AddSingleton<IFunctionalDataInitializer, FunctionalDataInitializer>();
             builder.Services.AddHostedService<FunctionalDataInitializationService>();
             builder.Services.AddFunctionalDataAccess();
+            builder.Services.AddFunctionalDataServices();
             builder.Services.AddFunctionalDataHttp();
 
             var host = builder.Build();

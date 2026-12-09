@@ -22,12 +22,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
     /// <summary>
     /// Defines the Functional Data service operations of the objects of one concrete model class, from which every generated
-    /// <c>I&lt;ConcreteClass&gt;Service</c> derives.
+    /// <c>I&lt;ConcreteClass&gt;Service</c> derives. It extends <see cref="IThingService"/>, the steps the service runs on the objects of its class.
     /// </summary>
     /// <typeparam name="TThing">The DTO interface of the concrete model class the service is for.</typeparam>
     [SuppressMessage("Major Code Smell", "S2326:Unused type parameters should be removed",
         Justification = "TThing names the concrete class the service is for, so that each generated I<ConcreteClass>Service is a distinct contract.")]
-    public interface IBaseService<TThing> where TThing : class, IThing
+    public interface IBaseService<TThing> : IThingService where TThing : class, IThing
     {
         /// <summary>
         /// Reads the object of the concrete class that has the specified identifier, with the referenced and contained objects that

@@ -19,6 +19,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Serializer.Json;
 
+    using Npgsql;
+
     using NUnit.Framework;
 
     [TestFixture]
@@ -53,18 +55,29 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
 
             Assert.That(services.AddFunctionalDataAccess(), Is.SameAs(services));
 
+            List<Type> typeRepositoryInterfaces = [.. services.Select(descriptor => descriptor.ServiceType).Where(IsTypeRepositoryInterface)];
+
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(services.Select(descriptor => descriptor.ServiceType).Where(IsDaoInterface), Is.EquivalentTo(ExpectedDaos.Keys));
+                Assert.That(typeRepositoryInterfaces, Is.Not.Empty);
+
                 Assert.That(services.Where(descriptor => SingletonServices.Contains(descriptor.ServiceType)).Select(descriptor => descriptor.Lifetime),
                     Is.EqualTo(new[] { ServiceLifetime.Singleton, ServiceLifetime.Singleton }));
 
                 Assert.That(services.Where(descriptor => !SingletonServices.Contains(descriptor.ServiceType)).Select(descriptor => descriptor.Lifetime),
                     Is.All.EqualTo(ServiceLifetime.Scoped));
+
+                Assert.That(services.Select(descriptor => descriptor.ServiceType).Where(type => type.Name.Contains("ManagedValue") || type.Name.Contains("ActingUser")),
+                    Is.Empty);
             }
 
-            using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+            // A data source that is never connected, so that the transaction handler resolves.
+            using var dataSource = NpgsqlDataSource.Create("Host=localhost;Port=1");
 
+            services.AddSingleton(dataSource);
+
+            using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
             using var scope = provider.CreateScope();
 
             foreach (var (serviceType, implementationType) in ExpectedDaos)
@@ -77,24 +90,53 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                 Assert.That(provider.GetRequiredService<ISerializer>(), Is.TypeOf<Serializer>());
                 Assert.That(provider.GetRequiredService<IDeSerializer>(), Is.TypeOf<DeSerializer>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IDaoProvider>(), Is.TypeOf<DaoProvider>());
+                Assert.That(scope.ServiceProvider.GetRequiredService<IRepositoryProvider>(), Is.TypeOf<RepositoryProvider>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IThingRepository>(), Is.TypeOf<ThingRepository>());
+                Assert.That(scope.ServiceProvider.GetRequiredService<IDatabaseHandler>(), Is.TypeOf<DatabaseHandler>());
             }
 
             var daoProvider = scope.ServiceProvider.GetRequiredService<IDaoProvider>();
+            var repositoryProvider = scope.ServiceProvider.GetRequiredService<IRepositoryProvider>();
 
             foreach (var daoInterface in services.Select(descriptor => descriptor.ServiceType).Where(IsDaoInterface))
             {
                 var classKind = daoInterface.GetGenericArguments()[0].Name[1..];
 
-                Assert.That(daoProvider.Resolve(classKind), Is.SameAs(scope.ServiceProvider.GetRequiredService(daoInterface)), classKind);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(daoProvider.Resolve(classKind), Is.SameAs(scope.ServiceProvider.GetRequiredService(daoInterface)), classKind);
+                    Assert.That(repositoryProvider.TryResolve(classKind, out var repository), Is.False, classKind);
+                    Assert.That(repository, Is.Null, classKind);
+                }
             }
 
-            Assert.That(() => daoProvider.Resolve("UnknownClass"), Throws.ArgumentException);
+            foreach (var typeRepositoryInterface in typeRepositoryInterfaces)
+            {
+                var classKind = typeRepositoryInterface.GetGenericArguments()[0].Name[1..];
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(repositoryProvider.TryResolve(classKind, out var repository), Is.True, classKind);
+                    Assert.That(repository, Is.SameAs(scope.ServiceProvider.GetRequiredService(typeRepositoryInterface)), classKind);
+                    Assert.That(repositoryProvider.Resolve(classKind), Is.SameAs(repository), classKind);
+                }
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => daoProvider.Resolve("UnknownClass"), Throws.ArgumentException);
+                Assert.That(() => repositoryProvider.Resolve("User"), Throws.ArgumentException);
+            }
         }
 
         private static bool IsDaoInterface(Type type)
         {
             return type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(IDao<>);
+        }
+
+        private static bool IsTypeRepositoryInterface(Type type)
+        {
+            return type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(ITypeRepository<>);
         }
     }
 }
