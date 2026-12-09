@@ -154,6 +154,30 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             """;
 
         /// <summary>
+        /// Queries the statement that reads the stored objects of this class whose «index» property has the searched stored text value, ordered
+        /// by identifier. The class kind and the JSON member are written as literals so that PostgreSQL can use the value index of the property.
+        /// </summary>
+        /// <param name="indexName">
+        /// The modeled name of the «index» property.
+        /// </param>
+        /// <returns>
+        /// The statement, or <see langword="null" /> when the class has no «index» property named <paramref name="indexName" />.
+        /// </returns>
+        protected override string QueryReadByIndexSql(string indexName)
+        {
+            return indexName switch
+            {
+                "name" => $"""
+                    {ReadSql}
+                        AND thing.class_kind = 'Organization'
+                        AND thing.data ->> 'name' = @value
+                    ORDER BY thing.id;
+                    """,
+                _ => null
+            };
+        }
+
+        /// <summary>
         /// Applies to a created object the managed date and time values that the database assigned on creation, as returned by
         /// <see cref="CreateSql" />.
         /// </summary>
