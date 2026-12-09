@@ -416,7 +416,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             var created = await this.Dao.CreateAsync(transaction, Cast(thing), cancellationToken);
             var hook = await this.OnAfterCreateAsync(created, transaction, cancellationToken);
 
-            return hook.IsError ? hook.Errors : ErrorOrFactory.From<IThing>(created);
+            return hook.IsError ? hook.Errors : created.ToErrorOr<IThing>();
         }
 
         /// <summary>
@@ -439,7 +439,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
             var hook = await this.OnAfterUpdateAsync(updated, transaction, cancellationToken);
 
-            return hook.IsError ? hook.Errors : ErrorOrFactory.From<IThing>(updated);
+            return hook.IsError ? hook.Errors : updated.ToErrorOr<IThing>();
         }
 
         /// <summary>
@@ -745,7 +745,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
             if (queryParameter.IncludeComposed)
             {
-                IReadOnlyList<IThing> level = [.. things];
+                List<IThing> level = [.. things];
 
                 while (level.Count > 0)
                 {
