@@ -81,6 +81,15 @@ AS $$
     SELECT 'head_reference_' || replace(p_branch_id::text, '-', '');
 $$;
 
+-- The head of an INSERT of every column into a head element partition, to be completed with its rows.
+CREATE FUNCTION fabric.insert_head_elements(p_partition text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship) ', p_partition);
+$$;
+
 ------------------------------------------------------------------------------------------------
 -- 2. Capture of the cascade
 ------------------------------------------------------------------------------------------------
@@ -230,11 +239,11 @@ DECLARE
     v_elements text := fabric.head_element_partition(p_branch_id);
     v_references text := fabric.head_reference_partition(p_branch_id);
 BEGIN
-    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship) '
-                   || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
-                   || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship) '
-                   || 'ON CONFLICT (branch_id, identity_id) DO UPDATE SET version_id = EXCLUDED.version_id, owner_id = EXCLUDED.owner_id, '
-                   || 'is_owned_related_element = EXCLUDED.is_owned_related_element', v_elements)
+    EXECUTE fabric.insert_head_elements(v_elements)
+            || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
+            || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship) '
+            || 'ON CONFLICT (branch_id, identity_id) DO UPDATE SET version_id = EXCLUDED.version_id, owner_id = EXCLUDED.owner_id, '
+            || 'is_owned_related_element = EXCLUDED.is_owned_related_element'
         USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_owned_related_elements, p_is_relationships;
 
     EXECUTE format('DELETE FROM fabric.%I WHERE source_id = ANY ($1)', v_references) USING p_identity_ids;
@@ -380,9 +389,9 @@ BEGIN
     EXECUTE format('DELETE FROM fabric.%I WHERE source_id = ANY ($1) OR (target_id = ANY ($1) AND target_id <> ALL ($2))', v_references)
         USING p_changed_ids, p_identity_ids;
 
-    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship) '
-                   || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
-                   || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship)', v_elements)
+    EXECUTE fabric.insert_head_elements(v_elements)
+            || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
+            || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship)'
         USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_owned_related_elements, p_is_relationships;
 
     EXECUTE format('INSERT INTO fabric.%I (branch_id, source_id, property, ordinal, target_id, is_relationship_end, is_owning_relationship) '
@@ -487,15 +496,14 @@ AS $$
 DECLARE
     v_count bigint;
 BEGIN
-    EXECUTE format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship) '
-                   || 'SELECT $1, state.identity_id, $2, state.version_id, '
-                   || 'COALESCE(relationship.owning_related_element, element.owning_relationship), '
-                   || 'relationship.owning_related_element IS NULL AND element.owning_relationship IS NOT NULL, relationship.version_id IS NOT NULL '
-                   || 'FROM sysml2.resolve_commit_state($2, $3) AS state '
-                   || 'JOIN sysml2.element_version AS element ON element.project_id = $2 AND element.version_id = state.version_id '
-                   || 'LEFT JOIN sysml2.relationship_version AS relationship '
-                   || 'ON relationship.project_id = $2 AND relationship.version_id = state.version_id',
-                   fabric.head_element_partition(p_branch_id))
+    EXECUTE fabric.insert_head_elements(fabric.head_element_partition(p_branch_id))
+            || 'SELECT $1, state.identity_id, $2, state.version_id, '
+            || 'COALESCE(relationship.owning_related_element, element.owning_relationship), '
+            || 'relationship.owning_related_element IS NULL AND element.owning_relationship IS NOT NULL, relationship.version_id IS NOT NULL '
+            || 'FROM sysml2.resolve_commit_state($2, $3) AS state '
+            || 'JOIN sysml2.element_version AS element ON element.project_id = $2 AND element.version_id = state.version_id '
+            || 'LEFT JOIN sysml2.relationship_version AS relationship '
+            || 'ON relationship.project_id = $2 AND relationship.version_id = state.version_id'
         USING p_branch_id, p_project_id, p_commit_id;
 
     GET DIAGNOSTICS v_count = ROW_COUNT;

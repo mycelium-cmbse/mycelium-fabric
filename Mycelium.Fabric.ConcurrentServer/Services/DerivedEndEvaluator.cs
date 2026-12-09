@@ -233,7 +233,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// </summary>
         /// <param name="featureId">The identifier of the feature.</param>
         /// <returns>The identifiers of the features.</returns>
-        private HashSet<Guid> AllRedefinedFeatures(Guid featureId) => this.Closure(featureId, this.DirectlyRedefinedFeatures);
+        private HashSet<Guid> AllRedefinedFeatures(Guid featureId) => Closure(featureId, this.DirectlyRedefinedFeatures);
 
         /// <summary>
         /// Gives the features a feature redefines through its owned redefinitions.
@@ -269,8 +269,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <returns>The identifiers of the types.</returns>
         private HashSet<Guid> Types(Guid featureId, IReadOnlySet<string> storedIn)
         {
-            HashSet<Guid> types = [.. this.Closure(featureId, this.TypingFeatures).SelectMany(typingFeatureId => this.TargetsOfOwnedSpecializations(typingFeatureId, storedIn))];
-            var supertypesByType = types.ToDictionary(typeId => typeId, typeId => this.Closure(typeId, this.Supertypes));
+            HashSet<Guid> types = [.. Closure(featureId, this.TypingFeatures).SelectMany(typingFeatureId => this.TargetsOfOwnedSpecializations(typingFeatureId, storedIn))];
+            var supertypesByType = types.ToDictionary(typeId => typeId, typeId => Closure(typeId, this.Supertypes));
 
             return [.. types.Where(typeId => !types.Any(other => other != typeId && supertypesByType[other].Contains(typeId)))];
         }
@@ -319,7 +319,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <param name="start">The identifier to start from.</param>
         /// <param name="step">The identifiers one step away from an identifier.</param>
         /// <returns>The identifiers reached, the start included.</returns>
-        private HashSet<Guid> Closure(Guid start, Func<Guid, IEnumerable<Guid>> step)
+        private static HashSet<Guid> Closure(Guid start, Func<Guid, IEnumerable<Guid>> step)
         {
             HashSet<Guid> reached = [start];
             var pending = new Queue<Guid>([start]);

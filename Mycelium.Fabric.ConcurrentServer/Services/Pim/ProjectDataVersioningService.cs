@@ -1302,7 +1302,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return cascaded.Errors;
             }
 
-            var reconciled = await this.ReconcileOwnershipAsync(pending, cancellationToken);
+            var reconciled = await ReconcileOwnershipAsync(pending, cancellationToken);
 
             if (reconciled.IsError)
             {
@@ -1634,7 +1634,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 List<Guid> newlyDeletedIds = [.. cascade.Value.Where(change => change.IsDeleted && !examinedIds.Contains(change.IdentityId)).Select(change => change.IdentityId)];
                 examinedIds.UnionWith(newlyDeletedIds);
 
-                var newlyDeleted = await this.ReadPayloadsAsync(pending, newlyDeletedIds, cancellationToken);
+                var newlyDeleted = await ReadPayloadsAsync(pending, newlyDeletedIds, cancellationToken);
 
                 if (newlyDeleted.IsError)
                 {
@@ -1709,7 +1709,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return typedFeatureIds.Errors;
             }
 
-            var features = await this.ReadPayloadsAsync(pending,
+            var features = await ReadPayloadsAsync(pending,
                 lostTargets.OfType<IReferenceSubsetting>().Select(DerivedEndEvaluator.SpecificOf).Concat(typedFeatureIds.Value), cancellationToken);
 
             if (features.IsError)
@@ -1717,7 +1717,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return features.Errors;
             }
 
-            var memberships = await this.ReadPayloadsAsync(pending,
+            var memberships = await ReadPayloadsAsync(pending,
                 features.Value.Values.OfType<IFeature>().Where(feature => feature.IsEnd).Select(feature => feature.OwningRelationship).OfType<Guid>(), cancellationToken);
 
             if (memberships.IsError)
@@ -1733,7 +1733,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return typeIds.Errors;
             }
 
-            var types = await this.ReadPayloadsAsync(pending, typeIds.Value.Where(typeId => !pending.DeletedIds.Contains(typeId)), cancellationToken);
+            var types = await ReadPayloadsAsync(pending, typeIds.Value.Where(typeId => !pending.DeletedIds.Contains(typeId)), cancellationToken);
 
             return types.IsError ? types.Errors : (List<IData>)[.. types.Value.Values.Where(type => this.ReferenceCatalog.DerivedEndTargetProperties(type).Count > 0)];
         }
@@ -1780,7 +1780,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The payloads of the referrers in the head graph and among the deleted data, or the errors of the reads.</returns>
         private async Task<ErrorOr<List<IData>>> ReadReferrersAsync(IDataStoreTransaction transaction, PendingChange pending,
-            IReadOnlyDictionary<Guid, IData> deletedPayloads, IReadOnlySet<Guid> targetIds, CancellationToken cancellationToken)
+            IReadOnlyDictionary<Guid, IData> deletedPayloads, HashSet<Guid> targetIds, CancellationToken cancellationToken)
         {
             var referrerIds = await this.HeadRepository.ReadReferrersAsync(transaction, pending.BranchId, [.. targetIds], cancellationToken);
 
@@ -1789,7 +1789,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return referrerIds.Errors;
             }
 
-            var referrers = await this.ReadPayloadsAsync(pending, referrerIds.Value, cancellationToken);
+            var referrers = await ReadPayloadsAsync(pending, referrerIds.Value, cancellationToken);
 
             if (referrers.IsError)
             {
@@ -1838,7 +1838,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 if (missingIds.Count > 0)
                 {
-                    var read = await this.ReadPayloadsAsync(pending, missingIds, cancellationToken);
+                    var read = await ReadPayloadsAsync(pending, missingIds, cancellationToken);
 
                     if (read.IsError)
                     {
@@ -2312,7 +2312,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="identityIds">The identifiers of the data.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The payloads by identity, leaving out the data neither holds, or the errors of the read.</returns>
-        private async Task<ErrorOr<Dictionary<Guid, IData>>> ReadPayloadsAsync(PendingChange pending, IEnumerable<Guid> identityIds, CancellationToken cancellationToken)
+        private static async Task<ErrorOr<Dictionary<Guid, IData>>> ReadPayloadsAsync(PendingChange pending, IEnumerable<Guid> identityIds, CancellationToken cancellationToken)
         {
             List<Guid> requestedIds = [.. identityIds.Distinct()];
 
@@ -2400,7 +2400,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <remarks>
         /// A list is never written as the client sent it, so that a stale list neither brings back data deleted since nor drops data created since.
         /// </remarks>
-        private async Task<ErrorOr<List<DataVersion>>> ReconcileOwnershipAsync(PendingChange pending, CancellationToken cancellationToken)
+        private static async Task<ErrorOr<List<DataVersion>>> ReconcileOwnershipAsync(PendingChange pending, CancellationToken cancellationToken)
         {
             var changedRead = await pending.PreviousState.ReadAsync([.. pending.ByIdentity.Keys], cancellationToken);
 
