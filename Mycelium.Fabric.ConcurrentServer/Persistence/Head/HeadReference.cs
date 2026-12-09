@@ -17,5 +17,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
     /// <param name="Property">The name of the referencing property.</param>
     /// <param name="TargetId">The identifier of the referenced data identity.</param>
     /// <param name="IsRelationshipEnd">Whether the property subsets <c>Relationship::relatedElement</c>, so that the relationship goes with its end (§7.2.3).</param>
-    public sealed record HeadReference(string Property, Guid TargetId, bool IsRelationshipEnd);
+    /// <param name="IsOwningRelationship">Whether the target is the second owner, the <c>owningRelationship</c>, which the data takes along when deleted.</param>
+    public sealed record HeadReference(string Property, Guid TargetId, bool IsRelationshipEnd, bool IsOwningRelationship = false);
 }

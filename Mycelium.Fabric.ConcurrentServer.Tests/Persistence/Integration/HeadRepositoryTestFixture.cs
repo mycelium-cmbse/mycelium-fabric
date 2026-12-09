@@ -132,8 +132,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                     (this.referrer, "example", 0, this.definition, false)
                 ]));
 
-                var retyped = new HeadElement(this.typing, this.typing, this.usage, true, [new HeadReference("typedFeature", this.usage, true)]);
-                var crossProject = new HeadElement(this.referrer, this.referrer, this.namespaceMembership, false, [new HeadReference("example", foreignId, false)]);
+                var retyped = new HeadElement(this.typing, this.typing, this.usage, false, true, [new HeadReference("typedFeature", this.usage, true)]);
+                var crossProject = new HeadElement(this.referrer, this.referrer, this.namespaceMembership, true, false, [new HeadReference("example", foreignId, false)]);
 
                 Succeeded(await this.head.PutAsync(transaction, this.branchId, this.projectId, [retyped, crossProject], CancellationToken.None));
 
@@ -192,7 +192,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(resetRows, Is.EqualTo([0L]));
-                    Assert.That((await this.head.ExistsAsync(transaction, stagedId, CancellationToken.None)).Value, Is.True);
                     Assert.That(await ReadHeadElementsAsync(transaction, stagedId), Is.Empty);
                     Assert.That(await ReadHeadElementsAsync(transaction, this.branchId), Has.Count.EqualTo(8));
                 }
@@ -262,12 +261,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
         private HeadElement Referrer()
         {
-            return new HeadElement(this.referrer, this.referrer, this.namespaceMembership, false, [new HeadReference("example", this.definition, false)]);
+            return new HeadElement(this.referrer, this.referrer, this.namespaceMembership, true, false, [new HeadReference("example", this.definition, false)]);
         }
 
         private HeadElement Typing()
         {
-            return new HeadElement(this.typing, this.typing, this.usage, true,
+            return new HeadElement(this.typing, this.typing, this.usage, false, true,
                 [new HeadReference("typedFeature", this.usage, true), new HeadReference("type", this.definition, true)]);
         }
     }

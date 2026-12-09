@@ -20,11 +20,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging.Testing;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
@@ -33,9 +36,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Core.Features;
+    using SysML2.NET.Core.DTO.Kernel.Associations;
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
+    using SysML2.NET.Core.DTO.Systems.Connections;
+    using SysML2.NET.Core.DTO.Systems.DefinitionAndUsage;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
@@ -525,7 +531,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 ], CancellationToken.None);
 
                 var put = await new HeadRepository().PutAsync(transaction, this.mainBranchId, this.projectId,
-                    [new HeadElement(this.dependency.Id, historicVersionId, null, true, [new HeadReference("client", this.referrer.Id, true)])], CancellationToken.None);
+                    [new HeadElement(this.dependency.Id, historicVersionId, null, false, true, [new HeadReference("client", this.referrer.Id, true)])], CancellationToken.None);
 
                 using (Assert.EnterMultipleScope())
                 {
@@ -613,7 +619,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             Assert.That(await this.ElementIdsAsync(renamed.Value.Id), Has.Count.EqualTo(10));
 
-            var reclaimed = await new HeadPartitionReclaimer(PostgreSqlTestHost.DataSource, new FakeLogger<HeadPartitionReclaimer>()).ReclaimAsync(CancellationToken.None);
+            var reclaimer = new HeadPartitionReclaimer(PostgreSqlTestHost.DataSource, Options.Create(new HeadPartitionReclaimerOptions()),
+                new FakeLogger<HeadPartitionReclaimer>());
+            var reclaimed = await reclaimer.ReclaimAsync(CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
@@ -670,7 +678,207 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             }
         }
 
+        [Test]
+        public async Task CreateCommitAsync_DeletingWhatAConnectorOrAnAssociationRelates_DeletesItPerApi723()
+        {
+            var other = Named<PartUsage>("other");
+            var otherMembership = Own(this.root, other);
+            var connector = Named<ConnectionUsage>("connector");
+            var connectorMembership = Own(this.root, connector);
+            var (referrerEnd, referrerEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var (otherEnd, otherEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var referrerSubsetting = ReferenceTo(referrerEnd, this.referrer);
+            var otherSubsetting = ReferenceTo(otherEnd, other);
+
+            var inheritingConnector = Named<ConnectionUsage>("connector inheriting its ends");
+            var inheritingConnectorMembership = Own(this.root, inheritingConnector);
+            var inheritance = Subsets(inheritingConnector, connector);
+
+            var association = Named<Association>("association");
+            var associationMembership = Own(this.root, association);
+            var (associationEnd, associationEndMembership) = EndFeature<Feature>(association);
+            var associationEndTyping = new FeatureTyping
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = associationEnd.Id, TypedFeature = associationEnd.Id, Type = this.definition.Id
+            };
+
+            associationEnd.OwnedRelationship.Add(associationEndTyping.Id);
+
+            var subsettingAssociation = Named<Association>("association typed through subsetting");
+            var subsettingAssociationMembership = Own(this.root, subsettingAssociation);
+            var (subsettingEnd, subsettingEndMembership) = EndFeature<Feature>(subsettingAssociation);
+            var endSubsetting = Subsets(subsettingEnd, this.referrer);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(connectorMembership), Version(connector),
+                Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting), Version(otherEndMembership), Version(otherEnd), Version(otherSubsetting),
+                Version(inheritingConnectorMembership), Version(inheritingConnector), Version(inheritance), Version(associationMembership), Version(association),
+                Version(associationEndMembership), Version(associationEnd), Version(associationEndTyping), Version(subsettingAssociationMembership),
+                Version(subsettingAssociation), Version(subsettingEndMembership), Version(subsettingEnd), Version(endSubsetting));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var unlinked = await this.CommitAsync(null, Deletion(referrerSubsetting.Id));
+
+            Assert.That(unlinked.IsError, Is.False, () => unlinked.FirstError.Description);
+
+            var otherDeleted = await this.CommitAsync(null, Deletion(other.Id));
+
+            Assert.That(otherDeleted.IsError, Is.False, () => otherDeleted.FirstError.Description);
+
+            var definitionDeleted = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            Assert.That(definitionDeleted.IsError, Is.False, () => definitionDeleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(unlinked.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EqualTo([referrerSubsetting.Id]));
+
+                Assert.That((await this.ChangeAsync(otherDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EquivalentTo([
+                    other.Id, otherMembership.Id, connector.Id, connectorMembership.Id, referrerEndMembership.Id, referrerEnd.Id, otherEndMembership.Id, otherEnd.Id,
+                    otherSubsetting.Id, inheritingConnector.Id, inheritingConnectorMembership.Id, inheritance.Id
+                ]));
+
+                Assert.That((await this.ChangeAsync(definitionDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.SupersetOf([
+                    association.Id, associationMembership.Id, associationEndMembership.Id, associationEnd.Id, associationEndTyping.Id, subsettingAssociation.Id,
+                    subsettingAssociationMembership.Id, subsettingEndMembership.Id, subsettingEnd.Id, endSubsetting.Id
+                ]));
+
+                Assert.That(await this.ElementIdsAsync(definitionDeleted.Value.Id), Does.Contain(this.referrer.Id));
+                Assert.That(await this.HeadDriftAsync(definitionDeleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingARelationshipWithBothOwners_DeletesItsOwningRelationship()
+        {
+            var owningMembership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id };
+            this.root.OwnedRelationship.Add(owningMembership.Id);
+
+            var ownedTwice = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id],
+                OwningRelatedElement = this.referrer.Id, OwningRelationship = owningMembership.Id
+            };
+
+            owningMembership.OwnedRelatedElement.Add(ownedTwice.Id);
+            this.referrer.OwnedRelationship.Add(ownedTwice.Id);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(owningMembership), Version(this.referrer), Version(ownedTwice));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var deleted = await this.CommitAsync(null, Deletion(ownedTwice.Id));
+
+            Assert.That(deleted.IsError, Is.False, () => deleted.FirstError.Description);
+
+            var survivors = (await this.ChangeAsync(deleted.Value.Id, ChangeType.UPDATED)).ToDictionary(version => version.Identity.Id, version => (IElement)version.Payload);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(deleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id),
+                    Is.EquivalentTo([ownedTwice.Id, owningMembership.Id]));
+
+                Assert.That(survivors.Keys, Is.EquivalentTo([this.root.Id, this.referrer.Id]));
+                Assert.That(survivors[this.root.Id].OwnedRelationship, Does.Not.Contain(owningMembership.Id));
+                Assert.That(survivors[this.referrer.Id].OwnedRelationship, Does.Not.Contain(ownedTwice.Id));
+                Assert.That(await this.HeadDriftAsync(deleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingWhatARelationshipOwns_KeepsTheRelationship()
+        {
+            var association = Named<Association>("association owning a feature");
+            var associationMembership = Own(this.root, association);
+            var owned = Named<Feature>("owned feature");
+            var ownedMembership = Own(association, owned);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(associationMembership), Version(association), Version(ownedMembership),
+                Version(owned));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var deleted = await this.CommitAsync(null, Deletion(owned.Id));
+
+            Assert.That(deleted.IsError, Is.False, () => deleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(deleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EquivalentTo([owned.Id, ownedMembership.Id]));
+                Assert.That((await this.ChangeAsync(deleted.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id), Is.EqualTo([association.Id]));
+                Assert.That(await this.HeadDriftAsync(deleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_AmongManyBranches_LocksTheHeadGraphOfItsBranchAlone()
+        {
+            List<Guid> otherBranchIds = [];
+
+            for (var branchIndex = 0; branchIndex < 20; branchIndex++)
+            {
+                var other = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = $"other {branchIndex}", Head = this.modelCommit.Id },
+                    CancellationToken.None);
+
+                Assert.That(other.IsError, Is.False, () => other.FirstError.Description);
+
+                otherBranchIds.Add(other.Value.Id);
+            }
+
+            var moved = await this.CommitAsync(null, Version(Named<Namespace>("moves the main head on")));
+
+            Assert.That(moved.IsError, Is.False, () => moved.FirstError.Description);
+
+            var head = new HeadRepository();
+            var renamedReferrer = new PartUsage
+            {
+                Id = this.referrer.Id, ElementId = this.referrer.ElementId, DeclaredName = "renamed referrer", OwningRelationship = this.referrerMembership.Id,
+                OwnedRelationship = [this.referrerTyping.Id]
+            };
+
+            await using var transaction = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+
+            var begun = await head.BeginChangeAsync(transaction, this.mainBranchId, CancellationToken.None);
+            var deleted = await head.DeleteAsync(transaction, this.mainBranchId, this.definition.Id, CancellationToken.None);
+            var put = await head.PutAsync(transaction, this.mainBranchId, this.projectId, [new ReferenceCatalog().Describe(renamedReferrer, Guid.NewGuid())],
+                CancellationToken.None);
+            var unsettled = await head.ReadUnsettledAsync(transaction, this.mainBranchId, [this.referrer.Id], CancellationToken.None);
+            var cascade = await head.ReadChangesAsync(transaction, this.mainBranchId, CancellationToken.None);
+            var state = await this.Get<ICommitGraphRepository>().ReadVersionedDataAsync(transaction, moved.Value.Id, CancellationToken.None);
+            var byIds = await this.Get<IDataRepository>().ReadByIdsAsync<IData>(transaction, moved.Value.Id, [this.root.Id], CancellationToken.None);
+            var closure = await this.Get<IDataRepository>().ReadDependentDataClosureAsync(transaction, moved.Value.Id, [this.root.Id], CancellationToken.None);
+
+            var locked = await transaction.ExecuteReaderAsync("""
+                SELECT DISTINCT class.relname FROM pg_catalog.pg_locks AS held JOIN pg_catalog.pg_class AS class ON class.oid = held.relation
+                WHERE held.pid = pg_backend_pid() AND class.relname ~ '^head_(element|reference)_[0-9a-f]{32}'
+                """, [], reader => reader.GetString(0), CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(new IErrorOr[] { begun, deleted, put, unsettled, cascade, state, byIds, closure, locked }.Where(result => result.IsError), Is.Empty);
+                Assert.That(deleted.Value, Is.True);
+                Assert.That(locked.Value, Has.Some.Contains($"{this.mainBranchId:N}"));
+                Assert.That(locked.Value.Where(relation => otherBranchIds.Exists(branchId => relation.Contains($"{branchId:N}", StringComparison.Ordinal))), Is.Empty);
+            }
+        }
+
         private static DataVersion Deletion(Guid identityId) => new() { Identity = new DataIdentity { Id = identityId } };
+
+        private static (TEnd End, EndFeatureMembership Membership) EndFeature<TEnd>(IElement owner) where TEnd : IFeature, new()
+        {
+            var end = Named<TEnd>("end");
+            end.IsEnd = true;
+
+            var membership = new EndFeatureMembership
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = owner.Id, OwnedRelatedElement = [end.Id]
+            };
+
+            owner.OwnedRelationship.Add(membership.Id);
+            end.OwningRelationship = membership.Id;
+
+            return (end, membership);
+        }
 
         private static Task<List<(Guid Identity, Guid Version, Guid? Owner, bool IsRelationship)>> HeadElementsOfAsync(Guid branchId)
         {
@@ -718,6 +926,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             Assert.That(rows.IsError, Is.False, () => rows.FirstError.Description);
 
             return [.. rows.Value];
+        }
+
+        private static ReferenceSubsetting ReferenceTo(ReferenceUsage end, PartUsage referenced)
+        {
+            var subsetting = new ReferenceSubsetting
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = end.Id, ReferencedFeature = referenced.Id
+            };
+
+            end.OwnedRelationship.Add(subsetting.Id);
+
+            return subsetting;
+        }
+
+        private static Subsetting Subsets(IFeature subsetting, IFeature subsetted)
+        {
+            var relationship = new Subsetting
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = subsetting.Id, SubsettingFeature = subsetting.Id,
+                SubsettedFeature = subsetted.Id
+            };
+
+            subsetting.OwnedRelationship.Add(relationship.Id);
+
+            return relationship;
         }
 
         private static FeatureTyping Typing(PartUsage typed, PartDefinition type)

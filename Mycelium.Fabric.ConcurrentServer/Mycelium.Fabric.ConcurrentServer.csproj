@@ -28,6 +28,7 @@
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Npgsql" />
         <PackageReference Include="SysML2.NET.Dal" />
+        <PackageReference Include="SysML2.NET.Extensions" />
         <PackageReference Include="SysML2.NET.Serializer.Json" />
         <PackageReference Include="SysML2.NET.Serializer.MessagePack" />
     </ItemGroup>
@@ -37,7 +38,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <EmbeddedResource Include="Persistence\Sql\Migrations\*.sql" LogicalName="Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Migrations.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Persistence\Sql\Schema\*.sql" LogicalName="Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Schema.%(Filename)%(Extension)" />
     </ItemGroup>
 
 </Project>

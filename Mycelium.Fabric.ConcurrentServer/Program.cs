@@ -39,7 +39,9 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// </summary>
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
-        /// <exception cref="OptionsValidationException">The <see cref="PaginationOptions"/> are not valid when the host starts.</exception>
+        /// <exception cref="OptionsValidationException">
+        /// The <see cref="PaginationOptions"/> or <see cref="HeadPartitionReclaimerOptions"/> are not valid when the host starts.
+        /// </exception>
         public static void Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
@@ -50,6 +52,8 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
+            builder.Services.AddOptions<HeadPartitionReclaimerOptions>().BindConfiguration(HeadPartitionReclaimerOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
 

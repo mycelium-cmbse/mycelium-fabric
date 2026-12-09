@@ -15,6 +15,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Testing;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
@@ -32,7 +33,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyReclaimAsync()
         {
-            Assert.That(() => new HeadPartitionReclaimer(null, new FakeLogger<HeadPartitionReclaimer>()), Throws.TypeOf<ArgumentNullException>());
+            Assert.That(() => new HeadPartitionReclaimer(null, Options.Create(new HeadPartitionReclaimerOptions()), new FakeLogger<HeadPartitionReclaimer>()),
+                Throws.TypeOf<ArgumentNullException>());
 
             var projectId = await PostgreSqlTestHost.SeedProjectAsync();
             var commitId = await PostgreSqlTestHost.SeedCommitAsync(projectId);
@@ -53,7 +55,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                     ], CancellationToken.None);
 
                     var created = await head.CreateHeadAsync(transaction, branch, null, CancellationToken.None);
-                    var put = await head.PutAsync(transaction, branch, projectId, [new HeadElement(heldId, Guid.NewGuid(), null, false, [])], CancellationToken.None);
+                    var put = await head.PutAsync(transaction, branch, projectId, [new HeadElement(heldId, Guid.NewGuid(), null, false, false, [])], CancellationToken.None);
 
                     using (Assert.EnterMultipleScope())
                     {
@@ -79,7 +81,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             Assert.That(await HeadRowsAsync(deleted), Is.EqualTo(1));
 
             var logger = new FakeLogger<HeadPartitionReclaimer>();
-            var reclaimer = new HeadPartitionReclaimer(PostgreSqlTestHost.DataSource, logger);
+            var reclaimer = new HeadPartitionReclaimer(PostgreSqlTestHost.DataSource, Options.Create(new HeadPartitionReclaimerOptions()), logger);
 
             var reclaimed = await reclaimer.ReclaimAsync(CancellationToken.None);
 

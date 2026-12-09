@@ -17,7 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     using SysML2.NET.Common;
 
     /// <summary>
-    /// Reads the composite owner and the stored references of a payload from the metamodel, for the head graph of a branch.
+    /// Reads the composite owner and the references of a payload from the metamodel, for the head graph of a branch.
     /// </summary>
     public interface IReferenceCatalog
     {
@@ -31,12 +31,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         HeadElement Describe(IData data, Guid versionId);
 
         /// <summary>
+        /// Gives the stored references that hold the targets of the derived ends of a relationship, on the relationships its end features own.
+        /// </summary>
+        /// <param name="data">The payload.</param>
+        /// <returns>The names of those references, empty when the payload has no derived end.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
+        IReadOnlySet<string> DerivedEndTargetProperties(IData data);
+
+        /// <summary>
         /// Copies a payload without any reference to deleted data, a single-valued one becoming empty and a multi-valued one losing the deleted entries.
         /// </summary>
         /// <param name="data">The payload, left unchanged.</param>
         /// <param name="deletedIds">The identifiers of the deleted data identities.</param>
-        /// <returns>The copy of the payload.</returns>
+        /// <returns>The copy of an element, or the payload itself when it is an API record, whose references are all relationship ends.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="data"/> or <paramref name="deletedIds"/> is <c>null</c>.</exception>
-        IData WithoutReferencesTo(IData data, IReadOnlySet<Guid> deletedIds);
+        IData WithoutReferencesTo(IData data, ISet<Guid> deletedIds);
     }
 }

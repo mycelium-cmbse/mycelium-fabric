@@ -38,15 +38,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// Creates or replaces the elements, then replaces their references by those whose target is a data identity of the project.
         /// </summary>
         private const string PutSql = """
-            SELECT fabric.put_head_element(@branch_id, element.identity_id, @project_id, element.version_id, element.owner_id, element.is_relationship)
-            FROM unnest(@identity_ids, @version_ids, @owner_ids, @is_relationships) AS element(identity_id, version_id, owner_id, is_relationship);
-
-            DELETE FROM fabric.head_reference WHERE branch_id = @branch_id AND source_id = ANY(@identity_ids);
-
-            INSERT INTO fabric.head_reference (branch_id, source_id, property, ordinal, target_id, is_relationship_end)
-            SELECT @branch_id, reference.source_id, reference.property, reference.ordinal, reference.target_id, reference.is_end
-            FROM unnest(@source_ids, @properties, @ordinals, @target_ids, @is_ends) AS reference(source_id, property, ordinal, target_id, is_end)
-            JOIN sysml2.data_identity AS target ON target.id = reference.target_id AND target.project_id = @project_id;
+            SELECT fabric.put_head_elements(@branch_id, @project_id, @identity_ids, @version_ids, @owner_ids, @is_owned_related_elements, @is_relationships,
+                @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
             """;
 
         /// <summary>
@@ -58,8 +51,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// Rewinds a staged head graph for the data versioned since an older commit.
         /// </summary>
         private const string RewindStagedHeadSql = """
-            SELECT fabric.rewind_staged_head(@branch_id, @project_id, @changed_ids, @identity_ids, @version_ids, @owner_ids, @is_relationships,
-                @source_ids, @properties, @ordinals, @target_ids, @is_ends)
+            SELECT fabric.rewind_staged_head(@branch_id, @project_id, @changed_ids, @identity_ids, @version_ids, @owner_ids, @is_owned_related_elements,
+                @is_relationships, @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
             """;
 
         /// <summary>
@@ -83,6 +76,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         private const string ChangesSql = "SELECT identity_id, is_deleted FROM fabric.head_changes(@branch_id)";
 
         /// <summary>
+        /// Reads the sources of the stored references to the given data.
+        /// </summary>
+        private const string ReferrersSql = "SELECT DISTINCT source_id FROM fabric.head_reference WHERE branch_id = @branch_id AND target_id = ANY(@target_ids)";
+
+        /// <summary>
         /// Points the elements at their written versions, then checks the deferred foreign keys now rather than at commit.
         /// </summary>
         private const string SetVersionsSql = """
@@ -90,11 +88,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
 
             SET CONSTRAINTS ALL IMMEDIATE;
             """;
-
-        /// <summary>
-        /// Gives whether the element partition of the branch exists.
-        /// </summary>
-        private const string ExistsSql = "SELECT to_regclass('fabric.' || fabric.head_element_partition(@branch_id)) IS NOT NULL";
 
         /// <summary>
         /// Creates the partitions of the branch.
@@ -149,23 +142,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
                 return Result.Success;
             }
 
-            var references = elements.SelectMany(element => element.References.Select((reference, ordinal) => (element.IdentityId, Ordinal: ordinal, Reference: reference)))
-                .ToList();
-
             var put = await sqlTransaction.ExecuteNonQueryAsync(PutSql,
-            [
-                BranchParameter(branchId),
-                new NpgsqlParameter<Guid>("project_id", projectId),
-                new NpgsqlParameter<Guid[]>("identity_ids", [.. elements.Select(element => element.IdentityId)]),
-                new NpgsqlParameter<Guid[]>("version_ids", [.. elements.Select(element => element.VersionId)]),
-                new NpgsqlParameter<Guid?[]>("owner_ids", [.. elements.Select(element => element.OwnerId)]),
-                new NpgsqlParameter<bool[]>("is_relationships", [.. elements.Select(element => element.IsRelationship)]),
-                new NpgsqlParameter<Guid[]>("source_ids", [.. references.Select(entry => entry.IdentityId)]),
-                new NpgsqlParameter<string[]>("properties", [.. references.Select(entry => entry.Reference.Property)]),
-                new NpgsqlParameter<int[]>("ordinals", [.. references.Select(entry => entry.Ordinal)]),
-                new NpgsqlParameter<Guid[]>("target_ids", [.. references.Select(entry => entry.Reference.TargetId)]),
-                new NpgsqlParameter<bool[]>("is_ends", [.. references.Select(entry => entry.Reference.IsRelationshipEnd)])
-            ], cancellationToken);
+                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), .. ElementParameters(elements)], cancellationToken);
 
             return put.IsError ? put.Errors : Result.Success;
         }
@@ -219,6 +197,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         }
 
         /// <summary>
+        /// Reads the data of the head graph of a branch that hold a stored reference to any of the given data.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="targetIds">The identifiers of the referenced data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the referencing data, or the errors that prevented reading them.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="targetIds"/> is <c>null</c>.</exception>
+        public Task<ErrorOr<IReadOnlyList<Guid>>> ReadReferrersAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> targetIds,
+            CancellationToken cancellationToken)
+        {
+            var sqlTransaction = transaction.AsSqlTransaction();
+            ArgumentNullException.ThrowIfNull(targetIds);
+
+            return sqlTransaction.ExecuteReaderAsync(ReferrersSql, [BranchParameter(branchId), new NpgsqlParameter<Guid[]>("target_ids", [.. targetIds])],
+                reader => reader.GetGuid(0), cancellationToken);
+        }
+
+        /// <summary>
         /// Points elements of the head graph of a branch at the versions a commit wrote, then checks the deferred constraints of the head graph.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
@@ -244,20 +241,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             ], cancellationToken);
 
             return set.IsError ? set.Errors : Result.Success;
-        }
-
-        /// <summary>
-        /// Gives whether a branch has a head graph.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
-        /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns><c>true</c> when the head graph exists, even empty.</returns>
-        public async Task<ErrorOr<bool>> ExistsAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken)
-        {
-            var exists = await transaction.AsSqlTransaction().ExecuteReaderAsync(ExistsSql, [BranchParameter(branchId)], reader => reader.GetBoolean(0), cancellationToken);
-
-            return exists.IsError ? exists.Errors : exists.Value[0];
         }
 
         /// <summary>
@@ -320,23 +303,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             ArgumentNullException.ThrowIfNull(changedIds);
             ArgumentNullException.ThrowIfNull(restored);
 
-            var references = restored.SelectMany(element => element.References.Select((reference, ordinal) => (element.IdentityId, Ordinal: ordinal, Reference: reference)))
-                .ToList();
-
             var rewound = await sqlTransaction.ExecuteNonQueryAsync(RewindStagedHeadSql,
             [
                 BranchParameter(branchId),
                 new NpgsqlParameter<Guid>("project_id", projectId),
                 new NpgsqlParameter<Guid[]>("changed_ids", [.. changedIds]),
-                new NpgsqlParameter<Guid[]>("identity_ids", [.. restored.Select(element => element.IdentityId)]),
-                new NpgsqlParameter<Guid[]>("version_ids", [.. restored.Select(element => element.VersionId)]),
-                new NpgsqlParameter<Guid?[]>("owner_ids", [.. restored.Select(element => element.OwnerId)]),
-                new NpgsqlParameter<bool[]>("is_relationships", [.. restored.Select(element => element.IsRelationship)]),
-                new NpgsqlParameter<Guid[]>("source_ids", [.. references.Select(entry => entry.IdentityId)]),
-                new NpgsqlParameter<string[]>("properties", [.. references.Select(entry => entry.Reference.Property)]),
-                new NpgsqlParameter<int[]>("ordinals", [.. references.Select(entry => entry.Ordinal)]),
-                new NpgsqlParameter<Guid[]>("target_ids", [.. references.Select(entry => entry.Reference.TargetId)]),
-                new NpgsqlParameter<bool[]>("is_ends", [.. references.Select(entry => entry.Reference.IsRelationshipEnd)])
+                .. ElementParameters(restored)
             ], cancellationToken);
 
             return rewound.IsError ? rewound.Errors : Result.Success;
@@ -398,5 +370,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <param name="branchId">The identifier of the branch.</param>
         /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
         private static NpgsqlParameter<Guid> BranchParameter(Guid branchId) => new("branch_id", branchId);
+
+        /// <summary>
+        /// Gives the parameters that carry head elements and their references, in columns.
+        /// </summary>
+        /// <param name="elements">The <see cref="HeadElement"/>s.</param>
+        /// <returns>The parameters.</returns>
+        private static List<NpgsqlParameter> ElementParameters(IReadOnlyList<HeadElement> elements)
+        {
+            var references = elements.SelectMany(element => element.References.Select((reference, ordinal) => (element.IdentityId, Ordinal: ordinal, Reference: reference)))
+                .ToList();
+
+            return
+            [
+                new NpgsqlParameter<Guid[]>("identity_ids", [.. elements.Select(element => element.IdentityId)]),
+                new NpgsqlParameter<Guid[]>("version_ids", [.. elements.Select(element => element.VersionId)]),
+                new NpgsqlParameter<Guid?[]>("owner_ids", [.. elements.Select(element => element.OwnerId)]),
+                new NpgsqlParameter<bool[]>("is_owned_related_elements", [.. elements.Select(element => element.IsOwnedRelatedElement)]),
+                new NpgsqlParameter<bool[]>("is_relationships", [.. elements.Select(element => element.IsRelationship)]),
+                new NpgsqlParameter<Guid[]>("source_ids", [.. references.Select(entry => entry.IdentityId)]),
+                new NpgsqlParameter<string[]>("properties", [.. references.Select(entry => entry.Reference.Property)]),
+                new NpgsqlParameter<int[]>("ordinals", [.. references.Select(entry => entry.Ordinal)]),
+                new NpgsqlParameter<Guid[]>("target_ids", [.. references.Select(entry => entry.Reference.TargetId)]),
+                new NpgsqlParameter<bool[]>("is_relationship_ends", [.. references.Select(entry => entry.Reference.IsRelationshipEnd)]),
+                new NpgsqlParameter<bool[]>("is_owning_relationships", [.. references.Select(entry => entry.Reference.IsOwningRelationship)])
+            ];
+        }
     }
 }

@@ -20,7 +20,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         Deletion,
 
         /// <summary>
-        /// The effects that create or update data once every deletion is known; they delete nothing.
+        /// The effects that update the model once every deletion is known, writing versions of existing or new data; they delete nothing.
         /// </summary>
         Update
     }

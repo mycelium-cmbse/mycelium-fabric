@@ -168,8 +168,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             var sqlTransaction = transaction.AsSqlTransaction();
             ArgumentNullException.ThrowIfNull(dataIds);
 
+            var parameters = await ReadStateParametersAsync(sqlTransaction, commitId, cancellationToken);
+
+            if (parameters.IsError)
+            {
+                return parameters.Errors;
+            }
+
             var versions = await this.ReadVersionsAsync(sqlTransaction, $"SELECT {StoredColumns} FROM {IdentitiesAtCommit} WHERE state_commit.id = @commit_id",
-                [CreateCommitParameter(commitId), new NpgsqlParameter<Guid[]>("data_ids", [.. dataIds.Distinct()])], cancellationToken);
+                [.. parameters.Value, new NpgsqlParameter<Guid[]>("data_ids", [.. dataIds.Distinct()])], cancellationToken);
 
             if (versions.IsError)
             {
@@ -210,8 +217,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             var sqlTransaction = transaction.AsSqlTransaction();
             ArgumentNullException.ThrowIfNull(elementIds);
 
+            var parameters = await ReadStateParametersAsync(sqlTransaction, commitId, cancellationToken);
+
+            if (parameters.IsError)
+            {
+                return parameters.Errors;
+            }
+
             var dependents = await sqlTransaction.ExecuteReaderAsync(DependentClosureSql,
-                [CreateCommitParameter(commitId), new NpgsqlParameter<Guid[]>("element_ids", [.. elementIds])], reader => reader.GetGuid(0), cancellationToken);
+                [.. parameters.Value, new NpgsqlParameter<Guid[]>("element_ids", [.. elementIds])], reader => reader.GetGuid(0), cancellationToken);
 
             if (dependents.IsError || dependents.Value.Count != 0)
             {
@@ -392,13 +406,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             [
                 .. parameters.Select(parameter => parameter.Clone()),
                 CreateCommitParameter(commitId),
+                CreateHeadBranchParameter(HeadBranchIdParameter, headBranchId),
                 new NpgsqlParameter<short[]>("class_kinds", classKinds)
             ];
-
-            if (headBranchId is { } branchId)
-            {
-                readParameters.Add(new NpgsqlParameter<Guid>(HeadBranchIdParameter, branchId));
-            }
 
             return this.ReadVersionPageAsync(transaction, headBranchId.HasValue ? HeadStateAtCommit : StateAtCommit, StateKeyColumn,
                 $"state_commit.id = @commit_id AND data_version.class_kind = ANY(@class_kinds) AND {condition}", readParameters, [commitId], queryParameters,

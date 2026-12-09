@@ -50,31 +50,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             "data_version.project_id, data_version.identity_id, data_version.version_id, data_version.commit_id, data_version.class_kind, data_version.tombstone";
 
         /// <summary>
-        /// The SQL scalar of the live branch whose head graph holds the state at the commit <c>@commit_id</c>, <c>null</c> when there is none.
+        /// The SQL condition that the branch <c>@head_branch_id</c> is live and still has the commit <c>@commit_id</c> as head, so that its head graph holds
+        /// the state at that commit.
         /// </summary>
         /// <remarks>
-        /// Uncorrelated, so that it is computed once and the head graph is read by its primary key, in order.
+        /// The branch is read by an earlier statement and passed as a parameter, so that only its partition of the head graph is planned and locked; this
+        /// condition checks it again in the snapshot of the read.
         /// </remarks>
-        protected const string HeadBranchAtCommit = """
-            (SELECT branch.id
-             FROM sysml2.branch AS branch
-             WHERE branch.head_commit_id = @commit_id AND branch.deleted IS NULL
-                 AND (SELECT TRUE FROM fabric.head_element AS held WHERE held.branch_id = branch.id LIMIT 1)
-             LIMIT 1)
+        protected const string HeadHoldsCommit = """
+            EXISTS (SELECT 1 FROM sysml2.branch AS held_branch
+                    WHERE held_branch.id = @head_branch_id AND held_branch.head_commit_id = @commit_id AND held_branch.deleted IS NULL)
             """;
 
         /// <summary>
         /// The SQL of the identities and versions in effect at the commit <c>@commit_id</c>, aliased <c>state_commit</c> and <c>state</c>: the head graph
-        /// rows when a branch holds the state, the fold of the ancestry otherwise.
+        /// rows of the branch <c>@head_branch_id</c> when it holds the state, the fold of the ancestry otherwise.
         /// </summary>
         protected const string CommitState = $"""
             sysml2.commit AS state_commit
             CROSS JOIN (
-                SELECT head.identity_id, head.version_id FROM fabric.head_element AS head WHERE head.branch_id = {HeadBranchAtCommit}
+                SELECT head.identity_id, head.version_id FROM fabric.head_element AS head WHERE head.branch_id = @head_branch_id AND {HeadHoldsCommit}
                 UNION ALL
                 SELECT folded.identity_id, folded.version_id
                 FROM sysml2.resolve_commit_state((SELECT folded_commit.project_id FROM sysml2.commit AS folded_commit WHERE folded_commit.id = @commit_id), @commit_id) AS folded
-                WHERE {HeadBranchAtCommit} IS NULL
+                WHERE NOT {HeadHoldsCommit}
             ) AS state
             """;
 
@@ -123,16 +122,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
 
         /// <summary>
         /// The SQL of the versions in effect at the commit <c>@commit_id</c> of the identities <c>@data_ids</c>, from the head graph of the branch
-        /// that holds the state when there is one.
+        /// <c>@head_branch_id</c> when it holds the state.
         /// </summary>
         protected const string IdentitiesAtCommit = $"""
             sysml2.commit AS state_commit
             CROSS JOIN LATERAL unnest(@data_ids) AS requested(identity_id)
             CROSS JOIN LATERAL (
-                SELECT head.version_id FROM fabric.head_element AS head WHERE head.branch_id = {HeadBranchAtCommit} AND head.identity_id = requested.identity_id
+                SELECT head.version_id FROM fabric.head_element AS head
+                WHERE head.branch_id = @head_branch_id AND head.identity_id = requested.identity_id AND {HeadHoldsCommit}
                 UNION ALL
                 SELECT resolved.version_id FROM sysml2.resolve_element_at_commit(state_commit.project_id, state_commit.id, requested.identity_id) AS resolved
-                WHERE {HeadBranchAtCommit} IS NULL
+                WHERE NOT {HeadHoldsCommit}
             ) AS state
             {VersionOfState}
             """;
@@ -192,9 +192,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         private const string CommitExistsSql = "SELECT EXISTS (SELECT 1 FROM sysml2.commit WHERE id = @commit_id)";
 
         /// <summary>
-        /// The query that reads the live branch whose head graph holds the state at the commit <c>@commit_id</c>.
+        /// The query that reads a live branch whose head is the commit <c>@commit_id</c>, and so whose head graph holds the state at it.
         /// </summary>
-        private const string HeadBranchSql = $"SELECT {HeadBranchAtCommit}";
+        private const string HeadBranchSql = "SELECT (SELECT branch.id FROM sysml2.branch AS branch WHERE branch.head_commit_id = @commit_id AND branch.deleted IS NULL LIMIT 1)";
 
         /// <summary>
         /// Initializes a new instance of the <see cref="VersionedDataRepositoryBase"/> class.
@@ -217,6 +217,31 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         /// <param name="commitId">The identifier of the commit.</param>
         /// <returns>The <see cref="CommitIdParameter"/> parameter.</returns>
         protected static NpgsqlParameter CreateCommitParameter(Guid commitId) => CreateParameter(CommitIdParameter, NpgsqlDbType.Uuid, commitId);
+
+        /// <summary>
+        /// Creates the parameter that carries the branch whose head graph a read at a commit uses.
+        /// </summary>
+        /// <param name="name">The name of the parameter.</param>
+        /// <param name="headBranchId">The identifier of the branch, or <c>null</c> to fold the history.</param>
+        /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
+        protected static NpgsqlParameter CreateHeadBranchParameter(string name, Guid? headBranchId) =>
+            CreateParameter(name, NpgsqlDbType.Uuid, (object)headBranchId ?? DBNull.Value);
+
+        /// <summary>
+        /// Gives the parameters of a read of the state at a commit: the commit and the branch whose head graph holds the state, read first.
+        /// </summary>
+        /// <param name="transaction">The <see cref="ISqlTransaction"/> the read takes part in.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The parameters, or the errors the store raised.</returns>
+        protected static async Task<ErrorOr<List<NpgsqlParameter>>> ReadStateParametersAsync(ISqlTransaction transaction, Guid commitId, CancellationToken cancellationToken)
+        {
+            var headBranch = await ReadHeadBranchAsync(transaction, commitId, cancellationToken);
+
+            return headBranch.IsError
+                ? headBranch.Errors
+                : (List<NpgsqlParameter>)[CreateCommitParameter(commitId), CreateHeadBranchParameter(HeadBranchIdParameter, headBranch.Value)];
+        }
 
         /// <summary>
         /// Creates a typed parameter.

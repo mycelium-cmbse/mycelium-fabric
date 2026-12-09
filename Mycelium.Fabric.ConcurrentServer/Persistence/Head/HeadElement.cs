@@ -17,8 +17,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
     /// </summary>
     /// <param name="IdentityId">The identifier of the data identity.</param>
     /// <param name="VersionId">The identifier of the version in effect at the head.</param>
-    /// <param name="OwnerId">The composite owner, <c>owningRelationship</c> of an element or <c>owningRelatedElement</c> of a relationship, or <c>null</c> for a root.</param>
+    /// <param name="OwnerId">The composite owner, <c>owningRelatedElement</c> of a relationship, <c>owningRelationship</c> otherwise, or <c>null</c> for a root.</param>
+    /// <param name="IsOwnedRelatedElement">Whether the owner is the <c>owningRelationship</c>, which the data takes along when deleted.</param>
     /// <param name="IsRelationship">Whether the data is a relationship.</param>
     /// <param name="References">The stored non-composite references of the data, in order.</param>
-    public sealed record HeadElement(Guid IdentityId, Guid VersionId, Guid? OwnerId, bool IsRelationship, IReadOnlyList<HeadReference> References);
+    public sealed record HeadElement(Guid IdentityId, Guid VersionId, Guid? OwnerId, bool IsOwnedRelatedElement, bool IsRelationship, IReadOnlyList<HeadReference> References);
 }

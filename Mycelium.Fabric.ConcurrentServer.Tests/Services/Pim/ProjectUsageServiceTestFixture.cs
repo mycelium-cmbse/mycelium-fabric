@@ -243,7 +243,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             var headRepository = new Mock<IHeadRepository>(MockBehavior.Strict);
             headRepository.Setup(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<CancellationToken>())).ReturnsAsync(OwnCommitId);
-            headRepository.Setup(repository => repository.ExistsAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
             headRepository.Setup(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), branchId, ProjectId, It.IsAny<IReadOnlyList<HeadElement>>(),
                     It.IsAny<CancellationToken>()))
@@ -263,7 +262,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             var referenceCatalog = new Mock<IReferenceCatalog>(MockBehavior.Strict);
 
             referenceCatalog.Setup(catalog => catalog.Describe(It.IsAny<IData>(), It.IsAny<Guid>()))
-                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, null, false, []));
+                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, null, false, false, []));
 
             var versioningLogger = new Mock<ILogger<ProjectDataVersioningService>>();
             versioningLogger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);

@@ -77,6 +77,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         Task<ErrorOr<IReadOnlyList<HeadChange>>> ReadChangesAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Reads the data of the head graph of a branch that hold a stored reference to any of the given data.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="targetIds">The identifiers of the referenced data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the referencing data, or the errors that prevented reading them.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="targetIds"/> is <c>null</c>.</exception>
+        Task<ErrorOr<IReadOnlyList<Guid>>> ReadReferrersAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> targetIds,
+            CancellationToken cancellationToken);
+
+        /// <summary>
         /// Points elements of the head graph of a branch at the versions a commit wrote, then checks the deferred constraints of the head graph.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
@@ -89,15 +101,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// </remarks>
         Task<ErrorOr<Success>> SetVersionsAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyDictionary<Guid, Guid> versionByIdentity,
             CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Gives whether a branch has a head graph.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
-        /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns><c>true</c> when the head graph exists, even empty.</returns>
-        Task<ErrorOr<bool>> ExistsAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken);
 
         /// <summary>
         /// Creates the head graph of a branch, as a copy of the head graph of another branch or empty.

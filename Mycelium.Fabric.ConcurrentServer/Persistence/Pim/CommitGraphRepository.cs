@@ -151,11 +151,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         private static readonly string DifferencesSql = $"""
             WITH based AS (
                 SELECT state.identity_id, state.version_id
-                FROM {CommitState.Replace("@commit_id", "@base_commit_id", StringComparison.Ordinal)}
+                FROM {CommitStateOf("base")}
                 WHERE state_commit.id = @base_commit_id
             ), compared AS (
                 SELECT state.identity_id, state.version_id
-                FROM {CommitState.Replace("@commit_id", "@compare_commit_id", StringComparison.Ordinal)}
+                FROM {CommitStateOf("compare")}
                 WHERE state_commit.id = @compare_commit_id
             ), difference AS (
                 SELECT COALESCE(compared.identity_id, based.identity_id) AS identity_id, based.version_id AS base_version_id, compared.version_id AS compare_version_id,
@@ -353,10 +353,26 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
                 return verified.Errors;
             }
 
+            var baseHeadBranch = await ReadHeadBranchAsync(sqlTransaction, baseCommitId, cancellationToken);
+
+            if (baseHeadBranch.IsError)
+            {
+                return baseHeadBranch.Errors;
+            }
+
+            var compareHeadBranch = await ReadHeadBranchAsync(sqlTransaction, compareCommitId, cancellationToken);
+
+            if (compareHeadBranch.IsError)
+            {
+                return compareHeadBranch.Errors;
+            }
+
             List<NpgsqlParameter> parameters =
             [
                 CreateParameter("base_commit_id", NpgsqlDbType.Uuid, baseCommitId),
                 CreateParameter("compare_commit_id", NpgsqlDbType.Uuid, compareCommitId),
+                CreateHeadBranchParameter("base_head_branch_id", baseHeadBranch.Value),
+                CreateHeadBranchParameter("compare_head_branch_id", compareHeadBranch.Value),
                 CreateChangeTypesParameter(changeTypes)
             ];
 
@@ -508,15 +524,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// <remarks>
         /// One statement, so the head graph it may read and the head it checks are those of one snapshot.
         /// </remarks>
-        public Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadVersionsOfKindsAsync(IDataStoreTransaction transaction, Guid commitId,
+        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadVersionsOfKindsAsync(IDataStoreTransaction transaction, Guid commitId,
             IReadOnlyCollection<ClassKind> classKinds, CancellationToken cancellationToken)
         {
             var sqlTransaction = transaction.AsSqlTransaction();
             ArgumentNullException.ThrowIfNull(classKinds);
 
-            return this.ReadVersionsAsync(sqlTransaction,
+            var parameters = await ReadStateParametersAsync(sqlTransaction, commitId, cancellationToken);
+
+            if (parameters.IsError)
+            {
+                return parameters.Errors;
+            }
+
+            return await this.ReadVersionsAsync(sqlTransaction,
                 $"SELECT {StoredColumns} FROM {StateAtCommit} WHERE state_commit.id = @commit_id AND data_version.class_kind = ANY(@class_kinds) AND NOT data_version.tombstone",
-                [CreateCommitParameter(commitId), new NpgsqlParameter<short[]>("class_kinds", [.. classKinds.Select(classKind => (short)classKind)])], cancellationToken);
+                [.. parameters.Value, new NpgsqlParameter<short[]>("class_kinds", [.. classKinds.Select(classKind => (short)classKind)])], cancellationToken);
         }
 
         /// <summary>
@@ -532,8 +555,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         {
             var sqlTransaction = transaction.AsSqlTransaction();
 
+            var parameters = await ReadStateParametersAsync(sqlTransaction, commitId, cancellationToken);
+
+            if (parameters.IsError)
+            {
+                return parameters.Errors;
+            }
+
             var versions = await this.ReadVersionsAsync(sqlTransaction, $"SELECT {StoredColumns} FROM {StateAtCommit} WHERE state_commit.id = @commit_id",
-                [CreateCommitParameter(commitId)], cancellationToken);
+                parameters.Value, cancellationToken);
 
             if (versions.IsError || versions.Value.Count != 0)
             {
@@ -569,6 +599,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
             return await this.ReadVersionsAsync(sqlTransaction, $"SELECT {StoredColumns} FROM {from} WHERE state_commit.id = @commit_id AND NOT data_version.tombstone",
                 [CreateCommitParameter(commitId), new NpgsqlParameter<Guid[]>("data_ids", [.. identityIds.Distinct()])], cancellationToken);
         }
+
+        /// <summary>
+        /// Gives <see cref="VersionedDataRepositoryBase.CommitState"/> over the parameters <c>@{side}_commit_id</c> and <c>@{side}_head_branch_id</c>.
+        /// </summary>
+        /// <param name="side">The prefix of the parameters.</param>
+        /// <returns>The SQL.</returns>
+        private static string CommitStateOf(string side) =>
+            CommitState.Replace("@commit_id", $"@{side}_commit_id", StringComparison.Ordinal)
+                .Replace($"@{HeadBranchIdParameter}", $"@{side}_{HeadBranchIdParameter}", StringComparison.Ordinal);
 
         /// <summary>
         /// Writes the SQL condition that keeps the rows whose <c>change_type</c> is one of <c>@change_types</c>, every row when it is empty.

@@ -27,7 +27,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     [Category("Integration")]
     public class SqlSchemaMigratorTestFixture
     {
-        private const string FabricScriptName = "fabric_0001_head_graph.sql";
+        private const string FabricScriptName = "fabric_head_graph.sql";
 
         [Test]
         public async Task VerifyMigrateAsync()

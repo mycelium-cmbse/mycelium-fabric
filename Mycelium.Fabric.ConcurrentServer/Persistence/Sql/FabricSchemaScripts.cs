@@ -23,7 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         /// <summary>
         /// The manifest resource name prefix shared by every embedded Fabric script.
         /// </summary>
-        private const string ResourcePrefix = "Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Migrations.";
+        private const string ResourcePrefix = "Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Schema.";
 
         /// <summary>
         /// Reads every embedded Fabric script, ordered by name so they can be applied in sequence.

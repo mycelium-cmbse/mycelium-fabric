@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
 
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Npgsql;
 
@@ -45,19 +46,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
             """;
 
         /// <summary>
-        /// The interval between two passes, the first one included.
-        /// </summary>
-        private static readonly TimeSpan ReclaimInterval = TimeSpan.FromMinutes(10);
-
-        /// <summary>
         /// Initializes a new instance of the <see cref="HeadPartitionReclaimer"/> class.
         /// </summary>
         /// <param name="dataSource">The data source of the database that holds the head graphs.</param>
+        /// <param name="options">The <see cref="HeadPartitionReclaimerOptions"/>.</param>
         /// <param name="logger">The logger reporting the reclaimed partitions and the failed passes.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        public HeadPartitionReclaimer(NpgsqlDataSource dataSource, ILogger<HeadPartitionReclaimer> logger)
+        public HeadPartitionReclaimer(NpgsqlDataSource dataSource, IOptions<HeadPartitionReclaimerOptions> options, ILogger<HeadPartitionReclaimer> logger)
         {
             this.DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+            this.Interval = (options ?? throw new ArgumentNullException(nameof(options))).Value.Interval;
             this.Logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
@@ -65,6 +63,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
         /// Gets the data source of the database that holds the head graphs.
         /// </summary>
         private NpgsqlDataSource DataSource { get; }
+
+        /// <summary>
+        /// Gets the interval between two passes, the first one included.
+        /// </summary>
+        private TimeSpan Interval { get; }
 
         /// <summary>
         /// Gets the logger reporting the reclaimed partitions and the failed passes.
@@ -109,7 +112,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
         /// <returns>A <see cref="Task"/> that completes when the host stops.</returns>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            using var timer = new PeriodicTimer(ReclaimInterval);
+            using var timer = new PeriodicTimer(this.Interval);
 
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
