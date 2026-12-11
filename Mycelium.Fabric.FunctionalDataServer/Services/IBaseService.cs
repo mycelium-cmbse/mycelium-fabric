@@ -22,31 +22,35 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
     /// <summary>
     /// Defines the Functional Data service operations of the objects of one concrete model class, from which every generated
-    /// <c>I&lt;ConcreteClass&gt;Service</c> derives.
+    /// <c>I&lt;ConcreteClass&gt;Service</c> derives. It extends <see cref="IThingService"/>, the steps the service runs on the objects of its class.
     /// </summary>
     /// <typeparam name="TThing">The DTO interface of the concrete model class the service is for.</typeparam>
     [SuppressMessage("Major Code Smell", "S2326:Unused type parameters should be removed",
         Justification = "TThing names the concrete class the service is for, so that each generated I<ConcreteClass>Service is a distinct contract.")]
-    public interface IBaseService<TThing> where TThing : class, IThing
+    public interface IBaseService<TThing> : IThingService where TThing : class, IThing
     {
         /// <summary>
-        /// Reads the object of the concrete class that has the specified identifier, with the referenced and contained objects that
-        /// <paramref name="queryParameter"/> requests.
+        /// Reads the object of the class of this service that has the specified identifier, with the referenced and contained objects that
+        /// <paramref name="queryParameter"/> requests; the identifier of an object of another class is a missing identifier.
         /// </summary>
         /// <param name="id">The identifier of the object to read.</param>
         /// <param name="queryParameter">The <see cref="QueryParameter"/> of the read; must not be null.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The objects read, which can be of other classes, or the errors of the read.</returns>
+        /// <returns>
+        /// The requested object followed by the included objects, which can be of other classes; a not-found error naming the class kind and
+        /// <paramref name="id"/> when no object of the class has it; or the errors of the read.
+        /// </returns>
         Task<ErrorOr<IReadOnlyList<IThing>>> ReadByIdAsync(Guid id, QueryParameter queryParameter, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Reads the objects of the concrete class that have the specified identifiers, with the referenced and contained objects that
-        /// <paramref name="queryParameter"/> requests.
+        /// Reads the objects of the class of this service that have the specified identifiers, with the referenced and contained objects that
+        /// <paramref name="queryParameter"/> requests. It serves the server's internal business: an identifier with no object of the class,
+        /// including that of an object of another class, is logged as a warning and skipped.
         /// </summary>
         /// <param name="ids">The identifiers of the objects to read.</param>
         /// <param name="queryParameter">The <see cref="QueryParameter"/> of the read; must not be null.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The objects read, which can be of other classes, or the errors of the read.</returns>
+        /// <returns>The requested objects found followed by the included objects, which can be of other classes, or the errors of the read.</returns>
         Task<ErrorOr<IReadOnlyList<IThing>>> ReadByIdsAsync(IReadOnlyList<Guid> ids, QueryParameter queryParameter, CancellationToken cancellationToken);
 
         /// <summary>

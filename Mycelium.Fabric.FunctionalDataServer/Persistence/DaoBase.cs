@@ -11,12 +11,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Collections.Generic;
+    using System.Data.Common;
     using System.Diagnostics.CodeAnalysis;
     using System.IO;
     using System.Linq;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+
+    using ErrorOr;
 
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Serializer.Json;
@@ -28,10 +31,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// <summary>
     /// Implements the <see cref="IDao{TDto}"/> operations once for the generated data access objects. Each generated data access object supplies the
     /// class kind and statements of its concrete class and binds their reference parameters; this base binds the <c>id</c>, <c>ids</c>,
-    /// <c>class_kind</c> and <c>data</c> parameters, decides which bindings each command uses, implements the untyped reads of
-    /// <see cref="IBaseDao"/> and writes no SQL. It assigns no managed reference: it stores the managed user references the DTO carries, which the
+    /// <c>class_kind</c> and <c>data</c> parameters, decides which bindings each command uses, implements the untyped reads and the
+    /// class kind of <see cref="IBaseDao"/> and writes no SQL. Its public operations take <see cref="IDataStoreTransaction"/> and recover the Npgsql
+    /// transaction it carries; its protected members keep <see cref="NpgsqlTransaction"/>. It assigns no managed reference: it stores the managed user references the DTO carries, which the
     /// service layer assigns. It names no managed property and assigns no time. After a create or update it passes the row that the statement
-    /// returned to the managed-time overrides, which apply the database-assigned times to the DTO passed in; nothing is read back.
+    /// returned to the managed-time overrides, which apply the database-assigned times to the DTO passed in; nothing is read back. Its three writes
+    /// return the <see cref="DataStoreErrors"/> error of a statement the database refuses and let any other database failure propagate.
     /// </summary>
     /// <typeparam name="TDto">The DTO interface of the concrete model class.</typeparam>
     [ExcludeFromCodeCoverage]
@@ -96,19 +101,25 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         protected abstract string DeleteSql { get; }
 
         /// <summary>
+        /// Gets the class kind of this data access object, for callers that hold it as an <see cref="IBaseDao"/>.
+        /// </summary>
+        string IBaseDao.ClassKind => this.ClassKind;
+
+        /// <summary>
         /// Reads every stored object of the exact concrete class, ordered by identifier.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored objects, or an empty list when none exists.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IReadOnlyList<TDto>> ReadAllAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<TDto>> ReadAllAsync(IDataStoreTransaction transaction, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
 
-            await using var command = CreateCommand(transaction, this.ReadAllSql);
+            await using var command = CreateCommand(npgsqlTransaction, this.ReadAllSql);
 
             this.AddClassKindParameter(command);
 
@@ -123,13 +134,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored object, or <see langword="null"/> when no object of the class has <paramref name="id"/>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<TDto> ReadByIdAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
+        public async Task<TDto> ReadByIdAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
 
-            await using var command = CreateCommand(transaction, this.ReadByIdSql);
+            await using var command = CreateCommand(npgsqlTransaction, this.ReadByIdSql);
 
             this.AddIdentityParameter(command, id);
             this.AddClassKindParameter(command);
@@ -150,11 +162,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// gives an empty list without a query.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IReadOnlyList<TDto>> ReadByIdsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<TDto>> ReadByIdsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
             ArgumentNullException.ThrowIfNull(ids);
 
             if (ids.Count == 0)
@@ -162,10 +175,47 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 return [];
             }
 
-            await using var command = CreateCommand(transaction, this.ReadByIdsSql);
+            await using var command = CreateCommand(npgsqlTransaction, this.ReadByIdsSql);
 
             this.AddIdentitiesParameter(command, ids);
             this.AddClassKindParameter(command);
+
+            return await this.ReadDtosAsync(command, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the stored objects of the exact concrete class whose index has the specified stored text value, ordered by identifier.
+        /// </summary>
+        /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
+        /// <param name="indexName">The modeled name of the index property.</param>
+        /// <param name="value">The searched value, compared with the stored text without conversion.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>The stored objects found, or an empty list when none matches.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/>, <paramref name="indexName"/> or <paramref name="value"/> is null.</exception>
+        /// <exception cref="ArgumentException">
+        /// The class has no index named <paramref name="indexName"/>, or <paramref name="transaction"/> is not the Npgsql transaction of the Functional
+        /// Data server.
+        /// </exception>
+        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+        public async Task<IReadOnlyList<TDto>> ReadByIndexAsync(IDataStoreTransaction transaction, string indexName, string value, CancellationToken cancellationToken)
+        {
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
+
+            ArgumentNullException.ThrowIfNull(indexName);
+            ArgumentNullException.ThrowIfNull(value);
+
+            var commandText = this.QueryReadByIndexSql(indexName)
+                ?? throw new ArgumentException($"The class {this.ClassKind} has no index named '{indexName}'.", nameof(indexName));
+
+            await using var command = CreateCommand(npgsqlTransaction, commandText);
+
+            this.AddClassKindParameter(command);
+
+            command.Parameters.Add(new NpgsqlParameter("value", NpgsqlDbType.Text)
+            {
+                Value = value
+            });
 
             return await this.ReadDtosAsync(command, cancellationToken);
         }
@@ -178,9 +228,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The stored object, or <see langword="null"/> when no object of the class has <paramref name="id"/>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IThing> ReadThingByIdAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
+        public async Task<IThing> ReadThingByIdAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken)
         {
             return await this.ReadByIdAsync(transaction, id, cancellationToken);
         }
@@ -196,9 +247,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// gives an empty list without a query.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<IReadOnlyList<IThing>> ReadThingsByIdsAsync(NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<IThing>> ReadThingsByIdsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         {
             return await this.ReadByIdsAsync(transaction, ids, cancellationToken);
         }
@@ -212,22 +264,26 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
         /// <paramref name="dto"/>, with the managed date and time values the root insert returned applied to it through
-        /// <see cref="ApplyManagedTimesOnCreate"/>; nothing is read back.
+        /// <see cref="ApplyManagedTimesOnCreate"/>, nothing being read back; or the <see cref="DataStoreErrors"/> error, naming the class kind and the
+        /// identifier, of a statement the database refuses.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
+        /// <exception cref="NpgsqlException">The database fails a statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<TDto> CreateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
+        public async Task<ErrorOr<TDto>> CreateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
             ArgumentNullException.ThrowIfNull(dto);
 
             await using var data = new MemoryStream();
 
             await this.serializer.SerializeAsync(dto, data, new JsonWriterOptions(), cancellationToken);
 
-            await using (var command = CreateCommand(transaction, this.CreateSql))
+            try
             {
+                await using var command = CreateCommand(npgsqlTransaction, this.CreateSql);
+
                 this.AddIdentityParameter(command, dto.Id);
                 this.AddClassKindParameter(command);
                 this.AddDataParameter(command, GetBytes(data));
@@ -245,8 +301,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                     // Reads every result set of the batch, so that a failure of a later statement is raised here.
                 }
             }
+            catch (DbException exception) when (exception.TryToDataStoreError(this.ClassKind, dto.Id, out var error))
+            {
+                return error;
+            }
 
-            return dto;
+            return dto.ToErrorOr();
         }
 
         /// <summary>
@@ -259,45 +319,54 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
         /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it through
-        /// <see cref="ApplyManagedTimesOnUpdate"/>, nothing being read back; <see langword="null"/> when no object of the class has the identifier, in
-        /// which case nothing is written.
+        /// <see cref="ApplyManagedTimesOnUpdate"/>, nothing being read back; the <see cref="DataStoreErrors.NotFound"/> error when no object of the
+        /// class has the identifier, in which case nothing is written; or the <see cref="DataStoreErrors"/> error, naming the class kind and the
+        /// identifier, of a statement the database refuses.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
+        /// <exception cref="NpgsqlException">The database fails a statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<TDto> UpdateAsync(NpgsqlTransaction transaction, TDto dto, CancellationToken cancellationToken)
+        public async Task<ErrorOr<TDto>> UpdateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
             ArgumentNullException.ThrowIfNull(dto);
 
             await using var data = new MemoryStream();
 
             await this.serializer.SerializeAsync(dto, data, new JsonWriterOptions(), cancellationToken);
 
-            await using (var command = CreateCommand(transaction, this.UpdateDataSql))
+            try
             {
-                this.AddIdentityParameter(command, dto.Id);
-                this.AddClassKindParameter(command);
-                this.AddDataParameter(command, GetBytes(data));
-
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-                if (await reader.ReadAsync(cancellationToken))
+                await using (var command = CreateCommand(npgsqlTransaction, this.UpdateDataSql))
                 {
-                    this.ApplyManagedTimesOnUpdate(dto, reader);
+                    this.AddIdentityParameter(command, dto.Id);
+                    this.AddClassKindParameter(command);
+                    this.AddDataParameter(command, GetBytes(data));
+
+                    await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+                    if (await reader.ReadAsync(cancellationToken))
+                    {
+                        this.ApplyManagedTimesOnUpdate(dto, reader);
+                    }
+
+                    await reader.CloseAsync();
+
+                    if (reader.RecordsAffected == 0)
+                    {
+                        return DataStoreErrors.NotFound(this.ClassKind, dto.Id);
+                    }
                 }
 
-                await reader.CloseAsync();
-
-                if (reader.RecordsAffected == 0)
-                {
-                    return null;
-                }
+                await this.UpdateRelationsAsync(npgsqlTransaction, dto, cancellationToken);
+            }
+            catch (DbException exception) when (exception.TryToDataStoreError(this.ClassKind, dto.Id, out var error))
+            {
+                return error;
             }
 
-            await this.UpdateRelationsAsync(transaction, dto, cancellationToken);
-
-            return dto;
+            return dto.ToErrorOr();
         }
 
         /// <summary>
@@ -307,21 +376,41 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="id">The identifier of the object to delete.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <see langword="true"/> when the object was deleted; <see langword="false"/> when no object of the class has <paramref name="id"/>.
+        /// <see langword="true"/> when the object was deleted; <see langword="false"/> when no object of the class has <paramref name="id"/>; or the
+        /// <see cref="DataStoreErrors"/> error, naming the class kind and the identifier, of a delete the database refuses.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the statement.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
+        /// <exception cref="NpgsqlException">The database fails the statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        public async Task<bool> DeleteAsync(NpgsqlTransaction transaction, Guid id, CancellationToken cancellationToken)
+        public async Task<ErrorOr<bool>> DeleteAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(transaction);
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
 
-            await using var command = CreateCommand(transaction, this.DeleteSql);
+            try
+            {
+                await using var command = CreateCommand(npgsqlTransaction, this.DeleteSql);
 
-            this.AddIdentityParameter(command, id);
-            this.AddClassKindParameter(command);
+                this.AddIdentityParameter(command, id);
+                this.AddClassKindParameter(command);
 
-            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+                return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+            }
+            catch (DbException exception) when (exception.TryToDataStoreError(this.ClassKind, id, out var error))
+            {
+                return error;
+            }
+        }
+
+        /// <summary>
+        /// Queries the statement that reads the stored objects of the concrete class whose index has the bound <c>value</c>, ordered by identifier;
+        /// this base implementation returns <see langword="null"/>, for a class with no index.
+        /// </summary>
+        /// <param name="indexName">The modeled name of the index property.</param>
+        /// <returns>The statement, or <see langword="null"/> when the class has no index named <paramref name="indexName"/>.</returns>
+        protected virtual string QueryReadByIndexSql(string indexName)
+        {
+            return null;
         }
 
         /// <summary>
