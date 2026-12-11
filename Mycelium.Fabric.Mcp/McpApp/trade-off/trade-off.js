@@ -443,9 +443,58 @@ function drawRejected(name, reason) {
     return line;
 }
 
-// The namespace of the SVG elements, and the box of the chart: its size and the edges of the area of the points.
+// The namespace of the SVG elements.
 const SVG_NS = "http://www.w3.org/2000/svg";
-const BOX = { width: 560, height: 320, left: 56, right: 544, top: 16, bottom: 276 };
+
+// The room around the area of the points, for the ticks and the names of the axes, in pixels.
+const MARGIN = { left: 56, right: 16, top: 16, bottom: 44 };
+
+// The size of the chart while the page gives it no room, as when the view is hidden; a narrow page keeps its proportions.
+const DEFAULT_SIZE = { width: 560, height: 320 };
+
+// The layout with the three cards side by side, where the centre card has the height of its row: as in trade-off.css.
+const WIDE_LAYOUT = "(min-width: 900px)";
+
+/**
+ * Makes the box of a chart: its size and the edges of the area of the points.
+ * @param {number} width The width of the chart, in pixels.
+ * @param {number} height The height of the chart, in pixels.
+ * @returns {{width: number, height: number, left: number, right: number, top: number, bottom: number}} The box.
+ */
+function boxOf(width, height) {
+    return { width, height, left: MARGIN.left, right: width - MARGIN.right, top: MARGIN.top, bottom: height - MARGIN.bottom };
+}
+
+// The box of the chart drawn last.
+let chartBox = boxOf(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
+
+/**
+ * Measures the room of the chart, so that it fills the centre card with its text at the usual size: in the wide layout the
+ * chart takes the height of the card; in a narrow page it keeps the proportions of the default size, 360 pixels high at
+ * most. Without room, as while the view is hidden, the chart has the default size.
+ * @returns {{width: number, height: number, left: number, right: number, top: number, bottom: number}} The box.
+ */
+function measureBox() {
+    const chart = $("chart");
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(chart) : null;
+    const across = style ? Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight) : 0;
+    const down = style ? Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom) : 0;
+    const width = Math.floor((chart.clientWidth ?? 0) - across);
+    if (Number.isNaN(width) || width <= 0) return boxOf(DEFAULT_SIZE.width, DEFAULT_SIZE.height);
+    if (window.matchMedia?.(WIDE_LAYOUT).matches) return boxOf(Math.max(width, 280), Math.max(Math.floor(chart.clientHeight - down), 240));
+    return boxOf(Math.max(width, 280), Math.max(Math.min(Math.round(width * DEFAULT_SIZE.height / DEFAULT_SIZE.width), 360), 200));
+}
+
+/**
+ * Tells the host the size of the page, and draws the chart again when its room has changed, as when the view opens in full
+ * screen or the window changes size.
+ */
+function onResize() {
+    sendSize();
+    if (!study || !state || $("chart").querySelector("svg") === null) return;
+    const room = measureBox();
+    if (room.width !== chartBox.width || room.height !== chartBox.height) drawChart(study, chartKind(study));
+}
 
 /**
  * Creates an SVG element.
@@ -537,6 +586,7 @@ const CHART_HEADINGS = {
 function drawChart(study, kind) {
     const target = $("chart");
     target.replaceChildren();
+    chartBox = measureBox();
     [$("chart-title").textContent, $("chart-hint").textContent] = CHART_HEADINGS[kind];
 
     const [xName, yName] = study.axes ?? [];
@@ -554,21 +604,21 @@ function drawChart(study, kind) {
     const ys = [today[yName], ...study.points.map(point => point.totals[yName])];
     const limits = limitsOn(study, [xName, yName]);
     for (const limit of limits) (limit.attribute === xName ? xs : ys).push(limit.threshold);
-    const x = makeScale(xs, BOX.left, BOX.right);
-    const y = makeScale(ys, BOX.bottom, BOX.top);
+    const x = makeScale(xs, chartBox.left, chartBox.right);
+    const y = makeScale(ys, chartBox.bottom, chartBox.top);
 
-    const chart = svg("svg", { viewBox: `0 0 ${BOX.width} ${BOX.height}`, class: "tr-svg" });
+    const chart = svg("svg", { viewBox: `0 0 ${chartBox.width} ${chartBox.height}`, class: "tr-svg" });
 
     for (const value of ticks(x)) {
-        chart.append(svg("line", { x1: x.at(value), x2: x.at(value), y1: BOX.top, y2: BOX.bottom, class: "tr-gridline" }));
-        chart.append(svg("text", { x: x.at(value), y: BOX.bottom + 16, "text-anchor": "middle" }, formatNumber(value)));
+        chart.append(svg("line", { x1: x.at(value), x2: x.at(value), y1: chartBox.top, y2: chartBox.bottom, class: "tr-gridline" }));
+        chart.append(svg("text", { x: x.at(value), y: chartBox.bottom + 16, "text-anchor": "middle" }, formatNumber(value)));
     }
     for (const value of ticks(y)) {
-        chart.append(svg("line", { x1: BOX.left, x2: BOX.right, y1: y.at(value), y2: y.at(value), class: "tr-gridline" }));
-        chart.append(svg("text", { x: BOX.left - 6, y: y.at(value) + 3, "text-anchor": "end" }, formatNumber(value)));
+        chart.append(svg("line", { x1: chartBox.left, x2: chartBox.right, y1: y.at(value), y2: y.at(value), class: "tr-gridline" }));
+        chart.append(svg("text", { x: chartBox.left - 6, y: y.at(value) + 3, "text-anchor": "end" }, formatNumber(value)));
     }
-    const middleY = (BOX.top + BOX.bottom) / 2;
-    chart.append(svg("text", { x: (BOX.left + BOX.right) / 2, y: BOX.height - 8, "text-anchor": "middle", class: "tr-axis" }, axisName(xName)));
+    const middleY = (chartBox.top + chartBox.bottom) / 2;
+    chart.append(svg("text", { x: (chartBox.left + chartBox.right) / 2, y: chartBox.height - 8, "text-anchor": "middle", class: "tr-axis" }, axisName(xName)));
     chart.append(svg("text", { x: 14, y: middleY, "text-anchor": "middle", transform: `rotate(-90 14 ${middleY})`, class: "tr-axis" }, axisName(yName)));
 
     for (const limit of limits) drawLimit(chart, limit, limit.attribute === xName, limit.attribute === xName ? x : y);
@@ -792,26 +842,26 @@ function drawBars(study, name) {
     const values = [0, ...bars.map(bar => bar.value), ...limits.map(limit => limit.threshold)];
     const min = Math.min(...values);
     const max = Math.max(...values) + ((Math.max(...values) - min) * 0.1 || 1);
-    const y = { min, max, at: value => BOX.bottom - (value - min) / (max - min) * (BOX.bottom - BOX.top) };
+    const y = { min, max, at: value => chartBox.bottom - (value - min) / (max - min) * (chartBox.bottom - chartBox.top) };
 
-    const chart = svg("svg", { viewBox: `0 0 ${BOX.width} ${BOX.height}`, class: "tr-svg" });
+    const chart = svg("svg", { viewBox: `0 0 ${chartBox.width} ${chartBox.height}`, class: "tr-svg" });
     for (const value of ticks(y)) {
-        chart.append(svg("line", { x1: BOX.left, x2: BOX.right, y1: y.at(value), y2: y.at(value), class: "tr-gridline" }));
-        chart.append(svg("text", { x: BOX.left - 6, y: y.at(value) + 3, "text-anchor": "end" }, formatNumber(value)));
+        chart.append(svg("line", { x1: chartBox.left, x2: chartBox.right, y1: y.at(value), y2: y.at(value), class: "tr-gridline" }));
+        chart.append(svg("text", { x: chartBox.left - 6, y: y.at(value) + 3, "text-anchor": "end" }, formatNumber(value)));
     }
-    const middleY = (BOX.top + BOX.bottom) / 2;
+    const middleY = (chartBox.top + chartBox.bottom) / 2;
     chart.append(svg("text", { x: 14, y: middleY, "text-anchor": "middle", transform: `rotate(-90 14 ${middleY})`, class: "tr-axis" }, axisName(name)));
 
-    const slot = (BOX.right - BOX.left) / bars.length;
+    const slot = (chartBox.right - chartBox.left) / bars.length;
     const width = Math.min(56, slot * 0.6);
     bars.forEach((bar, index) => {
-        const x = BOX.left + slot * index + (slot - width) / 2;
+        const x = chartBox.left + slot * index + (slot - width) / 2;
         const top = Math.min(y.at(bar.value), y.at(0));
         const group = svg("g", { class: bar.className + (bar.number === state.selected ? " on" : "") });
         group.append(svg("title", {}, bar.tooltip + " · " + withUnit(bar.value, name)));
         group.append(svg("rect", { x, y: top, width, height: Math.abs(y.at(0) - y.at(bar.value)), rx: 3 }));
         group.append(svg("text", { x: x + width / 2, y: top - 5, "text-anchor": "middle", class: "tr-bar-value" }, withUnit(bar.value, name)));
-        group.append(svg("text", { x: x + width / 2, y: BOX.bottom + 16, "text-anchor": "middle" }, bar.label));
+        group.append(svg("text", { x: x + width / 2, y: chartBox.bottom + 16, "text-anchor": "middle" }, bar.label));
         if (bar.number !== undefined) group.dataset.option = bar.number;
         chart.append(group);
     });
@@ -860,15 +910,15 @@ function drawLimit(chart, limit, onX, scale) {
     const size = Math.abs(end - at);
     const label = (limit.name ?? limit.description) + " · " + withUnit(limit.threshold, limit.attribute);
     const area = onX
-        ? { x: from, y: BOX.top, width: size, height: BOX.bottom - BOX.top }
-        : { x: BOX.left, y: from, width: BOX.right - BOX.left, height: size };
+        ? { x: from, y: chartBox.top, width: size, height: chartBox.bottom - chartBox.top }
+        : { x: chartBox.left, y: from, width: chartBox.right - chartBox.left, height: size };
     if (limit.operator !== "==") chart.append(svg("rect", { ...area, class: "tr-forbidden" }));
     if (onX) {
-        chart.append(svg("line", { x1: at, x2: at, y1: BOX.top, y2: BOX.bottom, class: "tr-limit" }));
-        chart.append(svg("text", { x: at - 4, y: BOX.top + 12, "text-anchor": "end", class: "tr-limit-label" }, label));
+        chart.append(svg("line", { x1: at, x2: at, y1: chartBox.top, y2: chartBox.bottom, class: "tr-limit" }));
+        chart.append(svg("text", { x: at - 4, y: chartBox.top + 12, "text-anchor": "end", class: "tr-limit-label" }, label));
     } else {
-        chart.append(svg("line", { x1: BOX.left, x2: BOX.right, y1: at, y2: at, class: "tr-limit" }));
-        chart.append(svg("text", { x: BOX.right - 4, y: at - 4, "text-anchor": "end", class: "tr-limit-label" }, label));
+        chart.append(svg("line", { x1: chartBox.left, x2: chartBox.right, y1: at, y2: at, class: "tr-limit" }));
+        chart.append(svg("text", { x: chartBox.right - 4, y: at - 4, "text-anchor": "end", class: "tr-limit-label" }, label));
     }
 }
 
@@ -1382,5 +1432,7 @@ $("objectives").addEventListener("keydown", onObjectiveKey);
 $("options").addEventListener("click", onOptionClick);
 $("chart").addEventListener("click", onOptionClick);
 listenToHost(onFirstStudy, onHostContext);
-new ResizeObserver(sendSize).observe(document.body);
+const resizing = new ResizeObserver(onResize);
+resizing.observe(document.body);
+resizing.observe($("chart"));
 start();

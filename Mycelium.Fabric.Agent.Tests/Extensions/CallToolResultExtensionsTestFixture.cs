@@ -12,13 +12,17 @@ namespace Mycelium.Fabric.Agent.Tests.Extensions
     using System;
     using System.Text.Json;
 
+    using ModelContextProtocol;
     using ModelContextProtocol.Protocol;
 
     using Mycelium.Fabric.Agent.Extensions;
+    using Mycelium.Fabric.Mcp.Tools;
 
     [TestFixture]
     public class CallToolResultExtensionsTestFixture
     {
+        private static readonly string[] NotAReview = ["not", "a", "review"];
+
         [Test]
         public void VerifyToModelContent()
         {
@@ -50,6 +54,39 @@ namespace Mycelium.Fabric.Agent.Tests.Extensions
                 Assert.That(linkContent.RawRepresentation, Is.SameAs(withLinkOnly));
                 Assert.That(emptyContent.Text, Is.EqualTo("[]"));
             }
+        }
+
+        [Test]
+        public void VerifyIsRefusedBatch()
+        {
+            Assert.That(() => ((CallToolResult)null).IsRefusedBatch(), Throws.TypeOf<ArgumentNullException>());
+
+            var refused = Review(BatchReviewStatus.Refused);
+            var pending = Review(BatchReviewStatus.Pending);
+            var applied = Review(BatchReviewStatus.Applied);
+            var rejected = Review(BatchReviewStatus.Rejected);
+            var otherView = new CallToolResult { Content = [], StructuredContent = JsonSerializer.SerializeToElement(NotAReview) };
+            var withoutView = new CallToolResult { Content = [new TextContentBlock { Text = "Refused" }] };
+
+            // Only a batch that Fabric has refused leaves the LLM something to do after its view.
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(refused.IsRefusedBatch(), Is.True);
+                Assert.That(pending.IsRefusedBatch(), Is.False);
+                Assert.That(applied.IsRefusedBatch(), Is.False);
+                Assert.That(rejected.IsRefusedBatch(), Is.False);
+                Assert.That(otherView.IsRefusedBatch(), Is.False);
+                Assert.That(withoutView.IsRefusedBatch(), Is.False);
+            }
+        }
+
+        private static CallToolResult Review(BatchReviewStatus status)
+        {
+            return new CallToolResult
+            {
+                Content = [new TextContentBlock { Text = "The result for the AI assistant." }],
+                StructuredContent = JsonSerializer.SerializeToElement(new BatchReview(status, "The message of the batch."), McpJsonUtilities.DefaultOptions)
+            };
         }
     }
 }

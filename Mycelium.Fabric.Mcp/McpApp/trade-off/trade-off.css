@@ -5,7 +5,8 @@
 }
 
 .tr { padding: 14px 16px; }
-.tr.full { min-height: 100vh; display: flex; flex-direction: column; }
+/* In full screen the cards lie on the background of the page, as the diagrams of Bloom. */
+.tr.full { min-height: 100vh; display: flex; flex-direction: column; background: var(--page); }
 .tr.full .tr-grid { flex: 1; }
 .tr-title { font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
 .tr-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
@@ -24,7 +25,8 @@
     .tr-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
     .tr-list .tr-scroll { max-height: none; overflow: visible; }
     #chart { min-height: 0; }
-    #chart .tr-svg { flex: 1 1 0; min-height: 0; max-height: 440px; }
+    /* The chart fills the card: the script draws it again at the size of its room (measureBox). */
+    #chart .tr-svg { flex: 1 1 0; min-height: 0; max-height: none; }
 }
 
 .tr-card {
@@ -65,7 +67,7 @@
 
 .tr-option { display: flex; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .tr-option:hover { background: var(--muted-bg); }
-.tr-option.on { background: var(--primary-50); box-shadow: inset 3px 0 var(--primary); }
+.tr-option.on { background: var(--primary-50); }
 .tr-rank { flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--primary); color: #fff; font: 600 11px/22px var(--mono); text-align: center; }
 .tr-rank.n2 { background: var(--rank2); }
 .tr-rank.n3 { background: var(--rank3); }
@@ -75,6 +77,7 @@
 .tr-worse { color: var(--danger); }
 .tr-checks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 
+#closest { margin: 0; padding: 10px 12px 6px; }
 #excluded { padding: 0 12px; margin-bottom: 12px; }
 .tr-scroll { max-height: 200px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .tr-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

@@ -70,7 +70,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 ChatClientMockExtensions.ToolCall("call-2", "check_requirements", []),
                 ChatClientMockExtensions.Text("Some requirements are not satisfied."),
                 ChatClientMockExtensions.ToolCall("call-3", "check_requirements", []),
-                ChatClientMockExtensions.Text("Some requirements are still not satisfied."),
+                ChatClientMockExtensions.Text("The view shows them."),
                 ChatClientMockExtensions.ToolCall("call-4", "check_requirements", new Dictionary<string, object> { ["offset"] = -1 }),
                 ChatClientMockExtensions.Text("The check failed."));
             var agent = application.Services.GetRequiredService<IHyphaAgent>();
@@ -108,23 +108,31 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(UserTexts(calls[3]), Is.EqualTo(["Who are you?"]));
             }
 
-            // A tool with an MCP App: its app comes with its result for a client that shows the apps, and only for it.
+            // A tool with an MCP App: its app comes with its result for a client that shows the apps, and only for it. The view
+            // ends the answer: the LLM writes about the result for a client without apps only.
             var withoutApps = await agent.RunAsync("user-3:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, null, CancellationToken.None).ToListAsync();
             var appCapability = new McpUiClientCapabilities { MimeTypes = [McpApps.HtmlMimeType] };
             var withApps = await agent.RunAsync("user-4:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, appCapability, CancellationToken.None).ToListAsync();
             var apps = withApps.SelectMany(update => update.Contents).OfType<McpAppContent>().ToList();
             var resultPart = withApps.Find(update => update.Contents.OfType<FunctionResultContent>().Any());
+            var callsAfterTheView = calls.Count;
+
+            await agent.RunAsync("user-4:project-1", new ChatMessage(ChatRole.User, "Which ones?"), null, appCapability, CancellationToken.None).ToListAsync();
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(answer.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
                 Assert.That(withoutApps.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(string.Concat(withoutApps.Select(update => update.Text)), Is.EqualTo("Some requirements are not satisfied."));
                 Assert.That(apps, Has.Count.EqualTo(1));
                 Assert.That(apps[0].CallId, Is.EqualTo("call-3"));
                 Assert.That(apps[0].ResourceUri, Is.EqualTo(ModelHealthResource.Uri));
                 Assert.That(apps[0].ToolInput, Is.Empty);
                 Assert.That(apps[0].Result.Content[0], Is.TypeOf<TextContentBlock>().With.Property(nameof(TextContentBlock.Text)).Contains("satisfiedCount"));
                 Assert.That(resultPart?.Contents, Does.Contain(apps[0]));
+                Assert.That(string.Concat(withApps.Select(update => update.Text)), Is.Empty);
+                Assert.That(callsAfterTheView, Is.EqualTo(7));
+                Assert.That(calls[7].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Select(result => result.CallId), Is.EqualTo(["call-3"]));
                 Assert.That(calls[7].Messages.SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
                 Assert.That(agent.GetHistory("user-4:project-1").SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
             }
@@ -142,6 +150,7 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(keptResults, Has.Count.EqualTo(2));
                 Assert.That(keptResults.Select(result => result.Result), Has.All.TypeOf<TextContent>().With.Property(nameof(AIContent.RawRepresentation)).Null);
                 Assert.That(failed.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
+                Assert.That(string.Concat(failed.Select(update => update.Text)), Is.EqualTo("The check failed."));
                 Assert.That(failedResult.Result?.ToString(), Does.Contain("\"isError\":true").And.Contain("The offset must be 0 or greater."));
             }
         }

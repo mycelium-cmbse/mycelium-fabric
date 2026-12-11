@@ -9,7 +9,9 @@
     --bloom-border:   light-dark(#E3E8ED, #4a4a46);
     --bloom-danger:   light-dark(#D44545, #f97066);
     --bloom-success:  light-dark(#338C4D, #6cc08b);
-    --card:       var(--color-background-primary,   var(--bloom-card));
+    --bloom-page:     light-dark(#F7FAFC, #0d121a);
+    --page:       var(--color-background-secondary, var(--bloom-page));
+    --card:      var(--color-background-primary,   var(--bloom-card));
     --muted-bg:   var(--color-background-secondary, var(--bloom-muted-bg));
     --fg:         var(--color-text-primary,         var(--bloom-fg));
     --fg2:        var(--color-text-secondary,       var(--bloom-fg2));
@@ -39,6 +41,8 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .ic { flex: none; display: block; }
 
 .mcp { background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
+/* In full screen the view is the page itself: no frame around it. */
+.mcp.full { border: 0; border-radius: 0; }
 
 /* Inside the cards, our palette whatever the host's colours: only the background of the page and light or dark follow the host. */
 .bloom-palette {

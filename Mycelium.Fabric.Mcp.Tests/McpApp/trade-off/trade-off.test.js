@@ -585,6 +585,39 @@ describe("trade-off view", () => {
             assert.equal(chart.querySelector(".tr-limit-label").textContent, "REQ-MASS · 120 kg");
         });
 
+        it("fills the room of the centre card in the wide layout, and draws the chart again only when the room changes", async () => {
+            await open(study());
+            const chart = byId(page, "chart");
+            globalThis.window.matchMedia = query => ({ matches: query === "(min-width: 900px)" });
+            Object.assign(chart, { clientWidth: 820, clientHeight: 610 });
+
+            page.resize();
+            const drawn = chart.querySelector("svg");
+            const middle = drawn.querySelector(".tr-axis").getAttribute("x");
+            page.resize();
+            const kept = chart.querySelector("svg") === drawn;
+            chart.clientWidth = 1020;
+            page.resize();
+
+            assert.deepEqual([drawn.getAttribute("viewBox"), middle, kept], ["0 0 820 610", "430", true]);
+            assert.equal(chart.querySelector("svg").getAttribute("viewBox"), "0 0 1020 610");
+        });
+
+        it("keeps the proportions of the chart in a narrow page, and its default size while the view has no room", async () => {
+            await open(study());
+            const chart = byId(page, "chart");
+            globalThis.window.matchMedia = () => ({ matches: false });
+            const sizes = [];
+
+            for (const width of [700, 420, 0]) {
+                chart.clientWidth = width;
+                page.resize();
+                sizes.push(chart.querySelector("svg").getAttribute("viewBox"));
+            }
+
+            assert.deepEqual(sizes, ["0 0 700 360", "0 0 420 240", "0 0 560 320"]);
+        });
+
         it("draws a single total as bars, today then each best option, with the limit across them and its legend", async () => {
             await open(study({ attributes: [{ name: "mass", unit: "kg" }], axes: ["mass"], objectives: [{ attribute: "mass", direction: "Minimize" }] }));
 
