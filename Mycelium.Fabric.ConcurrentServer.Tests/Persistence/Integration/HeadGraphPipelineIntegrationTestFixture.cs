@@ -35,7 +35,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using Npgsql;
 
     using SysML2.NET.Common;
+    using SysML2.NET.Core;
+    using SysML2.NET.Core.DTO.Core.Classifiers;
     using SysML2.NET.Core.DTO.Core.Features;
+    using SysML2.NET.Core.DTO.Core.Types;
     using SysML2.NET.Core.DTO.Kernel.Associations;
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Elements;
@@ -531,7 +534,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 ], CancellationToken.None);
 
                 var put = await new HeadRepository().PutAsync(transaction, this.mainBranchId, this.projectId,
-                    [new HeadElement(this.dependency.Id, historicVersionId, null, false, true, [new HeadReference("client", this.referrer.Id, true)])], CancellationToken.None);
+                    [new HeadElement(this.dependency.Id, historicVersionId, ClassKind.Dependency, null, false, true, false, [new HeadReference("client", this.referrer.Id, true)])],
+                    CancellationToken.None);
 
                 using (Assert.EnterMultipleScope())
                 {
@@ -683,12 +687,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         {
             var other = Named<PartUsage>("other");
             var otherMembership = Own(this.root, other);
+            var third = Named<PartUsage>("third");
+            var thirdMembership = Own(this.root, third);
             var connector = Named<ConnectionUsage>("connector");
             var connectorMembership = Own(this.root, connector);
             var (referrerEnd, referrerEndMembership) = EndFeature<ReferenceUsage>(connector);
             var (otherEnd, otherEndMembership) = EndFeature<ReferenceUsage>(connector);
             var referrerSubsetting = ReferenceTo(referrerEnd, this.referrer);
             var otherSubsetting = ReferenceTo(otherEnd, other);
+
+            var survivingConnector = Named<ConnectionUsage>("connector between other features");
+            var survivingConnectorMembership = Own(this.root, survivingConnector);
+            var (survivingReferrerEnd, survivingReferrerEndMembership) = EndFeature<ReferenceUsage>(survivingConnector);
+            var (thirdEnd, thirdEndMembership) = EndFeature<ReferenceUsage>(survivingConnector);
+            var survivingReferrerSubsetting = ReferenceTo(survivingReferrerEnd, this.referrer);
+            var thirdSubsetting = ReferenceTo(thirdEnd, third);
 
             var inheritingConnector = Named<ConnectionUsage>("connector inheriting its ends");
             var inheritingConnectorMembership = Own(this.root, inheritingConnector);
@@ -697,22 +710,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var association = Named<Association>("association");
             var associationMembership = Own(this.root, association);
             var (associationEnd, associationEndMembership) = EndFeature<Feature>(association);
-            var associationEndTyping = new FeatureTyping
-            {
-                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = associationEnd.Id, TypedFeature = associationEnd.Id, Type = this.definition.Id
-            };
-
-            associationEnd.OwnedRelationship.Add(associationEndTyping.Id);
+            var associationEndTyping = Typing(associationEnd, this.definition);
 
             var subsettingAssociation = Named<Association>("association typed through subsetting");
             var subsettingAssociationMembership = Own(this.root, subsettingAssociation);
             var (subsettingEnd, subsettingEndMembership) = EndFeature<Feature>(subsettingAssociation);
             var endSubsetting = Subsets(subsettingEnd, this.referrer);
 
-            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(connectorMembership), Version(connector),
-                Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting), Version(otherEndMembership), Version(otherEnd), Version(otherSubsetting),
-                Version(inheritingConnectorMembership), Version(inheritingConnector), Version(inheritance), Version(associationMembership), Version(association),
-                Version(associationEndMembership), Version(associationEnd), Version(associationEndTyping), Version(subsettingAssociationMembership),
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(thirdMembership), Version(third),
+                Version(connectorMembership), Version(connector), Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting),
+                Version(otherEndMembership), Version(otherEnd), Version(otherSubsetting), Version(survivingConnectorMembership), Version(survivingConnector),
+                Version(survivingReferrerEndMembership), Version(survivingReferrerEnd), Version(survivingReferrerSubsetting), Version(thirdEndMembership), Version(thirdEnd),
+                Version(thirdSubsetting), Version(inheritingConnectorMembership), Version(inheritingConnector), Version(inheritance), Version(associationMembership),
+                Version(association), Version(associationEndMembership), Version(associationEnd), Version(associationEndTyping), Version(subsettingAssociationMembership),
                 Version(subsettingAssociation), Version(subsettingEndMembership), Version(subsettingEnd), Version(endSubsetting));
 
             Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
@@ -738,13 +748,312 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                     otherSubsetting.Id, inheritingConnector.Id, inheritingConnectorMembership.Id, inheritance.Id
                 ]));
 
+                Assert.That(await this.ElementIdsAsync(otherDeleted.Value.Id), Is.SupersetOf([survivingConnector.Id, survivingReferrerSubsetting.Id, thirdSubsetting.Id]));
+
                 Assert.That((await this.ChangeAsync(definitionDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.SupersetOf([
-                    association.Id, associationMembership.Id, associationEndMembership.Id, associationEnd.Id, associationEndTyping.Id, subsettingAssociation.Id,
-                    subsettingAssociationMembership.Id, subsettingEndMembership.Id, subsettingEnd.Id, endSubsetting.Id
+                    association.Id, associationMembership.Id, associationEndMembership.Id, associationEnd.Id, associationEndTyping.Id
+                ]).And.Not.Contains(subsettingAssociation.Id));
+
+                Assert.That(await this.ElementIdsAsync(definitionDeleted.Value.Id), Is.SupersetOf([this.referrer.Id, subsettingAssociation.Id, endSubsetting.Id]));
+                Assert.That(await this.HeadDriftAsync(definitionDeleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingWhatTypesAnAssociationEnd_DeletesTheAssociationAndKeepsTheConnectorsItTypes()
+        {
+            var otherDefinition = Named<PartDefinition>("other definition");
+            var otherDefinitionMembership = Own(this.root, otherDefinition);
+            var other = Named<PartUsage>("other");
+            var otherMembership = Own(this.root, other);
+
+            var connectionDefinition = Named<ConnectionDefinition>("connection definition");
+            var connectionDefinitionMembership = Own(this.root, connectionDefinition);
+            var (sourceEnd, sourceEndMembership) = EndFeature<ReferenceUsage>(connectionDefinition);
+            var (targetEnd, targetEndMembership) = EndFeature<ReferenceUsage>(connectionDefinition);
+            var sourceEndTyping = Typing(sourceEnd, this.definition);
+            var targetEndTyping = Typing(targetEnd, otherDefinition);
+
+            var connection = Named<ConnectionUsage>("connection typed by the definition");
+            var connectionMembership = Own(this.root, connection);
+            var connectionTyping = Typing(connection, connectionDefinition);
+            var (connectionSourceEnd, connectionSourceEndMembership) = EndFeature<ReferenceUsage>(connection);
+            var (connectionTargetEnd, connectionTargetEndMembership) = EndFeature<ReferenceUsage>(connection);
+            var sourceRedefinition = Redefines(connectionSourceEnd, sourceEnd);
+            var targetRedefinition = Redefines(connectionTargetEnd, targetEnd);
+            var sourceSubsetting = ReferenceTo(connectionSourceEnd, this.referrer);
+            var targetSubsetting = ReferenceTo(connectionTargetEnd, other);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherDefinitionMembership), Version(otherDefinition), Version(otherMembership),
+                Version(other), Version(connectionDefinitionMembership), Version(connectionDefinition), Version(sourceEndMembership), Version(sourceEnd),
+                Version(sourceEndTyping), Version(targetEndMembership), Version(targetEnd), Version(targetEndTyping), Version(connectionMembership), Version(connection),
+                Version(connectionTyping), Version(connectionSourceEndMembership), Version(connectionSourceEnd), Version(sourceRedefinition), Version(sourceSubsetting),
+                Version(connectionTargetEndMembership), Version(connectionTargetEnd), Version(targetRedefinition), Version(targetSubsetting));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var deleted = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            Assert.That(deleted.IsError, Is.False, () => deleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(deleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.SupersetOf([
+                    connectionDefinition.Id, connectionDefinitionMembership.Id, sourceEnd.Id, sourceEndMembership.Id, sourceEndTyping.Id, targetEnd.Id, targetEndMembership.Id,
+                    targetEndTyping.Id, connectionTyping.Id, sourceRedefinition.Id, targetRedefinition.Id
+                ]).And.Not.Contains(connection.Id));
+
+                Assert.That(await this.ElementIdsAsync(deleted.Value.Id), Is.SupersetOf([
+                    connection.Id, connectionSourceEnd.Id, connectionTargetEnd.Id, sourceSubsetting.Id, targetSubsetting.Id, otherDefinition.Id, other.Id
                 ]));
 
-                Assert.That(await this.ElementIdsAsync(definitionDeleted.Value.Id), Does.Contain(this.referrer.Id));
-                Assert.That(await this.HeadDriftAsync(definitionDeleted.Value.Id), Is.Zero);
+                Assert.That(await this.HeadDriftAsync(deleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingAFeatureOfAChain_DeletesTheChainedFeature()
+        {
+            var other = Named<PartUsage>("other");
+            var otherMembership = Own(this.root, other);
+            var inner = Named<PartUsage>("inner");
+            var innerMembership = Own(this.root, inner);
+
+            var connector = Named<ConnectionUsage>("connector to a chain");
+            var connectorMembership = Own(this.root, connector);
+            var (referrerEnd, referrerEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var (chainEnd, chainEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var referrerSubsetting = ReferenceTo(referrerEnd, this.referrer);
+            var chain = Named<Feature>("other.inner");
+            var chainSubsetting = ReferenceTo(chainEnd, chain);
+            OwnAsRelatedElement(chainSubsetting, chain);
+            var otherLink = Chains(chain, other);
+            var innerLink = Chains(chain, inner);
+
+            var parents = Named<PartUsage>("parents");
+            var parentsMembership = Own(this.root, parents);
+            var siblings = Named<PartUsage>("siblings");
+            var siblingsMembership = Own(this.root, siblings);
+            var subsetter = Named<PartUsage>("subsetting a chain");
+            var subsetterMembership = Own(this.root, subsetter);
+            var subsettedChain = Named<Feature>("parents.siblings");
+            var subsetting = Subsets(subsetter, subsettedChain);
+            OwnAsRelatedElement(subsetting, subsettedChain);
+            var parentsLink = Chains(subsettedChain, parents);
+            var siblingsLink = Chains(subsettedChain, siblings);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(innerMembership), Version(inner),
+                Version(connectorMembership), Version(connector), Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting),
+                Version(chainEndMembership), Version(chainEnd), Version(chainSubsetting), Version(chain), Version(otherLink), Version(innerLink), Version(parentsMembership),
+                Version(parents), Version(siblingsMembership), Version(siblings), Version(subsetterMembership), Version(subsetter), Version(subsetting),
+                Version(subsettedChain), Version(parentsLink), Version(siblingsLink));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var innerDeleted = await this.CommitAsync(null, Deletion(inner.Id));
+
+            Assert.That(innerDeleted.IsError, Is.False, () => innerDeleted.FirstError.Description);
+
+            var siblingsDeleted = await this.CommitAsync(null, Deletion(siblings.Id));
+
+            Assert.That(siblingsDeleted.IsError, Is.False, () => siblingsDeleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(innerDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EquivalentTo([
+                    inner.Id, innerMembership.Id, innerLink.Id, chain.Id, otherLink.Id, chainSubsetting.Id, connector.Id, connectorMembership.Id, referrerEnd.Id,
+                    referrerEndMembership.Id, referrerSubsetting.Id, chainEnd.Id, chainEndMembership.Id
+                ]));
+
+                Assert.That(await this.ElementIdsAsync(innerDeleted.Value.Id), Does.Contain(other.Id));
+
+                Assert.That((await this.ChangeAsync(siblingsDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EquivalentTo([
+                    siblings.Id, siblingsMembership.Id, siblingsLink.Id, subsettedChain.Id, parentsLink.Id, subsetting.Id
+                ]));
+
+                Assert.That((await this.ChangeAsync(siblingsDeleted.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id),
+                    Is.EquivalentTo([this.root.Id, subsetter.Id]));
+
+                Assert.That(await this.ElementIdsAsync(siblingsDeleted.Value.Id), Is.SupersetOf([subsetter.Id, parents.Id]));
+                Assert.That(await this.HeadDriftAsync(siblingsDeleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DeletingWhatTypesAnEnd_DeletesTheDefinitionsInheritingTheEnd()
+        {
+            var otherDefinition = Named<PartDefinition>("other definition");
+            var otherDefinitionMembership = Own(this.root, otherDefinition);
+
+            var general = Named<ConnectionDefinition>("general");
+            var generalMembership = Own(this.root, general);
+            var (generalSource, generalSourceMembership) = EndFeature<ReferenceUsage>(general);
+            var (generalTarget, generalTargetMembership) = EndFeature<ReferenceUsage>(general);
+            var generalSourceTyping = Typing(generalSource, this.definition);
+            var generalTargetTyping = Typing(generalTarget, otherDefinition);
+
+            var endless = Named<ConnectionDefinition>("specific without ends");
+            var endlessMembership = Own(this.root, endless);
+            var endlessSpecialization = Specializes(endless, general);
+
+            var redefining = Named<ConnectionDefinition>("specific redefining an end without typing it");
+            var redefiningMembership = Own(this.root, redefining);
+            var redefiningSpecialization = Specializes(redefining, general);
+            var (redefiningSource, redefiningSourceMembership) = EndFeature<ReferenceUsage>(redefining);
+            var (redefiningTarget, redefiningTargetMembership) = EndFeature<ReferenceUsage>(redefining);
+            var sourceRedefinition = Redefines(redefiningSource, generalSource);
+            var targetRedefinition = Redefines(redefiningTarget, generalTarget);
+            var redefiningTargetTyping = Typing(redefiningTarget, otherDefinition);
+
+            var retyping = Named<ConnectionDefinition>("specific typing every end");
+            var retypingMembership = Own(this.root, retyping);
+            var retypingSpecialization = Specializes(retyping, general);
+            var (retypingSource, retypingSourceMembership) = EndFeature<ReferenceUsage>(retyping);
+            var (retypingTarget, retypingTargetMembership) = EndFeature<ReferenceUsage>(retyping);
+            var retypingSourceTyping = Typing(retypingSource, otherDefinition);
+            var retypingTargetTyping = Typing(retypingTarget, otherDefinition);
+
+            var requested = Named<ConnectionDefinition>("general the client deletes");
+            var requestedMembership = Own(this.root, requested);
+            var (requestedEnd, requestedEndMembership) = EndFeature<ReferenceUsage>(requested);
+            var requestedEndTyping = Typing(requestedEnd, otherDefinition);
+            var orphan = Named<ConnectionDefinition>("specific of the general the client deletes");
+            var orphanMembership = Own(this.root, orphan);
+            var orphanSpecialization = Specializes(orphan, requested);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherDefinitionMembership), Version(otherDefinition), Version(generalMembership),
+                Version(general), Version(generalSourceMembership), Version(generalSource), Version(generalSourceTyping), Version(generalTargetMembership),
+                Version(generalTarget), Version(generalTargetTyping), Version(endlessMembership), Version(endless), Version(endlessSpecialization),
+                Version(redefiningMembership), Version(redefining), Version(redefiningSpecialization), Version(redefiningSourceMembership), Version(redefiningSource),
+                Version(sourceRedefinition), Version(redefiningTargetMembership), Version(redefiningTarget), Version(targetRedefinition), Version(redefiningTargetTyping),
+                Version(retypingMembership), Version(retyping), Version(retypingSpecialization), Version(retypingSourceMembership), Version(retypingSource),
+                Version(retypingSourceTyping), Version(retypingTargetMembership), Version(retypingTarget), Version(retypingTargetTyping), Version(requestedMembership),
+                Version(requested), Version(requestedEndMembership), Version(requestedEnd), Version(requestedEndTyping), Version(orphanMembership), Version(orphan),
+                Version(orphanSpecialization));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var definitionDeleted = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            Assert.That(definitionDeleted.IsError, Is.False, () => definitionDeleted.FirstError.Description);
+
+            var requestedDeleted = await this.CommitAsync(null, Deletion(requested.Id));
+
+            Assert.That(requestedDeleted.IsError, Is.False, () => requestedDeleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(definitionDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.SupersetOf([
+                    general.Id, generalMembership.Id, generalSource.Id, generalTarget.Id, endless.Id, endlessMembership.Id, endlessSpecialization.Id, redefining.Id,
+                    redefiningMembership.Id, redefiningSpecialization.Id, redefiningSource.Id, redefiningTarget.Id, redefiningTargetTyping.Id, retypingSpecialization.Id
+                ]).And.Not.Contains(retyping.Id));
+
+                Assert.That(await this.ElementIdsAsync(definitionDeleted.Value.Id), Is.SupersetOf([
+                    retyping.Id, retypingSource.Id, retypingTarget.Id, retypingSourceTyping.Id, retypingTargetTyping.Id, requested.Id, orphan.Id
+                ]));
+
+                Assert.That((await this.ChangeAsync(requestedDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EquivalentTo([
+                    requested.Id, requestedMembership.Id, requestedEnd.Id, requestedEndMembership.Id, requestedEndTyping.Id, orphanSpecialization.Id
+                ]));
+
+                Assert.That(await this.ElementIdsAsync(requestedDeleted.Value.Id), Does.Contain(orphan.Id));
+                Assert.That(await this.HeadDriftAsync(requestedDeleted.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_RepointingAnEnd_KeepsTheConnector()
+        {
+            var other = Named<PartUsage>("other");
+            var otherMembership = Own(this.root, other);
+            var third = Named<PartUsage>("third");
+            var thirdMembership = Own(this.root, third);
+            var connector = Named<ConnectionUsage>("connector");
+            var connectorMembership = Own(this.root, connector);
+            var (referrerEnd, referrerEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var (otherEnd, otherEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var referrerSubsetting = ReferenceTo(referrerEnd, this.referrer);
+            var otherSubsetting = ReferenceTo(otherEnd, other);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(thirdMembership), Version(third),
+                Version(connectorMembership), Version(connector), Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting),
+                Version(otherEndMembership), Version(otherEnd), Version(otherSubsetting));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var repointedEnd = new ReferenceUsage
+            {
+                Id = otherEnd.Id, ElementId = otherEnd.ElementId, DeclaredName = otherEnd.DeclaredName, IsEnd = true, OwningRelationship = otherEndMembership.Id
+            };
+
+            var thirdSubsetting = ReferenceTo(repointedEnd, third);
+            var repointed = await this.CommitAsync(null, Deletion(otherSubsetting.Id), Version(repointedEnd), Version(thirdSubsetting));
+
+            Assert.That(repointed.IsError, Is.False, () => repointed.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That((await this.ChangeAsync(repointed.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EqualTo([otherSubsetting.Id]));
+                Assert.That((await this.ChangeAsync(repointed.Value.Id, ChangeType.CREATED)).Select(version => version.Identity.Id), Is.EqualTo([thirdSubsetting.Id]));
+                Assert.That((await this.ChangeAsync(repointed.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id), Is.EqualTo([otherEnd.Id]));
+                Assert.That(await this.ElementIdsAsync(repointed.Value.Id), Is.SupersetOf([connector.Id, referrerEnd.Id, otherEnd.Id, referrerSubsetting.Id]));
+                Assert.That(await this.HeadDriftAsync(repointed.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateBranchAsync_BuiltFromHistory_CleansUpTheCascadeOfItsCommits()
+        {
+            var other = Named<PartUsage>("other");
+            var otherMembership = Own(this.root, other);
+            var connector = Named<ConnectionUsage>("connector");
+            var connectorMembership = Own(this.root, connector);
+            var (referrerEnd, referrerEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var (otherEnd, otherEndMembership) = EndFeature<ReferenceUsage>(connector);
+            var referrerSubsetting = ReferenceTo(referrerEnd, this.referrer);
+            var otherSubsetting = ReferenceTo(otherEnd, other);
+
+            var created = await this.CommitAsync(null, Version(this.root), Version(otherMembership), Version(other), Version(connectorMembership), Version(connector),
+                Version(referrerEndMembership), Version(referrerEnd), Version(referrerSubsetting), Version(otherEndMembership), Version(otherEnd), Version(otherSubsetting));
+
+            Assert.That(created.IsError, Is.False, () => created.FirstError.Description);
+
+            var parked = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "parked", Head = this.modelCommit.Id },
+                CancellationToken.None);
+
+            var defaulted = await this.versioning.SetDefaultBranchAsync(this.projectId, parked.Value.Id, CancellationToken.None);
+            var mainDeleted = await this.versioning.DeleteBranchAsync(this.projectId, this.mainBranchId, CancellationToken.None);
+
+            var built = await this.versioning.CreateBranchAsync(new Branch { OwningProject = this.projectId, Name = "built", Head = created.Value.Id },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(parked.IsError, Is.False, () => parked.FirstError.Description);
+                Assert.That(defaulted.IsError, Is.False, () => defaulted.FirstError.Description);
+                Assert.That(mainDeleted.IsError, Is.False, () => mainDeleted.FirstError.Description);
+                Assert.That(built.IsError, Is.False, () => built.FirstError.Description);
+            }
+
+            var ends = await PostgreSqlTestHost.CountAsync("SELECT count(*) FROM fabric.head_element WHERE branch_id = @branch AND is_end",
+                new NpgsqlParameter("branch", built.Value.Id));
+
+            var connectors = await PostgreSqlTestHost.CountAsync("SELECT count(*) FROM fabric.head_element WHERE branch_id = @branch AND class_kind = @kind",
+                new NpgsqlParameter("branch", built.Value.Id), new NpgsqlParameter("kind", (short)ClassKind.ConnectionUsage));
+
+            var otherDeleted = await this.CommitAsync(built.Value.Id, Deletion(other.Id));
+
+            Assert.That(otherDeleted.IsError, Is.False, () => otherDeleted.FirstError.Description);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(ends, Is.EqualTo(2));
+                Assert.That(connectors, Is.EqualTo(1));
+
+                Assert.That((await this.ChangeAsync(otherDeleted.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id),
+                    Is.SupersetOf([other.Id, otherSubsetting.Id, connector.Id, referrerEnd.Id, otherEnd.Id]));
+
+                Assert.That(await this.HeadDriftAsync(otherDeleted.Value.Id), Is.Zero);
             }
         }
 
@@ -912,6 +1221,46 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return membership;
         }
 
+        private static FeatureChaining Chains(IFeature chain, IFeature link)
+        {
+            var chaining = new FeatureChaining { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = chain.Id, ChainingFeature = link.Id };
+
+            chain.OwnedRelationship.Add(chaining.Id);
+
+            return chaining;
+        }
+
+        private static void OwnAsRelatedElement(IRelationship owner, IElement owned)
+        {
+            owner.OwnedRelatedElement.Add(owned.Id);
+            owned.OwningRelationship = owner.Id;
+        }
+
+        private static Redefinition Redefines(IFeature redefining, IFeature redefined)
+        {
+            var redefinition = new Redefinition
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = redefining.Id, RedefiningFeature = redefining.Id,
+                RedefinedFeature = redefined.Id
+            };
+
+            redefining.OwnedRelationship.Add(redefinition.Id);
+
+            return redefinition;
+        }
+
+        private static Subclassification Specializes(IClassifier specific, IClassifier general)
+        {
+            var subclassification = new Subclassification
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = specific.Id, Subclassifier = specific.Id, Superclassifier = general.Id
+            };
+
+            specific.OwnedRelationship.Add(subclassification.Id);
+
+            return subclassification;
+        }
+
         private static Task<long> PartitionsAsync(Guid branchId)
         {
             return PostgreSqlTestHost.CountAsync("SELECT count(*) FROM pg_class WHERE relname IN (@elements, @references)",
@@ -928,7 +1277,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return [.. rows.Value];
         }
 
-        private static ReferenceSubsetting ReferenceTo(ReferenceUsage end, PartUsage referenced)
+        private static ReferenceSubsetting ReferenceTo(IFeature end, IFeature referenced)
         {
             var subsetting = new ReferenceSubsetting
             {
@@ -953,7 +1302,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return relationship;
         }
 
-        private static FeatureTyping Typing(PartUsage typed, PartDefinition type)
+        private static FeatureTyping Typing(IFeature typed, IType type)
         {
             var typing = new FeatureTyping
             {

@@ -17,6 +17,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
 
     using SysML2.NET.Common;
+    using SysML2.NET.Core;
+    using SysML2.NET.Core.DTO.Core.Features;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Extensions.Core.DTO.References;
     using SysML2.NET.PIM.DTO;
@@ -42,7 +44,23 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         private const string OwningRelationshipName = "owningRelationship";
 
         /// <summary>
-        /// Describes a payload as its row in the head graph: its owner, whether it is a relationship and its stored non-composite references.
+        /// Gives the concrete metaclasses that are the named metaclass or specialize it.
+        /// </summary>
+        /// <param name="metaclassName">The name of the metaclass, as the <c>@type</c> of an element carries it.</param>
+        /// <returns>The <see cref="ClassKind"/>s of the concrete metaclasses.</returns>
+        /// <exception cref="ArgumentException"><paramref name="metaclassName"/> names no metaclass.</exception>
+        public IReadOnlySet<ClassKind> ConcreteKindsOf(string metaclassName)
+        {
+            var concreteKinds = MetaclassCatalog.ConcreteKindsOf(metaclassName);
+
+            return concreteKinds.Count > 0
+                ? concreteKinds.Select(Enum.Parse<ClassKind>).ToFrozenSet()
+                : throw new ArgumentException($"{metaclassName} names no metaclass.", nameof(metaclassName));
+        }
+
+        /// <summary>
+        /// Describes a payload as its row in the head graph: its metaclass, its owner, whether it is a relationship or an end feature and its stored
+        /// non-composite references.
         /// </summary>
         /// <param name="data">The payload.</param>
         /// <param name="versionId">The identifier of the version that carries the payload.</param>
@@ -59,23 +77,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             {
                 ExternalRelationship external => DescribeExternalRelationship(external, versionId),
                 IElement element => DescribeElement(element, versionId),
-                _ => new HeadElement(data.Id, versionId, null, false, false, [])
+                _ => new HeadElement(data.Id, versionId, KindOf(data), null, false, false, false, [])
             };
-        }
-
-        /// <summary>
-        /// Gives the stored references that hold the targets of the derived ends of a relationship, on the relationships its end features own.
-        /// </summary>
-        /// <param name="data">The payload.</param>
-        /// <returns>The names of those references, empty when the payload has no derived end.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
-        public IReadOnlySet<string> DerivedEndTargetProperties(IData data)
-        {
-            ArgumentNullException.ThrowIfNull(data);
-
-            return data is IRelationship relationship
-                ? relationship.GetDerivedRelationshipEnds().SelectMany(end => end.StoredIn).Select(storing => storing.PropertyName).ToFrozenSet(StringComparer.Ordinal)
-                : FrozenSet<string>.Empty;
         }
 
         /// <summary>
@@ -108,7 +111,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
                     .Select(end => new HeadReference(end.Name, end.TargetId, true))
             ];
 
-            return new HeadElement(external.Id, versionId, null, false, false, ends);
+            return new HeadElement(external.Id, versionId, ClassKind.ExternalRelationship, null, false, false, false, ends);
         }
 
         /// <summary>
@@ -135,7 +138,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
             var ownerId = element.GetOwner();
 
-            return new HeadElement(element.Id, versionId, ownerId, ownerId.HasValue && ownerId == element.OwningRelationship, element is IRelationship, references);
+            return new HeadElement(element.Id, versionId, KindOf(element), ownerId, ownerId.HasValue && ownerId == element.OwningRelationship, element is IRelationship,
+                element is IFeature { IsEnd: true }, references);
         }
+
+        /// <summary>
+        /// Gives the metaclass of a payload, whose type is named after it.
+        /// </summary>
+        /// <param name="data">The payload.</param>
+        /// <returns>The <see cref="ClassKind"/>.</returns>
+        private static ClassKind KindOf(IData data) => Enum.Parse<ClassKind>(data.GetType().Name);
     }
 }

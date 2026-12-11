@@ -24,6 +24,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
 
     using NpgsqlTypes;
 
+    using SysML2.NET.Core;
+
     /// <summary>
     /// The <see cref="IHeadRepository"/> over the <c>fabric</c> schema of PostgreSQL.
     /// </summary>
@@ -38,8 +40,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// Creates or replaces the elements, then replaces their references by those whose target is a data identity of the project.
         /// </summary>
         private const string PutSql = """
-            SELECT fabric.put_head_elements(@branch_id, @project_id, @identity_ids, @version_ids, @owner_ids, @is_owned_related_elements, @is_relationships,
-                @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
+            SELECT fabric.put_head_elements(@branch_id, @project_id, @identity_ids, @version_ids, @class_kinds, @owner_ids, @is_owned_related_elements, @is_relationships,
+                @is_ends, @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
             """;
 
         /// <summary>
@@ -51,8 +53,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// Rewinds a staged head graph for the data versioned since an older commit.
         /// </summary>
         private const string RewindStagedHeadSql = """
-            SELECT fabric.rewind_staged_head(@branch_id, @project_id, @changed_ids, @identity_ids, @version_ids, @owner_ids, @is_owned_related_elements,
-                @is_relationships, @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
+            SELECT fabric.rewind_staged_head(@branch_id, @project_id, @changed_ids, @identity_ids, @version_ids, @class_kinds, @owner_ids, @is_owned_related_elements,
+                @is_relationships, @is_ends, @source_ids, @properties, @ordinals, @target_ids, @is_relationship_ends, @is_owning_relationships)
             """;
 
         /// <summary>
@@ -76,9 +78,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         private const string ChangesSql = "SELECT identity_id, is_deleted FROM fabric.head_changes(@branch_id)";
 
         /// <summary>
-        /// Reads the sources of the stored references to the given data.
+        /// Deletes what the cascade left incoherent and counts the deletions by rule.
         /// </summary>
-        private const string ReferrersSql = "SELECT DISTINCT source_id FROM fabric.head_reference WHERE branch_id = @branch_id AND target_id = ANY(@target_ids)";
+        private const string CleanUpCascadeSql = """
+            SELECT chained_features, relationships, specializing_relationships
+            FROM fabric.cleanup_cascade(@branch_id, @requested_ids, @connector_kinds, @association_kinds, @reference_subsetting_kinds, @typing_kinds, @chaining_kinds,
+                @specialization_kinds)
+            """;
 
         /// <summary>
         /// Points the elements at their written versions, then checks the deferred foreign keys now rather than at commit.
@@ -197,22 +203,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         }
 
         /// <summary>
-        /// Reads the data of the head graph of a branch that hold a stored reference to any of the given data.
+        /// Deletes from the head graph of a branch what the cascade of the change left incoherent, until nothing is left: the features whose chain lost a
+        /// feature, the connectors and associations whose end lost what defined it, and those that inherited the ends of a deleted one.
         /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="targetIds">The identifiers of the referenced data.</param>
+        /// <param name="requestedDeletionIds">The identifiers of the data whose deletion the change requested, which the clean-up never repairs.</param>
+        /// <param name="kinds">The <see cref="CascadeCleanupKinds"/> that tell the metaclasses apart.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifiers of the referencing data, or the errors that prevented reading them.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="targetIds"/> is <c>null</c>.</exception>
-        public Task<ErrorOr<IReadOnlyList<Guid>>> ReadReferrersAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> targetIds,
-            CancellationToken cancellationToken)
+        /// <returns>The <see cref="CascadeCleanup"/> counting what was deleted, or the errors that prevented the clean-up.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="requestedDeletionIds"/> or <paramref name="kinds"/> is <c>null</c>.</exception>
+        public async Task<ErrorOr<CascadeCleanup>> CleanUpCascadeAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> requestedDeletionIds,
+            CascadeCleanupKinds kinds, CancellationToken cancellationToken)
         {
             var sqlTransaction = transaction.AsSqlTransaction();
-            ArgumentNullException.ThrowIfNull(targetIds);
+            ArgumentNullException.ThrowIfNull(requestedDeletionIds);
+            ArgumentNullException.ThrowIfNull(kinds);
 
-            return sqlTransaction.ExecuteReaderAsync(ReferrersSql, [BranchParameter(branchId), new NpgsqlParameter<Guid[]>("target_ids", [.. targetIds])],
-                reader => reader.GetGuid(0), cancellationToken);
+            var cleaned = await sqlTransaction.ExecuteReaderAsync(CleanUpCascadeSql,
+            [
+                BranchParameter(branchId),
+                new NpgsqlParameter<Guid[]>("requested_ids", [.. requestedDeletionIds]),
+                KindsParameter("connector_kinds", kinds.Connectors),
+                KindsParameter("association_kinds", kinds.Associations),
+                KindsParameter("reference_subsetting_kinds", kinds.ReferenceSubsettings),
+                KindsParameter("typing_kinds", kinds.Typings),
+                KindsParameter("chaining_kinds", kinds.Chainings),
+                KindsParameter("specialization_kinds", kinds.Specializations)
+            ], reader => new CascadeCleanup(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2)), cancellationToken);
+
+            return cleaned.IsError ? cleaned.Errors : cleaned.Value[0];
         }
 
         /// <summary>
@@ -372,6 +392,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         private static NpgsqlParameter<Guid> BranchParameter(Guid branchId) => new("branch_id", branchId);
 
         /// <summary>
+        /// Creates the parameter that carries a set of metaclasses, as the store identifies them.
+        /// </summary>
+        /// <param name="name">The name of the parameter.</param>
+        /// <param name="kinds">The <see cref="ClassKind"/>s.</param>
+        /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
+        private static NpgsqlParameter<short[]> KindsParameter(string name, IReadOnlySet<ClassKind> kinds) => new(name, [.. kinds.Select(kind => (short)kind)]);
+
+        /// <summary>
         /// Gives the parameters that carry head elements and their references, in columns.
         /// </summary>
         /// <param name="elements">The <see cref="HeadElement"/>s.</param>
@@ -385,9 +413,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             [
                 new NpgsqlParameter<Guid[]>("identity_ids", [.. elements.Select(element => element.IdentityId)]),
                 new NpgsqlParameter<Guid[]>("version_ids", [.. elements.Select(element => element.VersionId)]),
+                new NpgsqlParameter<short[]>("class_kinds", [.. elements.Select(element => (short)element.Kind)]),
                 new NpgsqlParameter<Guid?[]>("owner_ids", [.. elements.Select(element => element.OwnerId)]),
                 new NpgsqlParameter<bool[]>("is_owned_related_elements", [.. elements.Select(element => element.IsOwnedRelatedElement)]),
                 new NpgsqlParameter<bool[]>("is_relationships", [.. elements.Select(element => element.IsRelationship)]),
+                new NpgsqlParameter<bool[]>("is_ends", [.. elements.Select(element => element.IsEnd)]),
                 new NpgsqlParameter<Guid[]>("source_ids", [.. references.Select(entry => entry.IdentityId)]),
                 new NpgsqlParameter<string[]>("properties", [.. references.Select(entry => entry.Reference.Property)]),
                 new NpgsqlParameter<int[]>("ordinals", [.. references.Select(entry => entry.Ordinal)]),

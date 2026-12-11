@@ -55,7 +55,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                     ], CancellationToken.None);
 
                     var created = await head.CreateHeadAsync(transaction, branch, null, CancellationToken.None);
-                    var put = await head.PutAsync(transaction, branch, projectId, [new HeadElement(heldId, Guid.NewGuid(), null, false, false, [])], CancellationToken.None);
+                    var put = await head.PutAsync(transaction, branch, projectId, [new HeadElement(heldId, Guid.NewGuid(), ClassKind.Namespace, null, false, false, false, [])],
+                        CancellationToken.None);
 
                     using (Assert.EnterMultipleScope())
                     {

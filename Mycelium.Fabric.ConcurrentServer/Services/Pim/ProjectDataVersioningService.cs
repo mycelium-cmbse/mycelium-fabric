@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 {
     using System;
+    using System.Collections.Frozen;
     using System.Collections.Generic;
     using System.Linq;
     using System.Threading;
@@ -26,8 +27,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.Common;
-    using SysML2.NET.Core.DTO.Core.Features;
-    using SysML2.NET.Core.DTO.Core.Types;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Extensions.Core.DTO;
     using SysML2.NET.PIM;
@@ -105,12 +104,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));
             this.HeadRepository = headRepository ?? throw new ArgumentNullException(nameof(headRepository));
             this.ReferenceCatalog = referenceCatalog ?? throw new ArgumentNullException(nameof(referenceCatalog));
+            this.CleanupKinds = CleanupKindsOf(this.ReferenceCatalog);
         }
 
         /// <summary>
         /// Gets the <see cref="IBranchRepository"/> of the branches.
         /// </summary>
         private IBranchRepository BranchRepository { get; }
+
+        /// <summary>
+        /// Gets the <see cref="CascadeCleanupKinds"/> that tell the metaclasses apart when the cascade of a change is cleaned up.
+        /// </summary>
+        private CascadeCleanupKinds CleanupKinds { get; }
 
         /// <summary>
         /// Gets the <see cref="IChangeExpander"/> that adds the effects of a change to it before it is validated.
@@ -586,6 +591,23 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gets the versions of the data of the project of the request with the given identifiers.
+        /// </summary>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="versionIds">The identifiers of the versions.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none for an identifier the project has no version of, or the errors that prevented reading them.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="versionIds"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
+        public Task<ErrorOr<IReadOnlyList<DataVersion>>> GetDataVersionsByIdsAsync(Guid projectId, IReadOnlyCollection<Guid> versionIds, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(versionIds);
+
+            return this.ReadInProjectAsync(projectId, transaction => this.DataVersionRepository.ReadByIdsAsync(transaction, projectId, versionIds, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
         /// Gets the default branch of the project of the request.
         /// </summary>
         /// <param name="projectId">The identifier of the project.</param>
@@ -830,6 +852,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gives the metaclasses the clean-up of a cascade tells apart, as the catalog knows them.
+        /// </summary>
+        /// <param name="referenceCatalog">The <see cref="IReferenceCatalog"/>.</param>
+        /// <returns>The <see cref="CascadeCleanupKinds"/>.</returns>
+        private static CascadeCleanupKinds CleanupKindsOf(IReferenceCatalog referenceCatalog)
+        {
+            return new CascadeCleanupKinds(referenceCatalog.ConcreteKindsOf("Connector"), referenceCatalog.ConcreteKindsOf("Association"),
+                referenceCatalog.ConcreteKindsOf("ReferenceSubsetting"), referenceCatalog.ConcreteKindsOf("FeatureTyping"), referenceCatalog.ConcreteKindsOf("FeatureChaining"),
+                referenceCatalog.ConcreteKindsOf("Specialization").Concat(referenceCatalog.ConcreteKindsOf("Conjugation")).ToFrozenSet());
+        }
+
+        /// <summary>
         /// Gives the error of a change that creates or updates data that its own deletions delete.
         /// </summary>
         /// <param name="dependentIds">The identifiers of the data the change creates or updates.</param>
@@ -904,34 +938,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return now > latest ? now : latest + TimestampResolution;
         }
-
-        /// <summary>
-        /// Gives the type that inherits from one of the given types through a referrer that specializes or conjugates it (KerML <c>Type::supertypes</c>).
-        /// </summary>
-        /// <param name="referrer">The payload of the referrer.</param>
-        /// <param name="typeIds">The identifiers of the given types.</param>
-        /// <returns>The identifier of the inheriting type, or <c>null</c> when the referrer neither specializes nor conjugates one of them.</returns>
-        private static Guid? SubtypeOf(IData referrer, IReadOnlySet<Guid> typeIds) => referrer switch
-        {
-            ISpecialization specialization when typeIds.Contains(specialization.General) => DerivedEndEvaluator.SpecificOf(specialization),
-            IConjugation conjugation when typeIds.Contains(conjugation.OriginalType) => conjugation.ConjugatedType,
-            _ => null
-        };
-
-        /// <summary>
-        /// Gives the feature that has one of the given features among its typing features through a referrer (KerML <c>Feature::typingFeatures</c>).
-        /// </summary>
-        /// <param name="referrer">The payload of the referrer.</param>
-        /// <param name="featureIds">The identifiers of the given features.</param>
-        /// <returns>The identifier of the feature, or <c>null</c> when the referrer makes none of them a typing feature.</returns>
-        private static Guid? TypingFeatureOf(IData referrer, IReadOnlySet<Guid> featureIds) => referrer switch
-        {
-            ICrossSubsetting => null,
-            ISubsetting subsetting when featureIds.Contains(subsetting.General) => DerivedEndEvaluator.SpecificOf(subsetting),
-            IFeatureChaining chaining when featureIds.Contains(chaining.ChainingFeature) => chaining.OwningRelatedElement,
-            IConjugation conjugation when featureIds.Contains(conjugation.OriginalType) => conjugation.ConjugatedType,
-            _ => null
-        };
 
         /// <summary>
         /// Gives the composite owner of data and the list of the owner that holds it.
@@ -1251,6 +1257,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             List<Guid> writtenIds = [.. applied.Select(version => version.Identity.Id)];
+            var deletedCount = 0;
 
             foreach (var deletion in versions.Where(version => version.Payload == null))
             {
@@ -1267,16 +1274,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 if (deleted.Value)
                 {
                     applied.Add(deletion);
+                    deletedCount++;
                 }
             }
 
             pending.Add(applied);
 
-            var derivedEndsDeleted = await this.DeleteDerivedEndRelationshipsAsync(transaction, pending, cancellationToken);
-
-            if (derivedEndsDeleted.IsError)
+            if (deletedCount > 0)
             {
-                return derivedEndsDeleted.Errors;
+                var cleaned = await this.CleanUpCascadeAsync(transaction, pending, cancellationToken);
+
+                if (cleaned.IsError)
+                {
+                    return cleaned.Errors;
+                }
             }
 
             var cascade = await this.HeadRepository.ReadChangesAsync(transaction, pending.BranchId, cancellationToken);
@@ -1421,6 +1432,38 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             return causes.Count > 0 ? causes : [.. pending.RequestedDeletionIds];
+        }
+
+        /// <summary>
+        /// Deletes from the head graph of the branch of a change what the cascade of its deletions left incoherent, until nothing is left.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>Success, or the errors that prevented the clean-up.</returns>
+        /// <remarks>
+        /// Systems Modeling API and Services 1.0 §7.2.3: the deletion of an element deletes its incoming relationships. The ends of a connector or an
+        /// association are derived (KerML <c>Connector::relatedFeature</c>, <c>Association::relatedType</c>) and stored nowhere, so the relationship goes when
+        /// the cascade deleted what defined one of its ends; only the cascade is repaired, never a deletion the client requested.
+        /// </remarks>
+        private async Task<ErrorOr<Success>> CleanUpCascadeAsync(IDataStoreTransaction transaction, PendingChange pending, CancellationToken cancellationToken)
+        {
+            var cleaned = await this.HeadRepository.CleanUpCascadeAsync(transaction, pending.BranchId, pending.RequestedDeletionIds, this.CleanupKinds, cancellationToken);
+
+            if (cleaned.IsError)
+            {
+                return cleaned.Errors;
+            }
+
+            if (cleaned.Value.Count > 0 && this.Logger.IsEnabled(LogLevel.Debug))
+            {
+                this.Logger.LogDebug("Cleaned up the cascade on branch {BranchId}: deleted {ChainedFeatureCount} features whose chain lost a feature, "
+                                     + "{RelationshipCount} relationships whose end lost what defined it and {SpecializingRelationshipCount} relationships "
+                                     + "inheriting their ends", pending.BranchId, cleaned.Value.ChainedFeatureCount, cleaned.Value.RelationshipCount,
+                    cleaned.Value.SpecializingRelationshipCount);
+            }
+
+            return Result.Success;
         }
 
         /// <summary>
@@ -1601,257 +1644,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             return new MergeResult { Conflict = conflicts };
-        }
-
-        /// <summary>
-        /// Deletes from the head graph of the branch of a change every relationship whose derived end related data the change deleted, until none is left.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>Success, or the errors of the reads and deletions.</returns>
-        /// <remarks>
-        /// Systems Modeling API and Services 1.0 §7.2.3: the deletion of an element deletes its incoming relationships. The ends of a connector or an
-        /// association are derived (KerML <c>Connector::relatedFeature</c>, <c>Association::relatedType</c>) and stored nowhere, so they are computed from
-        /// the data as it stood before the deletions, for the relationships an end could reach through a reference subsetting or a typing the cascade deleted.
-        /// </remarks>
-        private async Task<ErrorOr<Success>> DeleteDerivedEndRelationshipsAsync(IDataStoreTransaction transaction, PendingChange pending, CancellationToken cancellationToken)
-        {
-            var examinedIds = new HashSet<Guid>();
-            var deletedPayloads = new Dictionary<Guid, IData>();
-
-            while (true)
-            {
-                var cascade = await this.HeadRepository.ReadChangesAsync(transaction, pending.BranchId, cancellationToken);
-
-                if (cascade.IsError)
-                {
-                    return cascade.Errors;
-                }
-
-                pending.DeletedIds.UnionWith(cascade.Value.Where(change => change.IsDeleted).Select(change => change.IdentityId));
-
-                List<Guid> newlyDeletedIds = [.. cascade.Value.Where(change => change.IsDeleted && !examinedIds.Contains(change.IdentityId)).Select(change => change.IdentityId)];
-                examinedIds.UnionWith(newlyDeletedIds);
-
-                var newlyDeleted = await ReadPayloadsAsync(pending, newlyDeletedIds, cancellationToken);
-
-                if (newlyDeleted.IsError)
-                {
-                    return newlyDeleted.Errors;
-                }
-
-                foreach (var (identityId, payload) in newlyDeleted.Value)
-                {
-                    deletedPayloads[identityId] = payload;
-                }
-
-                List<ISpecialization> lostTargets =
-                [
-                    .. newlyDeleted.Value.Values.OfType<ISpecialization>()
-                        .Where(specialization => specialization is IReferenceSubsetting or IFeatureTyping && pending.DeletedIds.Contains(specialization.General))
-                ];
-
-                if (lostTargets.Count == 0)
-                {
-                    return Result.Success;
-                }
-
-                var candidates = await this.FindDerivedEndCandidatesAsync(transaction, pending, deletedPayloads, lostTargets, cancellationToken);
-
-                if (candidates.IsError)
-                {
-                    return candidates.Errors;
-                }
-
-                var relating = await this.SelectRelatingDeletedDataAsync(pending, candidates.Value, cancellationToken);
-
-                if (relating.IsError)
-                {
-                    return relating.Errors;
-                }
-
-                if (relating.Value.Count == 0)
-                {
-                    return Result.Success;
-                }
-
-                foreach (var relationshipId in relating.Value)
-                {
-                    var removed = await this.HeadRepository.DeleteAsync(transaction, pending.BranchId, relationshipId, cancellationToken);
-
-                    if (removed.IsError)
-                    {
-                        return removed.Errors;
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Finds the relationships with derived ends that an end could relate through deleted reference subsettings and typings: the types that own or
-        /// inherit an end feature that holds such a subsetting, or that has, directly or through its typing features, such a typing.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="deletedPayloads">The payloads of the data the change deleted so far, by identity.</param>
-        /// <param name="lostTargets">The deleted reference subsettings and typings whose general was deleted.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The payloads of the surviving candidates, or the errors of the reads.</returns>
-        private async Task<ErrorOr<List<IData>>> FindDerivedEndCandidatesAsync(IDataStoreTransaction transaction, PendingChange pending,
-            IReadOnlyDictionary<Guid, IData> deletedPayloads, IReadOnlyList<ISpecialization> lostTargets, CancellationToken cancellationToken)
-        {
-            var typedFeatureIds = await this.ClosureAsync(transaction, pending, deletedPayloads,
-                lostTargets.OfType<IFeatureTyping>().Select(DerivedEndEvaluator.SpecificOf), TypingFeatureOf, cancellationToken);
-
-            if (typedFeatureIds.IsError)
-            {
-                return typedFeatureIds.Errors;
-            }
-
-            var features = await ReadPayloadsAsync(pending,
-                lostTargets.OfType<IReferenceSubsetting>().Select(DerivedEndEvaluator.SpecificOf).Concat(typedFeatureIds.Value), cancellationToken);
-
-            if (features.IsError)
-            {
-                return features.Errors;
-            }
-
-            var memberships = await ReadPayloadsAsync(pending,
-                features.Value.Values.OfType<IFeature>().Where(feature => feature.IsEnd).Select(feature => feature.OwningRelationship).OfType<Guid>(), cancellationToken);
-
-            if (memberships.IsError)
-            {
-                return memberships.Errors;
-            }
-
-            var typeIds = await this.ClosureAsync(transaction, pending, deletedPayloads,
-                memberships.Value.Values.OfType<IFeatureMembership>().Select(membership => membership.OwningRelatedElement).OfType<Guid>(), SubtypeOf, cancellationToken);
-
-            if (typeIds.IsError)
-            {
-                return typeIds.Errors;
-            }
-
-            var types = await ReadPayloadsAsync(pending, typeIds.Value.Where(typeId => !pending.DeletedIds.Contains(typeId)), cancellationToken);
-
-            return types.IsError ? types.Errors : (List<IData>)[.. types.Value.Values.Where(type => this.ReferenceCatalog.DerivedEndTargetProperties(type).Count > 0)];
-        }
-
-        /// <summary>
-        /// Gives the data reached from the given data through the stored references a step follows backwards, the given data included.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="deletedPayloads">The payloads of the data the change deleted so far, by identity.</param>
-        /// <param name="startIds">The identifiers of the data to start from.</param>
-        /// <param name="step">The data a referrer leads to from the referenced data, or <c>null</c> when it leads nowhere.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifiers reached, or the errors of the reads.</returns>
-        private async Task<ErrorOr<HashSet<Guid>>> ClosureAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyDictionary<Guid, IData> deletedPayloads,
-            IEnumerable<Guid> startIds, Func<IData, IReadOnlySet<Guid>, Guid?> step, CancellationToken cancellationToken)
-        {
-            HashSet<Guid> reached = [.. startIds];
-            var frontier = new HashSet<Guid>(reached);
-
-            while (frontier.Count > 0)
-            {
-                var referrers = await this.ReadReferrersAsync(transaction, pending, deletedPayloads, frontier, cancellationToken);
-
-                if (referrers.IsError)
-                {
-                    return referrers.Errors;
-                }
-
-                var current = frontier;
-                frontier = [.. referrers.Value.Select(referrer => step(referrer, current)).OfType<Guid>().Where(reached.Add)];
-            }
-
-            return reached;
-        }
-
-        /// <summary>
-        /// Reads the payloads of the data that held a stored reference to any of the given data before the deletions of the change.
-        /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="deletedPayloads">The payloads of the data the change deleted so far, by identity.</param>
-        /// <param name="targetIds">The identifiers of the referenced data.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The payloads of the referrers in the head graph and among the deleted data, or the errors of the reads.</returns>
-        private async Task<ErrorOr<List<IData>>> ReadReferrersAsync(IDataStoreTransaction transaction, PendingChange pending,
-            IReadOnlyDictionary<Guid, IData> deletedPayloads, HashSet<Guid> targetIds, CancellationToken cancellationToken)
-        {
-            var referrerIds = await this.HeadRepository.ReadReferrersAsync(transaction, pending.BranchId, [.. targetIds], cancellationToken);
-
-            if (referrerIds.IsError)
-            {
-                return referrerIds.Errors;
-            }
-
-            var referrers = await ReadPayloadsAsync(pending, referrerIds.Value, cancellationToken);
-
-            if (referrers.IsError)
-            {
-                return referrers.Errors;
-            }
-
-            return (List<IData>)
-            [
-                .. referrers.Value.Values,
-                .. deletedPayloads.Values.Where(payload => this.ReferenceCatalog.Describe(payload, Guid.Empty).References.Any(reference => targetIds.Contains(reference.TargetId)))
-            ];
-        }
-
-        /// <summary>
-        /// Selects, among relationships with derived ends, those whose ends, computed from the data as it stood before the deletions, relate deleted data.
-        /// </summary>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="candidates">The payloads of the relationships.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifiers of the relationships selected, or the errors of the reads.</returns>
-        private async Task<ErrorOr<List<Guid>>> SelectRelatingDeletedDataAsync(PendingChange pending, IReadOnlyList<IData> candidates, CancellationToken cancellationToken)
-        {
-            var evaluator = new DerivedEndEvaluator(this.ReferenceCatalog);
-            List<IData> unresolved = [.. candidates];
-            List<Guid> relating = [];
-
-            while (unresolved.Count > 0)
-            {
-                HashSet<Guid> missingIds = [];
-                List<IData> stillUnresolved = [];
-
-                foreach (var candidate in unresolved)
-                {
-                    var related = evaluator.RelatedElements(candidate);
-
-                    if (evaluator.MissingIds.Count > 0)
-                    {
-                        missingIds.UnionWith(evaluator.MissingIds);
-                        stillUnresolved.Add(candidate);
-                    }
-                    else if (related.Overlaps(pending.DeletedIds))
-                    {
-                        relating.Add(candidate.Id);
-                    }
-                }
-
-                if (missingIds.Count > 0)
-                {
-                    var read = await ReadPayloadsAsync(pending, missingIds, cancellationToken);
-
-                    if (read.IsError)
-                    {
-                        return read.Errors;
-                    }
-
-                    evaluator.Supply(missingIds, read.Value);
-                }
-
-                unresolved = stillUnresolved;
-            }
-
-            return relating;
         }
 
         /// <summary>
@@ -2303,31 +2095,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var ancestorIds = ancestry.Value.Select(commit => commit.Id).ToHashSet();
 
             return await this.ExcludeAncestorsOfOthersAsync(transaction, [.. distinctIds.Where(commitId => !ancestorIds.Contains(commitId))], cancellationToken);
-        }
-
-        /// <summary>
-        /// Reads the payloads of data as the change has them, or as the previous commits did when the change deletes or does not hold them.
-        /// </summary>
-        /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="identityIds">The identifiers of the data.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The payloads by identity, leaving out the data neither holds, or the errors of the read.</returns>
-        private static async Task<ErrorOr<Dictionary<Guid, IData>>> ReadPayloadsAsync(PendingChange pending, IEnumerable<Guid> identityIds, CancellationToken cancellationToken)
-        {
-            List<Guid> requestedIds = [.. identityIds.Distinct()];
-
-            var read = await pending.PreviousState.ReadAsync(requestedIds, cancellationToken);
-
-            if (read.IsError)
-            {
-                return read.Errors;
-            }
-
-            return requestedIds
-                .Select(identityId => (IdentityId: identityId,
-                    Payload: pending.ByIdentity.GetValueOrDefault(identityId)?.Payload ?? pending.PreviousState.Find(identityId)?.Payload))
-                .Where(entry => entry.Payload != null)
-                .ToDictionary(entry => entry.IdentityId, entry => entry.Payload);
         }
 
         /// <summary>

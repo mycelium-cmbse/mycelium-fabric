@@ -15,6 +15,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
 
     using SysML2.NET.Common;
+    using SysML2.NET.Core;
 
     /// <summary>
     /// Reads the composite owner and the references of a payload from the metamodel, for the head graph of a branch.
@@ -22,21 +23,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     public interface IReferenceCatalog
     {
         /// <summary>
-        /// Describes a payload as its row in the head graph: its owner, whether it is a relationship and its stored non-composite references.
+        /// Gives the concrete metaclasses that are the named metaclass or specialize it.
+        /// </summary>
+        /// <param name="metaclassName">The name of the metaclass, as the <c>@type</c> of an element carries it.</param>
+        /// <returns>The <see cref="ClassKind"/>s of the concrete metaclasses.</returns>
+        /// <exception cref="ArgumentException"><paramref name="metaclassName"/> names no metaclass the catalog knows.</exception>
+        IReadOnlySet<ClassKind> ConcreteKindsOf(string metaclassName);
+
+        /// <summary>
+        /// Describes a payload as its row in the head graph: its metaclass, its owner, whether it is a relationship or an end feature and its stored
+        /// non-composite references.
         /// </summary>
         /// <param name="data">The payload.</param>
         /// <param name="versionId">The identifier of the version that carries the payload.</param>
         /// <returns>The <see cref="HeadElement"/>, without owner nor references when the payload is not an element.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
         HeadElement Describe(IData data, Guid versionId);
-
-        /// <summary>
-        /// Gives the stored references that hold the targets of the derived ends of a relationship, on the relationships its end features own.
-        /// </summary>
-        /// <param name="data">The payload.</param>
-        /// <returns>The names of those references, empty when the payload has no derived end.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
-        IReadOnlySet<string> DerivedEndTargetProperties(IData data);
 
         /// <summary>
         /// Copies a payload without any reference to deleted data, a single-valued one becoming empty and a multi-valued one losing the deleted entries.

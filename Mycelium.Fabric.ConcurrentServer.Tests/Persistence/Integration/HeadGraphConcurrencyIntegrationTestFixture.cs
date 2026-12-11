@@ -403,8 +403,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 [new NpgsqlParameter("id", opened.IdentityId), new NpgsqlParameter("project", this.projectId), new NpgsqlParameter("kind", (short)ClassKind.Namespace)],
                 CancellationToken.None);
 
-            var put = await this.head.PutAsync(transaction, this.mainBranchId, this.projectId, [new HeadElement(opened.IdentityId, opened.VersionId, null, false, false, [])],
-                CancellationToken.None);
+            var put = await this.head.PutAsync(transaction, this.mainBranchId, this.projectId,
+                [new HeadElement(opened.IdentityId, opened.VersionId, ClassKind.Namespace, null, false, false, false, [])], CancellationToken.None);
 
             opened.Errors.AddRange([.. begun.ErrorsOrEmptyList, .. identity.ErrorsOrEmptyList, .. put.ErrorsOrEmptyList]);
 
@@ -438,7 +438,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             return version.IsError
                 ? version.Errors
                 : await this.head.PutAsync(transaction, this.mainBranchId, this.projectId,
-                    [new HeadElement(opened.IdentityId, opened.VersionId, null, false, false, [new HeadReference("example", this.root.Id, false)])], CancellationToken.None);
+                    [new HeadElement(opened.IdentityId, opened.VersionId, ClassKind.Namespace, null, false, false, false, [new HeadReference("example", this.root.Id, false)])],
+                    CancellationToken.None);
         }
 
         private sealed record OpenedCommit(Guid IdentityId, Guid VersionId)

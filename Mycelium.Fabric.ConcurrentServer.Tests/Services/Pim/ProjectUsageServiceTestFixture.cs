@@ -262,7 +262,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             var referenceCatalog = new Mock<IReferenceCatalog>(MockBehavior.Strict);
 
             referenceCatalog.Setup(catalog => catalog.Describe(It.IsAny<IData>(), It.IsAny<Guid>()))
-                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, null, false, false, []));
+                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, ClassKind.PartUsage, null, false, false, false, []));
+
+            referenceCatalog.Setup(catalog => catalog.ConcreteKindsOf(It.IsAny<string>())).Returns(new HashSet<ClassKind>());
 
             var versioningLogger = new Mock<ILogger<ProjectDataVersioningService>>();
             versioningLogger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);

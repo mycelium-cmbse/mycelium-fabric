@@ -77,16 +77,23 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         Task<ErrorOr<IReadOnlyList<HeadChange>>> ReadChangesAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Reads the data of the head graph of a branch that hold a stored reference to any of the given data.
+        /// Deletes from the head graph of a branch what the cascade of the change left incoherent, until nothing is left: the features whose chain lost a
+        /// feature, the connectors and associations whose end lost what defined it, and those that inherited the ends of a deleted one.
         /// </summary>
-        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="targetIds">The identifiers of the referenced data.</param>
+        /// <param name="requestedDeletionIds">The identifiers of the data whose deletion the change requested, which the clean-up never repairs.</param>
+        /// <param name="kinds">The <see cref="CascadeCleanupKinds"/> that tell the metaclasses apart.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifiers of the referencing data, or the errors that prevented reading them.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="targetIds"/> is <c>null</c>.</exception>
-        Task<ErrorOr<IReadOnlyList<Guid>>> ReadReferrersAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> targetIds,
-            CancellationToken cancellationToken);
+        /// <returns>The <see cref="CascadeCleanup"/> counting what was deleted, or the errors that prevented the clean-up.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="requestedDeletionIds"/> or <paramref name="kinds"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Systems Modeling API and Services 1.0 §7.2.3: the deletion of an element deletes its incoming relationships, those through the derived
+        /// <c>Connector::relatedFeature</c> and <c>Association::relatedType</c> included. The clean-up repairs only what the cascade broke, never what the
+        /// client did, so an end re-pointed within one change survives.
+        /// </remarks>
+        Task<ErrorOr<CascadeCleanup>> CleanUpCascadeAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> requestedDeletionIds,
+            CascadeCleanupKinds kinds, CancellationToken cancellationToken);
 
         /// <summary>
         /// Points elements of the head graph of a branch at the versions a commit wrote, then checks the deferred constraints of the head graph.

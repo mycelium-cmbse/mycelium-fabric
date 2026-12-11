@@ -16,12 +16,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Services;
 
+    using SysML2.NET.Core;
     using SysML2.NET.Core.DTO.Core.Features;
-    using SysML2.NET.Core.DTO.Kernel.Associations;
+    using SysML2.NET.Core.DTO.Core.Types;
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Connections;
+    using SysML2.NET.Core.DTO.Systems.DefinitionAndUsage;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM.DTO;
 
@@ -50,15 +52,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             {
                 Assert.That(described.IdentityId, Is.EqualTo(externalData.Id));
                 Assert.That(described.VersionId, Is.EqualTo(versionId));
+                Assert.That(described.Kind, Is.EqualTo(ClassKind.ExternalData));
                 Assert.That(described.OwnerId, Is.Null);
                 Assert.That(described.IsRelationship, Is.False);
+                Assert.That(described.IsEnd, Is.False);
                 Assert.That(described.References, Is.Empty);
             }
 
             var external = new ExternalRelationship { Id = Guid.NewGuid(), ElementEnd = Guid.NewGuid(), ExternalDataEnd = externalData.Id };
+            described = this.catalog.Describe(external, versionId);
 
-            Assert.That(this.catalog.Describe(external, versionId).References,
-                Is.EquivalentTo([new HeadReference("elementEnd", external.ElementEnd, true), new HeadReference("externalDataEnd", externalData.Id, true)]));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(described.Kind, Is.EqualTo(ClassKind.ExternalRelationship));
+                Assert.That(described.References,
+                    Is.EquivalentTo([new HeadReference("elementEnd", external.ElementEnd, true), new HeadReference("externalDataEnd", externalData.Id, true)]));
+            }
 
             var membershipId = Guid.NewGuid();
             var usage = new PartUsage { Id = Guid.NewGuid(), OwningRelationship = membershipId, OwnedRelationship = [Guid.NewGuid()] };
@@ -66,9 +75,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(described.Kind, Is.EqualTo(ClassKind.PartUsage));
                 Assert.That(described.OwnerId, Is.EqualTo(membershipId));
                 Assert.That(described.IsRelationship, Is.False);
+                Assert.That(described.IsEnd, Is.False);
                 Assert.That(described.References, Is.Empty);
+                Assert.That(this.catalog.Describe(new ReferenceUsage { Id = Guid.NewGuid(), IsEnd = true }, versionId).IsEnd, Is.True);
             }
 
             var ownerId = Guid.NewGuid();
@@ -78,6 +90,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(described.Kind, Is.EqualTo(ClassKind.FeatureTyping));
                 Assert.That(described.OwnerId, Is.EqualTo(usage.Id));
                 Assert.That(described.IsRelationship, Is.True);
                 Assert.That(described.References, Is.EquivalentTo([new HeadReference("typedFeature", usage.Id, true), new HeadReference("type", definitionId, true)]));
@@ -100,24 +113,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
         }
 
         [Test]
-        public void VerifyDerivedEndTargetProperties()
+        public void VerifyConcreteKindsOf()
         {
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.catalog.DerivedEndTargetProperties(null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(this.catalog.DerivedEndTargetProperties(new Dependency { Id = Guid.NewGuid() }), Is.Empty);
-                Assert.That(this.catalog.DerivedEndTargetProperties(new PartUsage { Id = Guid.NewGuid() }), Is.Empty);
-                Assert.That(this.catalog.DerivedEndTargetProperties(new ConnectionUsage { Id = Guid.NewGuid() }), Is.EquivalentTo(["referencedFeature"]));
-                Assert.That(this.catalog.DerivedEndTargetProperties(new Association { Id = Guid.NewGuid() }), Is.EquivalentTo(["type", "conjugatedPortDefinition"]));
-                Assert.That(this.catalog.DerivedEndTargetProperties(new ConnectionDefinition { Id = Guid.NewGuid() }), Is.EquivalentTo(["type", "conjugatedPortDefinition"]));
+                Assert.That(() => this.catalog.ConcreteKindsOf(null), Throws.TypeOf<ArgumentException>());
+                Assert.That(() => this.catalog.ConcreteKindsOf("NoSuchMetaclass"), Throws.TypeOf<ArgumentException>());
+                Assert.That(this.catalog.ConcreteKindsOf("Specialization"), Is.EquivalentTo(KindsOf<ISpecialization>()));
             }
-
-            var relationships = typeof(PartUsage).Assembly.GetTypes()
-                .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IRelationship).IsAssignableFrom(type))
-                .Select(type => (IRelationship)Activator.CreateInstance(type))
-                .ToList();
-
-            Assert.That(relationships.Count(relationship => this.catalog.DerivedEndTargetProperties(relationship).Count > 0), Is.EqualTo(19));
         }
 
         [Test]
@@ -151,6 +154,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             var external = new ExternalRelationship { Id = Guid.NewGuid(), ElementEnd = deletedClient, ExternalDataEnd = Guid.NewGuid() };
 
             Assert.That(this.catalog.WithoutReferencesTo(external, deleted), Is.SameAs(external));
+        }
+
+        private static List<ClassKind> KindsOf<TMetaclass>()
+        {
+            return
+            [
+                .. typeof(PartUsage).Assembly.GetTypes()
+                    .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(TMetaclass).IsAssignableFrom(type))
+                    .Select(type => Enum.Parse<ClassKind>(type.Name))
+            ];
         }
     }
 }

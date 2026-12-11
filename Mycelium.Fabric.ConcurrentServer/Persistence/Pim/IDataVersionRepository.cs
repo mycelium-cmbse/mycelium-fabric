@@ -50,5 +50,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// A change creates them before writing the head graph, which keeps only the references to data identities of the project.
         /// </remarks>
         Task<ErrorOr<Success>> CreateIdentitiesAsync(IDataStoreTransaction transaction, Guid projectId, IReadOnlyList<IData> payloads, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the versions of a project with the given identifiers, with their payloads.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project the versions belong to.</param>
+        /// <param name="versionIds">The identifiers of the versions.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none for an identifier the project has no version of, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadByIdsAsync(IDataStoreTransaction transaction, Guid projectId, IReadOnlyCollection<Guid> versionIds,
+            CancellationToken cancellationToken);
     }
 }

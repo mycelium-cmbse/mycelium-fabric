@@ -132,8 +132,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                     (this.referrer, "example", 0, this.definition, false)
                 ]));
 
-                var retyped = new HeadElement(this.typing, this.typing, this.usage, false, true, [new HeadReference("typedFeature", this.usage, true)]);
-                var crossProject = new HeadElement(this.referrer, this.referrer, this.namespaceMembership, true, false, [new HeadReference("example", foreignId, false)]);
+                var retyped = new HeadElement(this.typing, this.typing, ClassKind.FeatureTyping, this.usage, false, true, false,
+                    [new HeadReference("typedFeature", this.usage, true)]);
+
+                var crossProject = new HeadElement(this.referrer, this.referrer, ClassKind.Namespace, this.namespaceMembership, true, false, false,
+                    [new HeadReference("example", foreignId, false)]);
 
                 Succeeded(await this.head.PutAsync(transaction, this.branchId, this.projectId, [retyped, crossProject], CancellationToken.None));
 
@@ -261,12 +264,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
         private HeadElement Referrer()
         {
-            return new HeadElement(this.referrer, this.referrer, this.namespaceMembership, true, false, [new HeadReference("example", this.definition, false)]);
+            return new HeadElement(this.referrer, this.referrer, ClassKind.Namespace, this.namespaceMembership, true, false, false,
+                [new HeadReference("example", this.definition, false)]);
         }
 
         private HeadElement Typing()
         {
-            return new HeadElement(this.typing, this.typing, this.usage, false, true,
+            return new HeadElement(this.typing, this.typing, ClassKind.FeatureTyping, this.usage, false, true, false,
                 [new HeadReference("typedFeature", this.usage, true), new HeadReference("type", this.definition, true)]);
         }
     }

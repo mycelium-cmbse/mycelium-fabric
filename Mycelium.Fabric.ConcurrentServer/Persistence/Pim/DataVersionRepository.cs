@@ -285,6 +285,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
             throw new NotSupportedException("Systems Modeling API and Services 1.0 §7.1.2 makes a DataVersion append-only: a deletion is a version without payload.");
 
         /// <summary>
+        /// Reads the versions of a project with the given identifiers, with their payloads.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project the versions belong to.</param>
+        /// <param name="versionIds">The identifiers of the versions.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none for an identifier the project has no version of, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="versionIds"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
+        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadByIdsAsync(IDataStoreTransaction transaction, Guid projectId, IReadOnlyCollection<Guid> versionIds,
+            CancellationToken cancellationToken)
+        {
+            var sqlTransaction = transaction.AsSqlTransaction();
+            ArgumentNullException.ThrowIfNull(versionIds);
+
+            if (versionIds.Count == 0)
+            {
+                return Array.Empty<DataVersion>();
+            }
+
+            var sql = $"SELECT {this.Columns} FROM {this.From} WHERE data_version.project_id = @project_id AND {this.IdColumn} = ANY(@version_ids)";
+
+            var records = await sqlTransaction.ExecuteReaderAsync(sql,
+                [CreateParameter("project_id", NpgsqlDbType.Uuid, projectId), new NpgsqlParameter<Guid[]>("version_ids", [.. versionIds.Distinct()])], this.ReadRecord,
+                cancellationToken);
+
+            return records.IsError ? records.Errors : await this.CompleteAsync(sqlTransaction, records.Value, cancellationToken);
+        }
+
+        /// <summary>
         /// Refuses to update a version.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>

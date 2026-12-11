@@ -9,9 +9,10 @@ never have their changes rejected.
 
 - Schema `fabric`, script `Mycelium.Fabric.ConcurrentServer/Persistence/Sql/Schema/fabric_head_graph.sql`, applied after
   the `SysML2.NET.Dal` scripts. Until version 1 it is edited in place: a development database is dropped and recreated.
-- `fabric.head_element`: identity, current version, owner, whether it is a relationship.
+- `fabric.head_element`: identity, current version, metaclass, owner, whether it is a relationship, `Feature::isEnd`.
 - `fabric.head_reference`: stored non-composite references, flagged when they are a relationship end.
-- Nothing derived is stored, nor anything a derived property redefines.
+- Nothing derived is stored, nor anything a derived property redefines; derived values are recomputed at runtime from the
+  non-derived data.
 - The owner is `owningRelatedElement` for a relationship, `owningRelationship` otherwise; the row records whether its
   owner is its `owningRelationship`, which an `ownedRelatedElement` takes along when deleted (API §7.2.3). A relationship
   with both owners records its `owningRelationship` as an end row flagged the same way, so it goes with either owner
@@ -30,10 +31,20 @@ never have their changes rejected.
    - its owning relationship;
    - every relationship with a deleted stored end;
    - new versions of the survivors that lost an owned relationship or a reference.
-4. A connector or an association whose derived end related deleted data is deleted, and its cascade recorded, until none
-   is left (`Connector::relatedFeature`, `Association::relatedType`). Its ends are computed from the stored DTOs as they
-   stood before the deletions, owned and inherited ends and types through typing features included, for the relationships
-   an end could reach through a `ReferenceSubsetting` or a `FeatureTyping` the cascade deleted.
+4. What the cascade left incoherent is deleted in PostgreSQL (`fabric.cleanup_cascade`), on the post-change head, until a
+   round deletes nothing. The bar is coherence, not KerML validity: an incomplete model is never a reason to delete. A rule
+   fires only on rows the cascade removed, never on a deletion the client requested, so an end re-pointed within one commit
+   survives. The capture keeps the owner, metaclass and `isEnd` of every deleted row and the deleted reference rows for it.
+   - A live feature that owns a lost `FeatureChaining` is deleted (KerML §7.3.4.6: a chained feature means its chain).
+   - A connector whose end owned a lost `ReferenceSubsetting`, or an association whose end owned a lost `FeatureTyping`, is
+     deleted: the end lost what defined its derived related element (`Connector::relatedFeature`,
+     `Association::relatedType`, API §7.2.3). Binary and n-ary connectors are treated alike.
+   - A connector or association whose lost specialization or conjugation named a relationship deleted this way is deleted
+     too, unless it owns as many live end features defined the same way as that relationship had ends (KerML
+     `checkFeatureEndRedefinition`). A connector typed by an association is never reached.
+   - Accepted gaps: an association end typed only by subsetting a non-end feature whose typing is deleted is not caught; an
+     end typed by a class and its subclass is over-deleted when one is deleted; client edits that break coherence are not
+     repaired; inheritance is judged by end count, not position, when implied redefinitions are absent.
 5. **Update wins**: data a stale change depends on is restored from its last live version. A deletion of data
    already deleted is a no-op that stays out of the commit (§7.1.2).
 6. Owner lists are reconciled, never applied as sent: the client's order is kept, and children added

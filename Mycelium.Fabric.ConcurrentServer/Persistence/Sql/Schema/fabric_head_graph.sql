@@ -6,8 +6,9 @@
 --      that let PostgreSQL cascade a deletion (owned closure, references, relationship ends), declared
 --      per partition so that a branch head can be detached and dropped without checking its rows;
 --   2. the capture of what a cascade touched, for the versions the commit must record;
---   3. the functions the commit pipeline calls, and those that stage, rewind, attach and fill a branch
---      head; a deleted branch's head is detached and dropped by the service in the background.
+--   3. the functions the commit pipeline calls, among them the clean-up of what a cascade left
+--      incoherent, and those that stage, rewind, attach and fill a branch head; a deleted branch's
+--      head is detached and dropped by the service in the background.
 -- The head graph is a projection of the history: no key ties it to the sysml2 tables, so creating or
 -- dropping a branch head locks none of them; the service keeps it consistent with the branches and the
 -- versions it writes. Only one object outside fabric is created: an index on sysml2.branch (head_commit_id).
@@ -28,12 +29,18 @@ CREATE TABLE fabric.head_element (
     project_id          uuid    NOT NULL,
     version_id          uuid    NOT NULL,
 
+    -- the metaclass, as sysml2.element_version.class_kind
+    class_kind          smallint NOT NULL,
+
     -- the composite owner: owningRelatedElement of a relationship, owningRelationship otherwise
     owner_id            uuid    NULL,
 
     -- the owner is the owningRelationship: the element is an ownedRelatedElement of it, and takes it along when deleted
     is_owned_related_element boolean NOT NULL DEFAULT false,
     is_relationship     boolean NOT NULL,
+
+    -- Feature::isEnd
+    is_end              boolean NOT NULL DEFAULT false,
 
     PRIMARY KEY (branch_id, identity_id)
 ) PARTITION BY LIST (branch_id);
@@ -87,14 +94,16 @@ RETURNS text
 LANGUAGE sql
 IMMUTABLE
 AS $$
-    SELECT format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship) ', p_partition);
+    SELECT format('INSERT INTO fabric.%I (branch_id, identity_id, project_id, version_id, class_kind, owner_id, is_owned_related_element, is_relationship, is_end) ', p_partition);
 $$;
 
 ------------------------------------------------------------------------------------------------
 -- 2. Capture of the cascade
 ------------------------------------------------------------------------------------------------
 
--- The capture table of the session, emptied at every commit; it is created by the first change of the session.
+-- The capture tables of the session, emptied at every commit; they are created by the first change of the
+-- session. A deleted element keeps its owner, metaclass and Feature::isEnd, and a deleted reference its
+-- source, property and target, for fabric.cleanup_cascade.
 CREATE FUNCTION fabric.ensure_head_change()
 RETURNS void
 LANGUAGE plpgsql
@@ -104,7 +113,21 @@ BEGIN
         branch_id   uuid    NOT NULL,
         identity_id uuid    NOT NULL,
         is_deleted  boolean NOT NULL,
+        owner_id    uuid    NULL,
+        class_kind  smallint NOT NULL,
+        is_end      boolean NOT NULL,
+
+        -- deleted by fabric.cleanup_cascade because an end lost what defines it
+        is_derived_end boolean NOT NULL DEFAULT false,
         PRIMARY KEY (branch_id, identity_id)
+    ) ON COMMIT DELETE ROWS;
+
+    CREATE TEMP TABLE IF NOT EXISTS head_reference_change (
+        branch_id   uuid    NOT NULL,
+        source_id   uuid    NOT NULL,
+        property    text    NOT NULL,
+        target_id   uuid    NOT NULL,
+        is_relationship_end boolean NOT NULL
     ) ON COMMIT DELETE ROWS;
 END;
 $$;
@@ -130,15 +153,15 @@ BEGIN
 
     PERFORM fabric.ensure_head_change();
 
-    INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted)
-    SELECT branch_id, identity_id, true FROM gone
-    ON CONFLICT (branch_id, identity_id) DO UPDATE SET is_deleted = true;
+    INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted, owner_id, class_kind, is_end)
+    SELECT branch_id, identity_id, true, owner_id, class_kind, is_end FROM gone
+    ON CONFLICT (branch_id, identity_id) DO UPDATE SET is_deleted = true, owner_id = EXCLUDED.owner_id, class_kind = EXCLUDED.class_kind, is_end = EXCLUDED.is_end;
 
     EXECUTE format('DELETE FROM fabric.%I AS owner USING gone '
                    || 'WHERE owner.identity_id = gone.owner_id AND gone.is_owned_related_element', v_elements);
 
-    EXECUTE format('INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted) '
-                   || 'SELECT DISTINCT $1, gone.owner_id, false FROM gone '
+    EXECUTE format('INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted, owner_id, class_kind, is_end) '
+                   || 'SELECT DISTINCT $1, owner.identity_id, false, owner.owner_id, owner.class_kind, owner.is_end FROM gone '
                    || 'JOIN fabric.%I AS owner ON owner.identity_id = gone.owner_id '
                    || 'ON CONFLICT (branch_id, identity_id) DO NOTHING', v_elements) USING v_branch;
 
@@ -171,6 +194,11 @@ BEGIN
     v_elements := fabric.head_element_partition(v_branch);
 
     PERFORM fabric.ensure_head_change();
+
+    EXECUTE format('INSERT INTO pg_temp.head_reference_change (branch_id, source_id, property, target_id, is_relationship_end) '
+                   || 'SELECT gone.branch_id, gone.source_id, gone.property, gone.target_id, gone.is_relationship_end FROM gone '
+                   || 'WHERE NOT EXISTS (SELECT 1 FROM fabric.%I AS source WHERE source.identity_id = gone.source_id) '
+                   || 'OR NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = gone.target_id)', v_elements, v_elements);
 
     EXECUTE format('DELETE FROM fabric.%I AS relationship USING gone '
                    || 'WHERE relationship.identity_id = gone.source_id AND gone.is_relationship_end '
@@ -229,8 +257,8 @@ $$;
 -- its history, so a stale write on deleted data restores it (update wins). The service restores what it
 -- depends on through fabric.unsettled.
 CREATE FUNCTION fabric.put_head_elements(p_branch_id uuid, p_project_id uuid,
-    p_identity_ids uuid[], p_version_ids uuid[], p_owner_ids uuid[], p_is_owned_related_elements boolean[], p_is_relationships boolean[],
-    p_source_ids uuid[], p_properties text[], p_ordinals int[], p_target_ids uuid[], p_is_relationship_ends boolean[],
+    p_identity_ids uuid[], p_version_ids uuid[], p_class_kinds smallint[], p_owner_ids uuid[], p_is_owned_related_elements boolean[], p_is_relationships boolean[],
+    p_is_ends boolean[], p_source_ids uuid[], p_properties text[], p_ordinals int[], p_target_ids uuid[], p_is_relationship_ends boolean[],
     p_is_owning_relationships boolean[])
 RETURNS void
 LANGUAGE plpgsql
@@ -240,11 +268,12 @@ DECLARE
     v_references text := fabric.head_reference_partition(p_branch_id);
 BEGIN
     EXECUTE fabric.insert_head_elements(v_elements)
-            || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
-            || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship) '
+            || 'SELECT $1, element.identity_id, $2, element.version_id, element.class_kind, element.owner_id, element.is_owned_related_element, '
+            || 'element.is_relationship, element.is_end '
+            || 'FROM unnest($3, $4, $5, $6, $7, $8, $9) AS element (identity_id, version_id, class_kind, owner_id, is_owned_related_element, is_relationship, is_end) '
             || 'ON CONFLICT (branch_id, identity_id) DO UPDATE SET version_id = EXCLUDED.version_id, owner_id = EXCLUDED.owner_id, '
-            || 'is_owned_related_element = EXCLUDED.is_owned_related_element'
-        USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_owned_related_elements, p_is_relationships;
+            || 'is_owned_related_element = EXCLUDED.is_owned_related_element, is_end = EXCLUDED.is_end'
+        USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_class_kinds, p_owner_ids, p_is_owned_related_elements, p_is_relationships, p_is_ends;
 
     EXECUTE format('DELETE FROM fabric.%I WHERE source_id = ANY ($1)', v_references) USING p_identity_ids;
 
@@ -309,6 +338,135 @@ BEGIN
 END;
 $$;
 
+-- Deletes relationships whose derived ends lost what defined them, and marks them in the capture so
+-- that the relationships specializing them are judged in turn.
+CREATE FUNCTION fabric.delete_for_derived_ends(p_branch_id uuid, p_identity_ids uuid[])
+RETURNS int
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF p_identity_ids IS NULL THEN
+        RETURN 0;
+    END IF;
+
+    EXECUTE format('DELETE FROM fabric.%I WHERE identity_id = ANY ($1)', fabric.head_element_partition(p_branch_id)) USING p_identity_ids;
+
+    UPDATE pg_temp.head_change SET is_derived_end = true WHERE branch_id = p_branch_id AND identity_id = ANY (p_identity_ids);
+
+    RETURN cardinality(p_identity_ids);
+END;
+$$;
+
+-- Deletes what the cascade of the change left incoherent, through the head so that the capture records
+-- it, until a round deletes nothing. A lost row is one the cascade deleted that the change did not ask
+-- to delete: the clean-up repairs what the cascade broke, never what the client did (a client may re-point
+-- an end within one commit). Models the client leaves incomplete are not repaired either.
+--   1. A live feature that owns a lost FeatureChaining is deleted: a chained feature means its chain
+--      (KerML §7.3.4.6).
+--   2. The connector or association whose end owned a lost ReferenceSubsetting (a connector) or a lost
+--      FeatureTyping (an association) is deleted: the end lost what defined its derived related element
+--      (API §7.2.3, Connector::relatedFeature and Association::relatedType).
+--   3. A connector or association whose lost specialization or conjugation named a relationship deleted
+--      by rule 2 or 3 is deleted, unless it owns as many live end features defined the same way as that
+--      relationship had end features (KerML checkFeatureEndRedefinition). A connector typed by an
+--      association is never reached: association ends carry no reference subsetting.
+-- Kinds are given as sysml2.class_kind identifiers; the specialization kinds include the conjugations.
+CREATE FUNCTION fabric.cleanup_cascade(p_branch_id uuid, p_requested_ids uuid[], p_connector_kinds smallint[], p_association_kinds smallint[],
+    p_reference_subsetting_kinds smallint[], p_typing_kinds smallint[], p_chaining_kinds smallint[], p_specialization_kinds smallint[])
+RETURNS TABLE (chained_features int, relationships int, specializing_relationships int)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_elements text := fabric.head_element_partition(p_branch_id);
+    v_max_rounds constant int := 100;
+    v_round int := 0;
+    v_count bigint;
+    v_targets uuid[];
+    v_deleted int;
+BEGIN
+    chained_features := 0;
+    relationships := 0;
+    specializing_relationships := 0;
+
+    LOOP
+        IF v_round = v_max_rounds THEN
+            RAISE EXCEPTION 'cleaning up the cascade on branch % did not settle in % rounds', p_branch_id, v_max_rounds USING ERRCODE = 'program_limit_exceeded';
+        END IF;
+
+        v_round := v_round + 1;
+
+        EXECUTE format('DELETE FROM fabric.%I AS feature USING pg_temp.head_change AS chaining '
+                       || 'WHERE chaining.branch_id = $1 AND chaining.is_deleted AND chaining.identity_id <> ALL ($2) AND chaining.class_kind = ANY ($3) '
+                       || 'AND feature.identity_id = chaining.owner_id', v_elements)
+            USING p_branch_id, p_requested_ids, p_chaining_kinds;
+
+        GET DIAGNOSTICS v_count = ROW_COUNT;
+
+        chained_features := chained_features + v_count;
+        v_deleted := v_count;
+
+        EXECUTE format('SELECT array_agg(DISTINCT relationship.identity_id) '
+                       || 'FROM pg_temp.head_change AS lost '
+                       || 'JOIN fabric.%I AS end_feature ON end_feature.identity_id = lost.owner_id AND end_feature.is_end '
+                       || 'JOIN fabric.%I AS membership ON membership.identity_id = end_feature.owner_id '
+                       || 'JOIN fabric.%I AS relationship ON relationship.identity_id = membership.owner_id '
+                       || 'WHERE lost.branch_id = $1 AND lost.is_deleted AND lost.identity_id <> ALL ($2) '
+                       || 'AND ((relationship.class_kind = ANY ($3) AND lost.class_kind = ANY ($5)) OR (relationship.class_kind = ANY ($4) AND lost.class_kind = ANY ($6)))',
+                       v_elements, v_elements, v_elements)
+            INTO v_targets USING p_branch_id, p_requested_ids, p_connector_kinds, p_association_kinds, p_reference_subsetting_kinds, p_typing_kinds;
+
+        v_count := fabric.delete_for_derived_ends(p_branch_id, v_targets);
+        relationships := relationships + v_count;
+        v_deleted := v_deleted + v_count;
+
+        EXECUTE format('WITH lost_specialization AS ('
+                       || 'SELECT specialization.owner_id AS specific_id, derived.identity_id AS general_id, derived.class_kind AS general_kind '
+                       || 'FROM pg_temp.head_change AS specialization '
+                       || 'JOIN pg_temp.head_reference_change AS general_end ON general_end.branch_id = specialization.branch_id '
+                       || 'AND general_end.source_id = specialization.identity_id AND general_end.is_relationship_end '
+                       || 'JOIN pg_temp.head_change AS derived ON derived.branch_id = specialization.branch_id AND derived.identity_id = general_end.target_id '
+                       || 'AND derived.is_derived_end '
+                       || 'WHERE specialization.branch_id = $1 AND specialization.is_deleted AND specialization.identity_id <> ALL ($2) '
+                       || 'AND specialization.class_kind = ANY ($7)'
+                       || '), pair AS ('
+                       || 'SELECT DISTINCT specific.identity_id AS specific_id, specific.class_kind = ANY ($3) AS is_connector, lost.general_id '
+                       || 'FROM lost_specialization AS lost '
+                       || 'JOIN fabric.%I AS specific ON specific.identity_id = lost.specific_id '
+                       || 'WHERE (specific.class_kind = ANY ($3) AND lost.general_kind = ANY ($3)) OR (specific.class_kind = ANY ($4) AND lost.general_kind = ANY ($4))'
+                       || '), required AS ('
+                       || 'SELECT pair.specific_id, pair.general_id, count(DISTINCT general_end.identity_id) AS end_count '
+                       || 'FROM pair '
+                       || 'JOIN pg_temp.head_change AS general_membership ON general_membership.branch_id = $1 AND general_membership.is_deleted '
+                       || 'AND general_membership.owner_id = pair.general_id '
+                       || 'JOIN pg_temp.head_change AS general_end ON general_end.branch_id = $1 AND general_end.is_deleted '
+                       || 'AND general_end.owner_id = general_membership.identity_id AND general_end.is_end '
+                       || 'GROUP BY pair.specific_id, pair.general_id'
+                       || '), owned AS ('
+                       || 'SELECT specific.specific_id, count(DISTINCT own_end.identity_id) AS end_count '
+                       || 'FROM (SELECT DISTINCT pair.specific_id, pair.is_connector FROM pair) AS specific '
+                       || 'JOIN fabric.%I AS own_membership ON own_membership.owner_id = specific.specific_id '
+                       || 'JOIN fabric.%I AS own_end ON own_end.owner_id = own_membership.identity_id AND own_end.is_end '
+                       || 'WHERE EXISTS (SELECT 1 FROM fabric.%I AS defining WHERE defining.owner_id = own_end.identity_id '
+                       || 'AND defining.class_kind = ANY (CASE WHEN specific.is_connector THEN $5 ELSE $6 END)) '
+                       || 'GROUP BY specific.specific_id'
+                       || ') SELECT array_agg(DISTINCT required.specific_id) '
+                       || 'FROM required LEFT JOIN owned ON owned.specific_id = required.specific_id '
+                       || 'WHERE COALESCE(owned.end_count, 0) < required.end_count',
+                       v_elements, v_elements, v_elements, v_elements)
+            INTO v_targets
+            USING p_branch_id, p_requested_ids, p_connector_kinds, p_association_kinds, p_reference_subsetting_kinds, p_typing_kinds, p_specialization_kinds;
+
+        v_count := fabric.delete_for_derived_ends(p_branch_id, v_targets);
+        specializing_relationships := specializing_relationships + v_count;
+        v_deleted := v_deleted + v_count;
+
+        EXIT WHEN v_deleted = 0;
+    END LOOP;
+
+    RETURN NEXT;
+END;
+$$;
+
 -- Points the head rows of the versions a commit wrote at those versions.
 CREATE FUNCTION fabric.set_head_versions(p_branch_id uuid, p_identity_ids uuid[], p_version_ids uuid[])
 RETURNS void
@@ -354,7 +512,7 @@ BEGIN
             || 'AND EXISTS (SELECT 1 FROM fabric.head_element AS held WHERE held.branch_id = $2)'
             || '), copied_elements AS ('
             || 'INSERT INTO fabric.%I '
-            || 'SELECT $1, identity_id, project_id, version_id, owner_id, is_owned_related_element, is_relationship '
+            || 'SELECT $1, identity_id, project_id, version_id, class_kind, owner_id, is_owned_related_element, is_relationship, is_end '
             || 'FROM fabric.head_element WHERE branch_id = $2 AND EXISTS (SELECT 1 FROM source)'
             || '), copied_references AS ('
             || 'INSERT INTO fabric.%I '
@@ -375,8 +533,8 @@ $$;
 -- from the state at that commit drops them, so that a history holding a reference to data deleted
 -- before reference removal existed still attaches.
 CREATE FUNCTION fabric.rewind_staged_head(p_branch_id uuid, p_project_id uuid, p_changed_ids uuid[],
-    p_identity_ids uuid[], p_version_ids uuid[], p_owner_ids uuid[], p_is_owned_related_elements boolean[], p_is_relationships boolean[],
-    p_source_ids uuid[], p_properties text[], p_ordinals int[], p_target_ids uuid[], p_is_relationship_ends boolean[],
+    p_identity_ids uuid[], p_version_ids uuid[], p_class_kinds smallint[], p_owner_ids uuid[], p_is_owned_related_elements boolean[], p_is_relationships boolean[],
+    p_is_ends boolean[], p_source_ids uuid[], p_properties text[], p_ordinals int[], p_target_ids uuid[], p_is_relationship_ends boolean[],
     p_is_owning_relationships boolean[])
 RETURNS void
 LANGUAGE plpgsql
@@ -390,9 +548,10 @@ BEGIN
         USING p_changed_ids, p_identity_ids;
 
     EXECUTE fabric.insert_head_elements(v_elements)
-            || 'SELECT $1, element.identity_id, $2, element.version_id, element.owner_id, element.is_owned_related_element, element.is_relationship '
-            || 'FROM unnest($3, $4, $5, $6, $7) AS element (identity_id, version_id, owner_id, is_owned_related_element, is_relationship)'
-        USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_owner_ids, p_is_owned_related_elements, p_is_relationships;
+            || 'SELECT $1, element.identity_id, $2, element.version_id, element.class_kind, element.owner_id, element.is_owned_related_element, '
+            || 'element.is_relationship, element.is_end '
+            || 'FROM unnest($3, $4, $5, $6, $7, $8, $9) AS element (identity_id, version_id, class_kind, owner_id, is_owned_related_element, is_relationship, is_end)'
+        USING p_branch_id, p_project_id, p_identity_ids, p_version_ids, p_class_kinds, p_owner_ids, p_is_owned_related_elements, p_is_relationships, p_is_ends;
 
     EXECUTE format('INSERT INTO fabric.%I (branch_id, source_id, property, ordinal, target_id, is_relationship_end, is_owning_relationship) '
                    || 'SELECT $1, reference.source_id, reference.property, reference.ordinal, reference.target_id, reference.is_end, reference.is_owning '
@@ -487,8 +646,8 @@ $$;
 
 -- Fills an empty head with the data in effect at a commit, API data records included (they have
 -- neither owner nor relationship row). Ownership comes from the child side
--- (relationship_version.owning_related_element, element_version.owning_relationship); the
--- references are written by the service.
+-- (relationship_version.owning_related_element, element_version.owning_relationship), the metaclass
+-- from element_version and Feature::isEnd from feature_version; the references are written by the service.
 CREATE FUNCTION fabric.load_head_elements(p_branch_id uuid, p_project_id uuid, p_commit_id uuid)
 RETURNS bigint
 LANGUAGE plpgsql
@@ -497,13 +656,15 @@ DECLARE
     v_count bigint;
 BEGIN
     EXECUTE fabric.insert_head_elements(fabric.head_element_partition(p_branch_id))
-            || 'SELECT $1, state.identity_id, $2, state.version_id, '
+            || 'SELECT $1, state.identity_id, $2, state.version_id, element.class_kind, '
             || 'COALESCE(relationship.owning_related_element, element.owning_relationship), '
-            || 'relationship.owning_related_element IS NULL AND element.owning_relationship IS NOT NULL, relationship.version_id IS NOT NULL '
+            || 'relationship.owning_related_element IS NULL AND element.owning_relationship IS NOT NULL, relationship.version_id IS NOT NULL, '
+            || 'COALESCE(feature.is_end, false) '
             || 'FROM sysml2.resolve_commit_state($2, $3) AS state '
             || 'JOIN sysml2.element_version AS element ON element.project_id = $2 AND element.version_id = state.version_id '
             || 'LEFT JOIN sysml2.relationship_version AS relationship '
-            || 'ON relationship.project_id = $2 AND relationship.version_id = state.version_id'
+            || 'ON relationship.project_id = $2 AND relationship.version_id = state.version_id '
+            || 'LEFT JOIN sysml2.feature_version AS feature ON feature.project_id = $2 AND feature.version_id = state.version_id'
         USING p_branch_id, p_project_id, p_commit_id;
 
     GET DIAGNOSTICS v_count = ROW_COUNT;
