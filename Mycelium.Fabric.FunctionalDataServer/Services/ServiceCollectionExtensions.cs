@@ -19,7 +19,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     using Mycelium.SDK.Validation;
 
     /// <summary>
-    /// Registers the Functional Data service layer: the managed-value provider, the generated services, their provider and the validators.
+    /// Registers the Functional Data service layer: the managed-value provider, the change processor, the generated services, their provider and
+    /// the validators.
     /// </summary>
     public static class ServiceCollectionExtensions
     {
@@ -28,8 +29,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         {
             /// <summary>
             /// Registers, as scoped, <see cref="ManagedValueProvider"/> under <see cref="IManagedValueProvider"/> and <see cref="IActingUserSetter"/>, both
-            /// returning the instance of the scope, <see cref="ThingServiceProvider"/> under <see cref="IThingServiceProvider"/> and every
-            /// <see cref="IThingService"/> implementation of this assembly under its <c>I&lt;ConcreteClass&gt;Service</c> interface; registers, as
+            /// returning the instance of the scope, <see cref="ThingServiceProvider"/> under <see cref="IThingServiceProvider"/>,
+            /// <see cref="ThingChangeProcessor"/> under <see cref="IThingChangeProcessor"/> and every <see cref="IThingService"/> implementation of this
+            /// assembly under its <c>I&lt;ConcreteClass&gt;Service</c> interface; registers, as
             /// singletons, the stateless validators of the <c>Mycelium.SDK.Validation</c> assembly, each under its <see cref="IValidator{T}"/> interface.
             /// </summary>
             /// <returns>The same service collection, so that registrations chain.</returns>
@@ -43,6 +45,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 services.AddScoped<IManagedValueProvider>(serviceProvider => serviceProvider.GetRequiredService<ManagedValueProvider>());
                 services.AddScoped<IActingUserSetter>(serviceProvider => serviceProvider.GetRequiredService<ManagedValueProvider>());
                 services.AddScoped<IThingServiceProvider, ThingServiceProvider>();
+                services.AddScoped<IThingChangeProcessor, ThingChangeProcessor>();
 
                 return services.AddImplementationsOf<IThingService>(ServiceLifetime.Scoped)
                     .AddImplementationsOf<IValidator>(ServiceLifetime.Singleton, typeof(ThingValidator<>).Assembly);

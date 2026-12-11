@@ -14,6 +14,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System.Threading;
     using System.Threading.Tasks;
 
+    using ErrorOr;
+
     using Npgsql;
 
     /// <summary>
@@ -44,13 +46,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         private OwningTransactionScope ActiveScope { get; set; }
 
         /// <summary>
-        /// Opens a transaction and returns its owning scope, or returns a joined scope over the transaction already open in this scope.
+        /// Opens a transaction and returns its owning scope, or returns a joined scope over the transaction already open in this scope. An owning
+        /// <see cref="TransactionMode.ReadOnly"/> scope makes its database transaction read-only before it is returned, so that the database refuses
+        /// every write issued in it.
         /// </summary>
         /// <param name="mode">The <see cref="TransactionMode"/> of the work to run.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The owning or joined <see cref="ITransactionScope"/>.</returns>
         /// <exception cref="InvalidOperationException">A write tries to join a read-only transaction.</exception>
-        /// <exception cref="NpgsqlException">The connection cannot be opened or the transaction cannot be begun.</exception>
+        /// <exception cref="NpgsqlException">
+        /// The connection cannot be opened, the transaction cannot be begun or cannot be made read-only; the transaction and its connection are
+        /// disposed.
+        /// </exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         public async Task<ITransactionScope> BeginTransactionAsync(TransactionMode mode, CancellationToken cancellationToken)
         {
@@ -62,12 +69,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             }
 
             var connection = await this.DataSource.OpenConnectionAsync(cancellationToken);
+            NpgsqlDataStoreTransaction dataStoreTransaction;
 
             try
             {
                 var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-                this.ActiveScope = new OwningTransactionScope(this, new NpgsqlDataStoreTransaction(connection, transaction), mode);
+                dataStoreTransaction = new NpgsqlDataStoreTransaction(connection, transaction);
             }
             catch
             {
@@ -75,6 +83,23 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
                 throw;
             }
+
+            if (mode == TransactionMode.ReadOnly)
+            {
+                try
+                {
+                    await dataStoreTransaction.SetReadOnlyAsync(cancellationToken);
+                }
+                catch
+                {
+                    // Disposes the transaction and then its connection.
+                    await dataStoreTransaction.DisposeAsync();
+
+                    throw;
+                }
+            }
+
+            this.ActiveScope = new OwningTransactionScope(this, dataStoreTransaction, mode);
 
             return this.ActiveScope;
         }
@@ -143,9 +168,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             /// Commits the transaction, or rolls it back when an operation that joined it rolled it back.
             /// </summary>
             /// <param name="cancellationToken">The token canceling the operation.</param>
-            /// <returns>A task that completes when the transaction is committed.</returns>
+            /// <returns>
+            /// <see cref="Success"/> when the transaction is committed; or the <see cref="DataStoreErrors"/> error, naming the violated constraint,
+            /// when the database rejects the commit, in which case the database has rolled the transaction back.
+            /// </returns>
             /// <exception cref="InvalidOperationException">An operation that joined the transaction rolled it back; the transaction is rolled back.</exception>
-            public async Task CommitAsync(CancellationToken cancellationToken)
+            public async Task<ErrorOr<Success>> CommitAsync(CancellationToken cancellationToken)
             {
                 if (this.IsDoomed)
                 {
@@ -157,7 +185,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 // A commit settles the transaction whether it succeeds or fails, so no rollback follows a rejected commit.
                 this.IsCompleted = true;
 
-                await this.Transaction.CommitAsync(cancellationToken);
+                return await this.Transaction.CommitAsync(cancellationToken);
             }
 
             /// <summary>
@@ -232,10 +260,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             /// Does nothing: the owning scope commits the transaction.
             /// </summary>
             /// <param name="cancellationToken">The token canceling the operation.</param>
-            /// <returns>A completed task.</returns>
-            public Task CommitAsync(CancellationToken cancellationToken)
+            /// <returns>A completed task whose result is <see cref="Success"/>.</returns>
+            public Task<ErrorOr<Success>> CommitAsync(CancellationToken cancellationToken)
             {
-                return Task.CompletedTask;
+                return Task.FromResult<ErrorOr<Success>>(Result.Success);
             }
 
             /// <summary>

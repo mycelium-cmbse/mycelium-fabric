@@ -112,7 +112,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">The object, of the class of this service.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The stored object, or the errors of the hook.</returns>
+        /// <returns>The stored object, the data-store error of the write, or the errors of the hook.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
         Task<ErrorOr<IThing>> StoreCreateAsync(IThing thing, IDataStoreTransaction transaction, CancellationToken cancellationToken);
@@ -123,7 +123,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">The object, of the class of this service.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The stored object, a not-found error when no object of the class has its identifier, or the errors of the hook.</returns>
+        /// <returns>
+        /// The stored object, the data-store error of the write, which is a not-found error when no object of the class has its identifier, or the
+        /// errors of the hook.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
         Task<ErrorOr<IThing>> StoreUpdateAsync(IThing thing, IDataStoreTransaction transaction, CancellationToken cancellationToken);
@@ -134,7 +137,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="id">The identifier of the object to delete, of the class of this service.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of a hook.</returns>
+        /// <returns><see cref="Deleted"/>, the data-store error of the delete, or the errors of a hook.</returns>
         Task<ErrorOr<Deleted>> DeleteThingAsync(Guid id, IDataStoreTransaction transaction, CancellationToken cancellationToken);
 
         /// <summary>
