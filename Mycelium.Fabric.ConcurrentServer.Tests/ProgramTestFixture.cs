@@ -11,7 +11,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
 {
     using System;
     using System.Linq;
+    using System.Net;
     using System.Threading;
+    using System.Threading.Tasks;
 
     using Microsoft.AspNetCore.Hosting;
     using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,7 +36,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
     public class ProgramTestFixture
     {
         [Test]
-        public void VerifyMain()
+        public async Task VerifyMain()
         {
             using (var unconfiguredApplication = new WebApplicationFactory<ApiBase>())
             {
@@ -67,6 +69,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests
             }
 
             application.Migrator.Verify(migrator => migrator.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+
+            using var client = application.CreateClient();
+            using var health = await client.GetAsync("/healthz");
+
+            Assert.That(health.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         }
     }
 }

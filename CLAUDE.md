@@ -185,8 +185,13 @@ resolve without switching SDKs.
   work targets `development`** via PR. Feature branches are named `<issue-number>-<slug>`, e.g.
   `4-feature-code-generation-of-api-routes`.
 - **CI**: GitHub Actions — `CodeQuality.yml` (build, test, SonarCloud), `codeql-analysis.yml`,
-  `nuget-reference-check.yml`, `add-to-project.yml`. Actions are pinned to the **major tag only**
-  (`@v7`, `@v6`, `@v2`).
+  `nuget-reference-check.yml`, `add-to-project.yml`, `release.yml` (manual; tags `<component>-<version>`
+  for `concurrent-server` or `functional-data-server`) and `container-image.yml` (on a published release,
+  pushes `ghcr.io/mycelium-cmbse/mycelium-fabric-<component>`). Actions are pinned to the **major tag
+  only** (`@v7`, `@v6`, `@v2`).
+- **Deployment**: each server has its own `Dockerfile` in its project folder (build context = repo root);
+  the OpenShift manifests live in `deploy/openshift/`, where one nginx and Route serve every component by
+  path.
 - **License**: Apache 2.0.
 
 ## Branch & PR workflow (MANDATORY)

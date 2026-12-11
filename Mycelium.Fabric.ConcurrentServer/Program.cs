@@ -20,12 +20,11 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Microsoft.AspNetCore.WebUtilities;
     using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
-    using Microsoft.Extensions.Options;
 
-    using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Http;
-    using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Persistence;
+    using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
 
@@ -39,6 +38,7 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// </summary>
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
+        /// <exception cref="Microsoft.Extensions.Options.OptionsValidationException">The configured <c>ReverseProxy:KnownNetwork</c> is not a CIDR network.</exception>
         /// <exception cref="OptionsValidationException">
         /// The <see cref="PaginationOptions"/> or <see cref="HeadPartitionReclaimerOptions"/> are not valid when the host starts.
         /// </exception>
@@ -48,7 +48,8 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
-            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices();
+            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddReverseProxyOptions(builder.Configuration);
+            builder.Services.AddHealthChecks();
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
@@ -76,10 +77,12 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             var app = builder.Build();
 
+            app.UseForwardedHeaders();
             app.UseExceptionHandler(_ => { });
             app.UseStatusCodePages(NegotiateStatusCodeAsync);
             app.UseRouting();
             app.UseMiddleware<ProjectScopeMiddleware>();
+            app.MapHealthChecks("/healthz").WithName("healthz");
             app.MapCarter();
 
             app.Run();

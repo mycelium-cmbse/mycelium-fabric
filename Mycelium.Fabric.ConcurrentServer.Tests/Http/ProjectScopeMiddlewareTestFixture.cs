@@ -32,7 +32,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
         private static readonly Guid ProjectId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
         private static readonly string[] UnscopedOperations =
-            ["getProjects", "postProject", "getProjectById", "putProjectById", "deleteProjectById", "getDatatypes", "getDatatypeById"];
+            ["getProjects", "postProject", "getProjectById", "putProjectById", "deleteProjectById", "getDatatypes", "getDatatypeById", "healthz"];
 
         private static readonly string[] ScopedSequence = ["enter", "next", "dispose"];
 
@@ -119,7 +119,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(endpoints, Has.Count.EqualTo(35));
+                Assert.That(endpoints, Has.Count.EqualTo(36));
                 Assert.That(unscoped, Is.EquivalentTo(UnscopedOperations));
             }
         }

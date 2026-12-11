@@ -1,0 +1,20 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: fabric
+  labels:
+    app.kubernetes.io/name: fabric-nginx
+  annotations:
+    # Passthrough routes are plain TCP at the router; a large commit can stay silent past the 30 s default while it is processed.
+    haproxy.router.openshift.io/timeout-tunnel: 10m
+spec:
+  host: PUBLIC_HOST
+  to:
+    kind: Service
+    name: fabric-nginx
+  port:
+    targetPort: https
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None

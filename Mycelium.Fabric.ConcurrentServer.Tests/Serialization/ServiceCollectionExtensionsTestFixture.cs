@@ -13,14 +13,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
     using System.Collections.Generic;
     using System.Data.Common;
     using System.Linq;
+    using System.Net;
     using System.Threading;
     using System.Threading.Tasks;
 
     using Carter;
 
+    using Microsoft.AspNetCore.Builder;
+    using Microsoft.AspNetCore.Http;
+    using Microsoft.AspNetCore.HttpOverrides;
+    using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Testing;
+    using Microsoft.Extensions.Options;
 
     using Moq;
 
@@ -175,6 +181,66 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
                 Assert.That(provider.GetServices<IResponseNegotiator>(), Has.Exactly(1).Items.And.All.TypeOf<JsonResponseNegotiator>());
                 Assert.That(provider.GetServices<ICarterModule>(), Is.Not.Empty);
             }
+        }
+
+        [Test]
+        public async Task VerifyAddReverseProxyOptions()
+        {
+            var configuration = new ConfigurationBuilder().Build();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => ((IServiceCollection)null).AddReverseProxyOptions(configuration), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ServiceCollection().AddReverseProxyOptions(null), Throws.TypeOf<ArgumentNullException>());
+            }
+
+            using (var provider = BuildReverseProxyProvider(null))
+            {
+                Assert.That(provider.GetRequiredService<IStartupValidator>().Validate, Throws.Nothing);
+                Assert.That(await ForwardSchemeAsync(provider, "10.129.4.7"), Is.EqualTo("http"));
+            }
+
+            using (var provider = BuildReverseProxyProvider("10.128.0.0/14"))
+            {
+                Assert.That(provider.GetRequiredService<IStartupValidator>().Validate, Throws.Nothing);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(await ForwardSchemeAsync(provider, "10.129.4.7"), Is.EqualTo("https"));
+                    Assert.That(await ForwardSchemeAsync(provider, "10.132.0.1"), Is.EqualTo("http"));
+                }
+            }
+
+            using (var provider = BuildReverseProxyProvider("10.128.0.0"))
+            {
+                Assert.That(provider.GetRequiredService<IStartupValidator>().Validate,
+                    Throws.TypeOf<OptionsValidationException>().With.Message.Contains("ReverseProxy:KnownNetwork"));
+            }
+        }
+
+        private static ServiceProvider BuildReverseProxyProvider(string knownNetwork)
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string> { ["ReverseProxy:KnownNetwork"] = knownNetwork })
+                .Build();
+
+            return new ServiceCollection().AddReverseProxyOptions(configuration).BuildServiceProvider();
+        }
+
+        private static async Task<string> ForwardSchemeAsync(IServiceProvider provider, string remoteAddress)
+        {
+            var loggerFactory = new Mock<ILoggerFactory> { DefaultValue = DefaultValue.Mock };
+            var options = provider.GetRequiredService<IOptions<ForwardedHeadersOptions>>();
+            var middleware = new ForwardedHeadersMiddleware(_ => Task.CompletedTask, loggerFactory.Object, options);
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Parse(remoteAddress);
+            context.Request.Scheme = "http";
+            context.Request.Headers[ForwardedHeadersDefaults.XForwardedForHeaderName] = "198.51.100.20";
+            context.Request.Headers[ForwardedHeadersDefaults.XForwardedProtoHeaderName] = "https";
+
+            await middleware.Invoke(context);
+
+            return context.Request.Scheme;
         }
     }
 }

@@ -1,0 +1,119 @@
+name: GitHub release
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: The server to release
+        required: true
+        type: choice
+        options:
+          - concurrent-server
+          - functional-data-server
+      version:
+        description: SemVer matching the Version of the component's .csproj, for example 0.1.0 or 0.1.0-beta.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      COMPONENT: ${{ inputs.component }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ env.DEFAULT_BRANCH }}
+
+      - name: Resolve the component
+        run: |
+          set -euo pipefail
+          case "$COMPONENT" in
+            concurrent-server)
+              echo "CSPROJ=Mycelium.Fabric.ConcurrentServer/Mycelium.Fabric.ConcurrentServer.csproj" >> "$GITHUB_ENV"
+              echo "TITLE=Mycelium Fabric Concurrent Server" >> "$GITHUB_ENV"
+              ;;
+            functional-data-server)
+              echo "CSPROJ=Mycelium.Fabric.FunctionalDataServer/Mycelium.Fabric.FunctionalDataServer.csproj" >> "$GITHUB_ENV"
+              echo "TITLE=Mycelium Fabric Functional Data Server" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "Unknown component '$COMPONENT'." >&2
+              exit 1
+              ;;
+          esac
+          echo "TAG=${COMPONENT}-${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Validate version (SemVer)
+        run: |
+          set -euo pipefail
+          NUMBER='(0|[1-9][0-9]*)'
+          IDENTIFIER='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          SEMVER="^${NUMBER}\.${NUMBER}\.${NUMBER}(-${IDENTIFIER}(\.${IDENTIFIER})*)?$"
+          if [[ ! "$VERSION" =~ $SEMVER ]]; then
+            echo "Provided version '$VERSION' is not a supported SemVer version." >&2
+            exit 1
+          fi
+
+      - name: Install xmlstarlet
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xmlstarlet
+
+      - name: Check the version matches the project
+        run: |
+          set -euo pipefail
+          project_version="$(xmlstarlet sel -t -v '(//Project/PropertyGroup/Version)[1]' "$CSPROJ" || true)"
+          if [[ "$project_version" != "$VERSION" ]]; then
+            echo "Provided version '$VERSION' does not match <Version>$project_version</Version> in $CSPROJ." >&2
+            exit 1
+          fi
+
+      - name: Check the tag is new
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify --quiet "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag '$TAG' already exists." >&2
+            exit 1
+          fi
+
+      - name: Prepare release notes from PackageReleaseNotes
+        run: |
+          set -euo pipefail
+          echo "The following items have been included in this release:" > RELEASE_NOTES.md
+          echo "" >> RELEASE_NOTES.md
+          { xmlstarlet sel -t -v '(//Project/PropertyGroup/PackageReleaseNotes)[1]' "$CSPROJ" || true; } \
+            | sed 's/\r$//;s/^[[:space:]]*//;s/[[:space:]]*$//' \
+            | { grep -v '^$' || true; } \
+            | sed 's/^- \{0,1\}//;s/^/- /' >> RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: Create annotated release tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TITLE $VERSION"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          prerelease: ${{ contains(inputs.version, '-') }}
+          name: ${{ env.TITLE }} ${{ env.VERSION }}
+          tag_name: ${{ env.TAG }}
+          body_path: RELEASE_NOTES.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
