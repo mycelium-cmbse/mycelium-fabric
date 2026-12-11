@@ -14,6 +14,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System.Threading;
     using System.Threading.Tasks;
 
+    using ErrorOr;
+
     using Mycelium.SDK.DTO;
 
     using Npgsql;
@@ -90,12 +92,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="transaction">The caller's open transaction, whose connection executes the statements.</param>
         /// <param name="dto">The object to store, identified by its application-supplied <see cref="IThing.Id"/>; it receives the assigned times.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><paramref name="dto"/>, with the managed date and time values the database assigned applied to it; nothing is read back.</returns>
+        /// <returns>
+        /// <paramref name="dto"/>, with the managed date and time values the database assigned applied to it, nothing being read back; or the
+        /// <see cref="DataStoreErrors"/> error, naming the class kind and the identifier, of a statement the database refuses, after which the
+        /// transaction accepts no further statement.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="NpgsqlException">The database fails a statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<TDto> CreateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
+        Task<ErrorOr<TDto>> CreateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
 
         /// <summary>
         /// Writes the JSON document of a stored object and only the scalar reference columns and link-table rows that differ from
@@ -105,14 +111,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>; it receives the stored times.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it, nothing being read back; <see langword="null"/>
-        /// when no object of the class has the identifier, in which case nothing is written.
+        /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it, nothing being read back; the
+        /// <see cref="DataStoreErrors.NotFound"/> error when no object of the class has the identifier, in which case nothing is written; or the
+        /// <see cref="DataStoreErrors"/> error, naming the class kind and the identifier, of a statement the database refuses, after which the
+        /// transaction accepts no further statement.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails a statement.</exception>
+        /// <exception cref="NpgsqlException">The database fails a statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<TDto> UpdateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
+        Task<ErrorOr<TDto>> UpdateAsync(IDataStoreTransaction transaction, TDto dto, CancellationToken cancellationToken);
 
         /// <summary>
         /// Deletes a stored object; the database removes its inheritance rows, link rows and contained objects.
@@ -121,12 +129,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="id">The identifier of the object to delete.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <see langword="true"/> when the object was deleted; <see langword="false"/> when no object of the class has <paramref name="id"/>.
+        /// <see langword="true"/> when the object was deleted; <see langword="false"/> when no object of the class has <paramref name="id"/>; or the
+        /// <see cref="DataStoreErrors"/> error, naming the class kind and the identifier, of a delete the database refuses, after which the
+        /// transaction accepts no further statement.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
-        /// <exception cref="NpgsqlException">The database rejects or fails the statement.</exception>
+        /// <exception cref="NpgsqlException">The database fails the statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-        Task<bool> DeleteAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken);
+        Task<ErrorOr<bool>> DeleteAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken);
     }
 }

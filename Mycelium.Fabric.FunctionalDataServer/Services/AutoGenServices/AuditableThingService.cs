@@ -48,29 +48,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="validator">
         /// The validator of the objects of this class.
         /// </param>
-        /// <param name="databaseHandler">
-        /// The handler that opens the transaction of an operation, or joins the transaction already open.
-        /// </param>
-        /// <param name="thingRepository">
-        /// The repository that reads objects of any class and their class kinds.
-        /// </param>
-        /// <param name="thingServiceProvider">
-        /// The provider of the service of each concrete class, to which the objects of a request are dispatched.
-        /// </param>
-        /// <param name="managedValueProvider">
-        /// The provider of the acting user's identifier.
+        /// <param name="thingChangeProcessor">
+        /// The processor that runs the operations of this service that cross classes: their transaction, the dispatch of the objects of a request to
+        /// the service of their class, the containment check and the includes.
         /// </param>
         /// <param name="logger">
         /// The logger that records the operations of this service and their failures.
         /// </param>
         /// <exception cref="ArgumentNullException">
-        /// Thrown when <paramref name="dao" />, <paramref name="validator" />, <paramref name="databaseHandler" />,
-        /// <paramref name="thingRepository" />, <paramref name="thingServiceProvider" />, <paramref name="managedValueProvider" /> or
-        /// <paramref name="logger" /> is <see langword="null" />.
+        /// Thrown when <paramref name="dao" />, <paramref name="validator" />, <paramref name="thingChangeProcessor" /> or <paramref name="logger" />
+        /// is <see langword="null" />.
         /// </exception>
-        protected AuditableThingService(IDao<TThing> dao, IValidator<TThing> validator, IDatabaseHandler databaseHandler, IThingRepository thingRepository,
-            IThingServiceProvider thingServiceProvider, IManagedValueProvider managedValueProvider, ILogger logger)
-            : base(dao, validator, databaseHandler, thingRepository, thingServiceProvider, managedValueProvider, logger)
+        protected AuditableThingService(IDao<TThing> dao, IValidator<TThing> validator, IThingChangeProcessor thingChangeProcessor, ILogger logger)
+            : base(dao, validator, thingChangeProcessor, logger)
         {
         }
 
