@@ -31,6 +31,7 @@ The Secrets are created by hand and never committed; see [Secrets](#secrets).
 - A certificate and private key for that host name in PEM format, the certificate file containing the full chain (server certificate first, then intermediates). See [the certbot steps](#lets-encrypt-certificate-with-certbot) to obtain one from Let's Encrypt; they need the deployment running first, so start with a self-signed pair if you have nothing else.
 - The cluster must be able to pull from `ghcr.io` and `docker.io`. If it only pulls through an internal mirror, change the image names in `kustomization.yaml` (`images[].newName`).
 - A default StorageClass, or a `storageClassName` added to the volume claim template in `concurrent-server-postgres.yaml`.
+- A project quota of at least 4 CPUs and 5 Gi of memory in limits (`oc describe quota`): the containers' limits add up to 3.25 CPUs and about 4.1 Gi, and an nginx rollout briefly runs a second nginx pod.
 
 ## Secrets
 
@@ -44,7 +45,7 @@ Create them in the `mycelium-cmbse-fabric` project (`oc project mycelium-cmbse-f
 
 ### `concurrent-server-postgres`
 
-The password ends up in a connection string, so it must not contain `;`, `=` or quotes: a hexadecimal string is safe.
+Any password works: the server receives it through the `PGPASSWORD` environment variable, never inside its connection string.
 
 ```bash
 oc create secret generic concurrent-server-postgres \
@@ -198,6 +199,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
    oc rollout restart deployment/fabric-nginx
    Remove-Item fullchain.pem, privkey.pem
    ```
+   The site now passes `curl -sI https://<PUBLIC_HOST>/healthz` without `-k`. `podman run --rm -v certbot:/etc/letsencrypt docker.io/certbot/certbot certificates` shows the expiry date.
 
 ## Adding a component behind nginx
 
@@ -238,6 +240,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
 |---|---|
 | Server pod `ImagePullBackOff` | The tag in `newTag` does not exist on GHCR, or the package is not public |
 | nginx or PostgreSQL pod `ImagePullBackOff` | Docker Hub unreachable or rate-limited: use a mirror (`images[].newName`) |
+| No PostgreSQL pod at all, `oc describe statefulset concurrent-server-postgres` shows `exceeded quota` | The containers' limits exceed the project quota: lower `resources.limits` or ask for a larger quota |
 | PostgreSQL pod `Pending` | The volume claim is not bound: no default StorageClass, or quota exhausted (`oc describe pvc data-concurrent-server-postgres-0`) |
 | PostgreSQL pod `CreateContainerConfigError` | The `concurrent-server-postgres` Secret is missing |
 | Server pod restarts, log `password authentication failed` | The Secret was changed after the database was initialised |

@@ -7,6 +7,9 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 3
+  # A new release migrates the schema at start-up, so two versions never run side by side.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: concurrent-server
@@ -42,18 +45,19 @@ spec:
                 configMapKeyRef:
                   name: fabric-settings
                   key: POD_NETWORK_CIDR
-            - name: POSTGRES_USER
+            # Npgsql reads the credentials from PGUSER and PGPASSWORD, so they never need escaping inside the connection string.
+            - name: PGUSER
               valueFrom:
                 secretKeyRef:
                   name: concurrent-server-postgres
                   key: username
-            - name: POSTGRES_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
                   name: concurrent-server-postgres
                   key: password
             - name: ConnectionStrings__concurrentserverdata
-              value: Host=concurrent-server-postgres;Port=5432;Database=mycelium_concurrent_server;Username=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);GSS Encryption Mode=Disable
+              value: Host=concurrent-server-postgres;Port=5432;Database=mycelium_concurrent_server;GSS Encryption Mode=Disable
           # Host filtering rejects the kubelet's pod-IP Host header, so probes present the public host.
           # The server listens only once the schema is migrated, so the start-up probe also covers the migration.
           startupProbe:
@@ -87,7 +91,7 @@ spec:
               cpu: 250m
               memory: 512Mi
             limits:
-              cpu: "2"
+              cpu: 1500m
               memory: 2Gi
           securityContext:
             allowPrivilegeEscalation: false
