@@ -1,0 +1,118 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: concurrent-server
+  labels:
+    app.kubernetes.io/name: concurrent-server
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: concurrent-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: concurrent-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: concurrent-server
+          image: ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+            - name: HOME
+              value: /tmp
+            - name: AllowedHosts
+              valueFrom:
+                configMapKeyRef:
+                  name: fabric-settings
+                  key: PUBLIC_HOST
+            - name: ReverseProxy__KnownNetwork
+              valueFrom:
+                configMapKeyRef:
+                  name: fabric-settings
+                  key: POD_NETWORK_CIDR
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: concurrent-server-postgres
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: concurrent-server-postgres
+                  key: password
+            - name: ConnectionStrings__concurrentserverdata
+              value: Host=concurrent-server-postgres;Port=5432;Database=mycelium_concurrent_server;Username=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD);GSS Encryption Mode=Disable
+          # Host filtering rejects the kubelet's pod-IP Host header, so probes present the public host.
+          # The server listens only once the schema is migrated, so the start-up probe also covers the migration.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: PUBLIC_HOST
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: PUBLIC_HOST
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: PUBLIC_HOST
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: concurrent-server
+  labels:
+    app.kubernetes.io/name: concurrent-server
+spec:
+  selector:
+    app.kubernetes.io/name: concurrent-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

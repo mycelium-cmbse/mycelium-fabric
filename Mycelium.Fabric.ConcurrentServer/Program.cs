@@ -40,7 +40,7 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
         /// <exception cref="OptionsValidationException">
-        /// The <see cref="PaginationOptions"/> or <see cref="HeadPartitionReclaimerOptions"/> are not valid when the host starts.
+        /// The <see cref="PaginationOptions"/>, the <see cref="HeadPartitionReclaimerOptions"/> or the <c>ReverseProxy:KnownNetwork</c> are not valid when the host starts.
         /// </exception>
         public static void Main(string[] args)
         {
@@ -48,7 +48,8 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
-            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices();
+            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices().AddReverseProxyOptions(builder.Configuration);
+            builder.Services.AddHealthChecks();
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
@@ -76,10 +77,12 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             var app = builder.Build();
 
+            app.UseForwardedHeaders();
             app.UseExceptionHandler(_ => { });
             app.UseStatusCodePages(NegotiateStatusCodeAsync);
             app.UseRouting();
             app.UseMiddleware<ProjectScopeMiddleware>();
+            app.MapHealthChecks("/healthz").WithName("healthz");
             app.MapCarter();
 
             app.Run();

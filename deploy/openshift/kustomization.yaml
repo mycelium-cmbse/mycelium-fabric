@@ -1,0 +1,51 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mycelium-cmbse-fabric
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: mycelium-fabric
+
+resources:
+  - concurrent-server.yaml
+  - concurrent-server-postgres.yaml
+  - nginx.yaml
+  - route.yaml
+  - network-policies.yaml
+
+images:
+  - name: ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server
+    newTag: latest
+  - name: docker.io/library/postgres
+    newTag: "18.6"
+  - name: docker.io/nginxinc/nginx-unprivileged
+    newTag: 1.30-alpine
+
+configMapGenerator:
+  - name: fabric-settings
+    literals:
+      - PUBLIC_HOST=mycelium-fabric.apps.ocp4.innershift.sodigital.io
+      - POD_NETWORK_CIDR=10.128.0.0/14
+  - name: fabric-nginx
+    files:
+      - nginx.conf
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: fabric-settings
+      fieldPath: data.PUBLIC_HOST
+    targets:
+      - select:
+          kind: Route
+          name: fabric
+        fieldPaths:
+          - spec.host
+      - select:
+          kind: Deployment
+          name: concurrent-server
+        fieldPaths:
+          - spec.template.spec.containers.[name=concurrent-server].startupProbe.httpGet.httpHeaders.[name=Host].value
+          - spec.template.spec.containers.[name=concurrent-server].readinessProbe.httpGet.httpHeaders.[name=Host].value
+          - spec.template.spec.containers.[name=concurrent-server].livenessProbe.httpGet.httpHeaders.[name=Host].value

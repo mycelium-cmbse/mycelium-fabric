@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: concurrent-server-postgres
+  labels:
+    app.kubernetes.io/name: concurrent-server-postgres
+spec:
+  serviceName: concurrent-server-postgres
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: concurrent-server-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: concurrent-server-postgres
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres
+          args:
+            - -c
+            - max_locks_per_transaction=4096
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: mycelium_concurrent_server
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: concurrent-server-postgres
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: concurrent-server-postgres
+                  key: password
+          startupProbe:
+            exec:
+              command: [sh, -c, pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [sh, -c, pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: [sh, -c, pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: concurrent-server-postgres
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: concurrent-server-postgres
+  labels:
+    app.kubernetes.io/name: concurrent-server-postgres
+spec:
+  selector:
+    app.kubernetes.io/name: concurrent-server-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

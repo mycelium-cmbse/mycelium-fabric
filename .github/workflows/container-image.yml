@@ -1,0 +1,113 @@
+name: Container image
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  image:
+    name: Publish image, SBOM and provenance
+    runs-on: ubuntu-latest
+
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve the component from the tag
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            concurrent-server-*)
+              component=concurrent-server
+              dockerfile=Mycelium.Fabric.ConcurrentServer/Dockerfile
+              ;;
+            functional-data-server-*)
+              component=functional-data-server
+              dockerfile=Mycelium.Fabric.FunctionalDataServer/Dockerfile
+              ;;
+            *)
+              echo "Tag '$TAG' does not name a releasable component." >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "COMPONENT=$component"
+            echo "DOCKERFILE=$dockerfile"
+            echo "VERSION=${TAG#"$component-"}"
+            echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY}-$component"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide whether latest moves
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          highest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1000 \
+            --json tagName --jq '.[].tagName' | { grep "^${COMPONENT}-" || true; } | sed "s/^${COMPONENT}-//" | sort --version-sort | tail -n 1)
+
+          if [ "$PRERELEASE" = "false" ] && [ "$VERSION" = "$highest" ]; then
+            echo "move=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "move=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "Highest stable $COMPONENT release: ${highest:-none}; pre-release: $PRERELEASE"
+
+      - name: Build and push image
+        env:
+          MOVE_LATEST: ${{ steps.latest.outputs.move }}
+        run: |
+          tags=(--tag "$IMAGE:$VERSION")
+
+          if [ "$MOVE_LATEST" = "true" ]; then
+            tags+=(--tag "$IMAGE:latest")
+          fi
+
+          docker buildx build \
+            --pull \
+            --sbom=true \
+            --provenance=true \
+            --file "$DOCKERFILE" \
+            "${tags[@]}" \
+            --push \
+            .
+
+      # Attestations do not survive `docker save`, so air-gapped deliveries need the SBOM as a file.
+      - name: Extract the SBOM
+        run: |
+          docker buildx imagetools inspect "$IMAGE:$VERSION" \
+            --format '{{ json .SBOM.SPDX }}' \
+            > "mycelium-fabric-$TAG.spdx.json"
+
+      - name: Attach the SBOM to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: mycelium-fabric-${{ github.event.release.tag_name }}.spdx.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

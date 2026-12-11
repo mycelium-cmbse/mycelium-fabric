@@ -13,6 +13,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
 
     using Carter;
 
+    using Microsoft.AspNetCore.Builder;
+    using Microsoft.AspNetCore.HttpOverrides;
+    using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -120,6 +123,38 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                 services.AddCarter();
                 services.RemoveAll<IResponseNegotiator>();
                 services.AddSingleton<IResponseNegotiator, JsonResponseNegotiator>();
+
+                return services;
+            }
+
+            /// <summary>
+            /// Trusts the <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> headers of a single proxy hop from the optional
+            /// <c>ReverseProxy:KnownNetwork</c> CIDR network, validated at start-up.
+            /// </summary>
+            /// <param name="configuration">The application configuration holding the trusted network.</param>
+            /// <returns>The same service collection, so that registrations chain.</returns>
+            /// <exception cref="ArgumentNullException">The service collection or the configuration is <c>null</c>.</exception>
+            public IServiceCollection AddReverseProxyOptions(IConfiguration configuration)
+            {
+                ArgumentNullException.ThrowIfNull(services);
+                ArgumentNullException.ThrowIfNull(configuration);
+
+                var knownNetworkValue = configuration["ReverseProxy:KnownNetwork"];
+                var isKnownNetworkValid = System.Net.IPNetwork.TryParse(knownNetworkValue, out var knownNetwork);
+
+                services.AddOptions<ForwardedHeadersOptions>()
+                    .Configure(options =>
+                    {
+                        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                        options.RequireHeaderSymmetry = true;
+
+                        if (isKnownNetworkValid)
+                        {
+                            options.KnownIPNetworks.Add(knownNetwork);
+                        }
+                    })
+                    .Validate(_ => string.IsNullOrWhiteSpace(knownNetworkValue) || isKnownNetworkValid, "ReverseProxy:KnownNetwork must be a valid CIDR network.")
+                    .ValidateOnStart();
 
                 return services;
             }
