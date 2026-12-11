@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-//  <copyright file="IElementRule´.cs" company="Starion Group S.A.">
+//  <copyright file="IElementRuleOfT.cs" company="Starion Group S.A.">
 //
 //    Copyright 2026 Starion Group S.A.
 //    SPDX-License-Identifier: Apache-2.0
@@ -26,6 +26,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     /// </remarks>
     public interface IElementRule<in TElement> : IElementRule where TElement : class, IElement
     {
+        /// <summary>
+        /// Gets the <see cref="RulePhase"/> the rule runs in.
+        /// </summary>
+        RulePhase Phase { get; }
+
         /// <summary>
         /// Validates an element that a change creates or updates.
         /// </summary>

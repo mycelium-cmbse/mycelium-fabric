@@ -23,12 +23,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
     public interface IChangeExpander
     {
         /// <summary>
-        /// Computes the versions that the given versions of a change entail, with the <see cref="ICoreDataService"/> of the metaclass of each element.
+        /// Computes the versions that the given versions of a change entail in one phase, with the <see cref="ICoreDataService"/> of the metaclass of each element.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change, which holds the given versions.</param>
         /// <param name="versions">The versions whose effects are computed.</param>
+        /// <param name="phase">The <see cref="EffectPhase"/> whose effects are computed.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions to add to the change, or the errors of every element together.</returns>
-        Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IReadOnlyList<DataVersion> versions, CancellationToken cancellationToken);
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IReadOnlyList<DataVersion> versions, EffectPhase phase,
+            CancellationToken cancellationToken);
     }
 }

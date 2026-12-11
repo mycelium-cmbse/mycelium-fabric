@@ -23,13 +23,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
+    using SysML2.NET.Common;
+    using SysML2.NET.Core;
     using SysML2.NET.Core.DTO.Root.Dependencies;
+    using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
@@ -72,6 +76,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
         private static readonly Guid UsageId = Guid.Parse("55555555-5555-5555-5555-000000000005");
 
+        private static readonly string[] CommitOperations =
+        [
+            nameof(IHeadRepository.BeginChangeAsync), nameof(ICommitGraphRepository.ReadHeadVersionsByIdsAsync), nameof(IDataVersionRepository.CreateIdentitiesAsync),
+            nameof(IHeadRepository.PutAsync),
+            nameof(IHeadRepository.ReadChangesAsync), nameof(IHeadRepository.ReadUnsettledAsync), nameof(IChangeValidator.ValidateAsync),
+            nameof(ICommitRepository.CreateAsync), nameof(IDataVersionRepository.CreateChangeAsync), nameof(IHeadRepository.SetVersionsAsync),
+            nameof(ICommitGraphRepository.MoveHeadAsync)
+        ];
+
         private ServiceMocks serviceMocks;
 
         private Mock<ILogger<ProjectDataVersioningService>> logger;
@@ -84,16 +97,33 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
         private Mock<IDataVersionRepository> dataVersionRepository;
 
-
         private Mock<ICommitGraphRepository> commitGraphRepository;
 
         private Mock<IDataRepository> dataRepository;
+
+        private Mock<IHeadRepository> headRepository;
+
+        private Mock<IReferenceCatalog> referenceCatalog;
 
         private Mock<IChangeExpander> changeExpander;
 
         private Mock<IChangeValidator> changeValidator;
 
         private Dictionary<Guid, Commit> commits;
+
+        private Dictionary<Guid, Guid[]> branchesAtOrAfter;
+
+        private Dictionary<(Guid Ancestor, Guid Descendant), Guid[]> changedSince;
+
+        private List<string> calls;
+
+        private List<HeadChange> captured;
+
+        private HashSet<Guid> goneFromHead;
+
+        private List<Guid[]> headStateReads;
+
+        private Dictionary<Guid, HeadChange[]> cascades;
 
         private Dictionary<Guid, List<DataVersion>> states;
 
@@ -113,14 +143,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.dataVersionRepository = new Mock<IDataVersionRepository>(MockBehavior.Strict);
             this.commitGraphRepository = new Mock<ICommitGraphRepository>(MockBehavior.Strict);
             this.dataRepository = new Mock<IDataRepository>(MockBehavior.Strict);
+            this.headRepository = new Mock<IHeadRepository>(MockBehavior.Strict);
+            this.referenceCatalog = new Mock<IReferenceCatalog>(MockBehavior.Strict);
             this.changeExpander = new Mock<IChangeExpander>(MockBehavior.Strict);
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             this.changeValidator = new Mock<IChangeValidator>(MockBehavior.Strict);
 
-            this.changeValidator.Setup(validator => validator.ValidateAsync(It.IsAny<IChangeContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success);
+            this.changeValidator.Setup(validator => validator.ValidateAsync(It.IsAny<IChangeContext>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IChangeValidator.ValidateAsync)))
+                .ReturnsAsync(Result.Success);
 
             this.commits = new Dictionary<Guid, Commit>
             {
@@ -174,10 +209,35 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                     this.commits.TryGetValue(commitId, out var commit) ? commit : Error.NotFound("commit.notFound"));
 
             this.commitRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(ICommitRepository.CreateAsync)))
                 .ReturnsAsync((IDataStoreTransaction _, Commit created, CancellationToken _) => created);
 
             this.commitGraphRepository.Setup(repository => repository.ReadVersionedDataAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Guid commitId, CancellationToken _) => ErrorOrFactory.From<IReadOnlyList<DataVersion>>(this.states[commitId]));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadHeadVersionsByIdsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .Callback((IDataStoreTransaction _, Guid _, IReadOnlyCollection<Guid> identityIds, CancellationToken _) =>
+                {
+                    this.Called(nameof(ICommitGraphRepository.ReadHeadVersionsByIdsAsync));
+                    this.headStateReads.Add([.. identityIds]);
+                })
+                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, IReadOnlyCollection<Guid> identityIds, CancellationToken _) =>
+                    this.StateOf(this.HeadOf(branchId), identityIds));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadHeadVersionsOfKindsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.Is<IReadOnlyCollection<ClassKind>>(classKinds => classKinds.SequenceEqual(new[] { ClassKind.ProjectUsage })), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, IReadOnlyCollection<ClassKind> _, CancellationToken _) =>
+                    ErrorOrFactory.From<IReadOnlyList<DataVersion>>([.. this.states[this.HeadOf(branchId)].Where(version => version.Payload is ProjectUsage)]));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadVersionsByIdsInHistoryAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid commitId, IReadOnlyCollection<Guid> identityIds, CancellationToken _) => this.StateOf(commitId, identityIds));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadVersionsOfKindsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.Is<IReadOnlyCollection<ClassKind>>(classKinds => classKinds.SequenceEqual(new[] { ClassKind.ProjectUsage })), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid commitId, IReadOnlyCollection<ClassKind> _, CancellationToken _) =>
+                    ErrorOrFactory.From<IReadOnlyList<DataVersion>>([.. this.states[commitId].Where(version => version.Payload is ProjectUsage)]));
 
             this.commitGraphRepository.Setup(repository => repository.ReadAncestryAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Guid commitId, CancellationToken _) =>
@@ -190,19 +250,58 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 .ReturnsAsync(this.commits[BaseCommitId]);
 
             this.commitGraphRepository.Setup(repository => repository.MoveHeadAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(ICommitGraphRepository.MoveHeadAsync)))
                 .ReturnsAsync((IDataStoreTransaction _, Guid _, Guid expectedHeadId, Guid newHeadId, CancellationToken _) => this.MoveHead(expectedHeadId, newHeadId));
 
             this.dataVersionRepository.Setup(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
                 It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IDataVersionRepository.CreateChangeAsync)))
                 .ReturnsAsync(Result.Success);
 
-            this.dataRepository.Setup(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<Guid>>(),
-                It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<Guid>>(Array.Empty<Guid>()));
+            this.calls = [];
+            this.captured = [];
+            this.goneFromHead = [];
+            this.headStateReads = [];
+            this.branchesAtOrAfter = [];
+            this.changedSince = [];
+
+            this.commitGraphRepository.Setup(repository => repository.ReadBranchesAtOrAfterAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid commitId, Guid _, CancellationToken _) =>
+                    ErrorOrFactory.From<IReadOnlyList<Guid>>(this.branchesAtOrAfter.GetValueOrDefault(commitId, [])));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadIdentitiesChangedSinceAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid ancestorId, Guid descendantId, CancellationToken _) =>
+                    this.changedSince.TryGetValue((ancestorId, descendantId), out var changedIds)
+                        ? ErrorOrFactory.From<IReadOnlyList<Guid>>(changedIds)
+                        : Error.Conflict("commit.notAncestor"));
+            this.cascades = [];
+
+            this.SetUpHead();
+
+            this.referenceCatalog.Setup(catalog => catalog.Describe(It.IsAny<IData>(), It.IsAny<Guid>()))
+                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, ClassKind.PartUsage, null, false, false, false, []));
+
+            this.referenceCatalog.Setup(catalog => catalog.WithoutReferencesTo(It.IsAny<IData>(), It.IsAny<ISet<Guid>>()))
+                .Returns((IData data, ISet<Guid> _) => data);
+
+            this.referenceCatalog.Setup(catalog => catalog.ConcreteKindsOf(It.IsAny<string>()))
+                .Returns((string metaclassName) => new HashSet<ClassKind> { Enum.Parse<ClassKind>(metaclassName) });
+
+            this.dataVersionRepository.Setup(repository => repository.CreateIdentitiesAsync(It.IsAny<IDataStoreTransaction>(), ProjectId, It.IsAny<IReadOnlyList<IData>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IDataVersionRepository.CreateIdentitiesAsync)))
+                .ReturnsAsync(Result.Success);
+
+            this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
             this.service = new ProjectDataVersioningService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object,
                 this.serviceMocks.ProjectRepository.Object, this.branchRepository.Object, this.tagRepository.Object, this.commitRepository.Object,
-                this.dataVersionRepository.Object, this.commitGraphRepository.Object, this.dataRepository.Object, this.changeExpander.Object,
-                this.changeValidator.Object, this.logger.Object);
+                this.dataVersionRepository.Object, this.commitGraphRepository.Object, this.dataRepository.Object, this.headRepository.Object,
+                this.referenceCatalog.Object, this.changeExpander.Object, this.changeValidator.Object, this.logger.Object);
         }
 
         [Test]
@@ -278,9 +377,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             Assert.That(unnamed.FirstError.Code, Is.EqualTo("branch.name.missing"));
 
-            var headless = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "feature" }, CancellationToken.None);
+            var noHead = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "feature" }, CancellationToken.None);
 
-            Assert.That(headless.FirstError.Code, Is.EqualTo("branch.head.missing"));
+            Assert.That(noHead.FirstError.Code, Is.EqualTo("branch.head.missing"));
 
             var foreignHead = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "feature", Head = ForeignCommitId }, CancellationToken.None);
 
@@ -302,6 +401,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(created.Value.Head, Is.EqualTo(HeadCommitId));
                 Assert.That(created.Value.OwningProject, Is.EqualTo(ProjectId));
                 Assert.That(created.Value.Alias, Does.Contain("feature"));
+                this.headRepository.Verify(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), created.Value.Id, null, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.headRepository.Verify(repository => repository.AttachHeadAsync(It.IsAny<IDataStoreTransaction>(), created.Value.Id, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.headRepository.Verify(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), created.Value.Id, ProjectId, HeadCommitId,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), created.Value.Id, ProjectId,
+                    It.Is<IReadOnlyList<HeadElement>>(elements => elements.Select(element => element.IdentityId).SequenceEqual(new[] { ElementXId, ElementYId })),
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.logger.VerifyLogged(LogLevel.Information, $"Built the head graph of branch {created.Value.Id}", Times.Once());
             }
 
             this.branchRepository.Setup(repository => repository.ReadByFilterAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<SearchFilter>(), It.IsAny<QueryParameters>(),
@@ -314,6 +427,112 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.branchRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Branch>(), It.IsAny<CancellationToken>()), Times.Once);
 
+            this.branchRepository.Setup(repository => repository.ReadByFilterAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<SearchFilter>(), It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<Branch>());
+
+            this.branchesAtOrAfter[HeadCommitId] = [BranchId];
+            this.commitGraphRepository.Invocations.Clear();
+
+            var copied = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "copy", Head = HeadCommitId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(copied.IsError, Is.False, () => copied.FirstError.Description);
+                this.headRepository.Verify(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), copied.Value.Id, BranchId, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.headRepository.Verify(repository => repository.AttachHeadAsync(It.IsAny<IDataStoreTransaction>(), copied.Value.Id, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.headRepository.Verify(repository => repository.RewindStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), copied.Value.Id, It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<IReadOnlyList<HeadElement>>(), It.IsAny<CancellationToken>()), Times.Never);
+
+                this.headRepository.Verify(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), copied.Value.Id, It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+
+                this.commitGraphRepository.Verify(repository => repository.ReadVersionedDataAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            this.branchesAtOrAfter[BaseCommitId] = [BranchId];
+            this.changedSince[(BaseCommitId, HeadCommitId)] = [ElementXId, ElementZId];
+            this.commitGraphRepository.Invocations.Clear();
+
+            var atAnAncestor = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "at an ancestor", Head = BaseCommitId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(atAnAncestor.IsError, Is.False, () => atAnAncestor.FirstError.Description);
+
+                this.headRepository.Verify(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), atAnAncestor.Value.Id, BranchId,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.RewindStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), atAnAncestor.Value.Id, ProjectId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { ElementXId, ElementZId })),
+                    It.Is<IReadOnlyList<HeadElement>>(restored => restored.Count == 1 && restored[0].IdentityId == ElementXId
+                                                                  && restored[0].VersionId == this.states[BaseCommitId][0].Id),
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.AttachHeadAsync(It.IsAny<IDataStoreTransaction>(), atAnAncestor.Value.Id, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.commitGraphRepository.Verify(repository => repository.ReadVersionedDataAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+
+                this.headRepository.Verify(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), atAnAncestor.Value.Id, It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            this.changedSince.Remove((BaseCommitId, HeadCommitId));
+
+            var offTheLine = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "off the line", Head = BaseCommitId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(offTheLine.IsError, Is.False, () => offTheLine.FirstError.Description);
+                this.headRepository.Verify(repository => repository.ResetStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), offTheLine.Value.Id, It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                this.headRepository.Verify(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), offTheLine.Value.Id, ProjectId, BaseCommitId,
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.headRepository.Setup(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), BranchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid?)null);
+
+            var besideAGoneSource = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "beside a gone source", Head = HeadCommitId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(besideAGoneSource.IsError, Is.False, () => besideAGoneSource.FirstError.Description);
+
+                this.headRepository.Verify(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), besideAGoneSource.Value.Id, ProjectId, HeadCommitId,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.RewindStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), besideAGoneSource.Value.Id, It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<IReadOnlyList<HeadElement>>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            this.SetUpHead();
+            this.serviceMocks.Reset();
+
+            this.headRepository.Setup(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.stage"));
+
+            var unstaged = await this.service.CreateBranchAsync(new Branch { OwningProject = ProjectId, Name = "unstaged", Head = HeadCommitId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unstaged.FirstError.Code, Is.EqualTo("head.stage"));
+                this.serviceMocks.VerifyRolledBack();
+            }
+
+            this.SetUpHead();
             this.serviceMocks.ProjectScope.Setup(scope => scope.ProjectId).Returns(UnknownProjectId);
 
             var unknownProject = await this.service.CreateBranchAsync(new Branch { OwningProject = UnknownProjectId, Name = "feature", Head = HeadCommitId },
@@ -345,6 +564,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(deleted.Value.Id, Is.EqualTo(FeatureBranchId));
                 Assert.That(deleted.Value.Deleted, Is.EqualTo(deletedOn));
                 this.branchRepository.Verify(repository => repository.MarkDeletedAsync(It.IsAny<IDataStoreTransaction>(), FeatureBranchId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(this.headRepository.Invocations, Is.Empty);
             }
 
             Assert.That((await this.service.DeleteBranchAsync(ProjectId, OtherBranchId, CancellationToken.None)).FirstError.Type, Is.EqualTo(ErrorType.NotFound));
@@ -406,6 +626,27 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         }
 
         [Test]
+        public async Task VerifyGetDataVersionsByIdsAsync()
+        {
+            IReadOnlyList<DataVersion> versions = [Version(ElementXId)];
+            Guid[] versionIds = [versions[0].Id, Guid.NewGuid()];
+
+            this.dataVersionRepository.Setup(repository => repository.ReadByIdsAsync(It.IsAny<IDataStoreTransaction>(), ProjectId, versionIds, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From(versions));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => this.service.GetDataVersionsByIdsAsync(ProjectId, null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.service.GetDataVersionsByIdsAsync(OtherProjectId, versionIds, CancellationToken.None), Throws.TypeOf<InvalidOperationException>());
+                Assert.That((await this.service.GetDataVersionsByIdsAsync(ProjectId, versionIds, CancellationToken.None)).Value, Is.SameAs(versions));
+            }
+
+            this.serviceMocks.ProjectScope.Setup(scope => scope.ProjectId).Returns(UnknownProjectId);
+
+            Assert.That((await this.service.GetDataVersionsByIdsAsync(UnknownProjectId, versionIds, CancellationToken.None)).FirstError.Code, Is.EqualTo("project.notFound"));
+        }
+
+        [Test]
         public async Task VerifyCreateCommitAsync()
         {
             Assert.That(() => this.service.CreateCommitAsync(null, BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
@@ -458,6 +699,107 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Times.Once);
 
             this.logger.VerifyLogged(LogLevel.Information, $"Created commit {commit.Value.Id} in project {ProjectId}, recording 2 versions for 2 requested", Times.Once());
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.calls.Where(CommitOperations.Contains).Distinct(), Is.EqualTo(CommitOperations));
+                Assert.That(this.calls, Does.Not.Contain(nameof(IHeadRepository.CleanUpCascadeAsync)));
+
+                Assert.That(this.calls[^3..], Is.EqualTo([nameof(IDataVersionRepository.CreateChangeAsync), nameof(IHeadRepository.SetVersionsAsync),
+                    nameof(ICommitGraphRepository.MoveHeadAsync)]));
+
+                this.headRepository.Verify(repository => repository.SetVersionsAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                    It.Is<IReadOnlyDictionary<Guid, Guid>>(versions => versions.Keys.Order().SequenceEqual(new[] { ElementXId, newElement.Id }.Order())
+                                                                       && versions.Values.Order().SequenceEqual(commit.Value.Change.Order())),
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.CreateHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+
+                this.commitGraphRepository.Verify(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
+
+                this.commitGraphRepository.Verify(repository => repository.ReadVersionedDataAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+
+                Assert.That(this.headStateReads, Has.Count.EqualTo(1));
+                Assert.That(this.headStateReads[0], Is.SupersetOf([ElementXId, newElement.Id]));
+            }
+
+            this.branch.Head = HeadCommitId;
+
+            this.headRepository.Setup(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.NotFound("branch.notFound"));
+
+            var unlocked = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            this.SetUpHead();
+
+            this.headRepository.Setup(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyList<HeadElement>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.put"));
+
+            var unput = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            this.SetUpHead();
+
+            this.headRepository.Setup(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ElementYId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.delete"));
+
+            var undeleted = await this.service.CreateCommitAsync([new DataVersion { Identity = new DataIdentity { Id = ElementYId } }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            this.SetUpHead();
+
+            this.headRepository.Setup(repository => repository.ReadChangesAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.changes"));
+
+            var uncaptured = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            this.SetUpHead();
+
+            this.headRepository.Setup(repository => repository.SetVersionsAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyDictionary<Guid, Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.versions"));
+
+            var unpointed = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            this.SetUpHead();
+
+            this.commitGraphRepository.Setup(repository => repository.ReadHeadVersionsByIdsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("state.read"));
+
+            this.serviceMocks.Reset();
+            this.headRepository.Invocations.Clear();
+
+            var unread = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unread.FirstError.Code, Is.EqualTo("state.read"));
+                this.serviceMocks.VerifyRolledBack();
+
+                this.headRepository.Verify(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyList<HeadElement>>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            this.commitGraphRepository.Setup(repository => repository.ReadHeadVersionsByIdsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, IReadOnlyCollection<Guid> identityIds, CancellationToken _) =>
+                    this.StateOf(this.HeadOf(branchId), identityIds));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unlocked.FirstError.Code, Is.EqualTo("branch.notFound"));
+                Assert.That(unput.FirstError.Code, Is.EqualTo("head.put"));
+                Assert.That(undeleted.FirstError.Code, Is.EqualTo("head.delete"));
+                Assert.That(uncaptured.FirstError.Code, Is.EqualTo("head.changes"));
+                Assert.That(unpointed.FirstError.Code, Is.EqualTo("head.versions"));
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+                this.commitGraphRepository.Verify(repository => repository.MoveHeadAsync(It.IsAny<IDataStoreTransaction>(), BranchId, HeadCommitId, It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
 
             this.branch.Head = HeadCommitId;
             this.serviceMocks.Reset();
@@ -519,6 +861,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             Assert.That(unknownDeletion.FirstError.Code, Is.EqualTo("change.identity.unknown"));
 
+            this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), HeadCommitId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { ElementZId })), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([Version(ElementZId)]));
+
+            this.headRepository.Setup(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ElementZId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            this.dataVersionRepository.Invocations.Clear();
+
+            var heldEarlier = await this.service.CreateCommitAsync([new DataVersion { Identity = new DataIdentity { Id = ElementZId } }, Version(ElementYId)], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(heldEarlier.Value.Change, Has.Count.EqualTo(1));
+
+                this.dataVersionRepository.Verify(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
+                    It.Is<IReadOnlyList<DataVersion>>(written => written.Count == 1 && written[0].Identity.Id == ElementYId), It.IsAny<CancellationToken>()), Times.Once);
+
+            }
+
+            this.SetUpHead();
+            this.branch.Head = HeadCommitId;
+
             var duplicate = await this.service.CreateCommitAsync([new DataVersion { Payload = updatedElement },
                 new DataVersion { Identity = new DataIdentity { Id = ElementXId } }],
                 BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
@@ -547,26 +913,64 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         }
 
         [Test]
-        public async Task CreateCommitAsync_DeletingData_DeletesWhatOnlyAnElementTakesWithIt()
+        public async Task CreateCommitAsync_DeletingData_CommitsWhatTheHeadCascades()
         {
             var relationship = new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = RelationshipId }, Payload = new Dependency { Id = RelationshipId } };
             var usage = new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = UsageId }, Payload = new ProjectUsage { Id = UsageId } };
+            var strippedX = new PartUsage { Id = ElementXId, DeclaredName = "without its references to deleted data" };
             this.states[HeadCommitId] = [.. this.states[BaseCommitId], relationship, usage];
+            this.cascades[ElementYId] = [new HeadChange(RelationshipId, true), new HeadChange(ElementXId, false)];
 
-            this.dataRepository.Setup(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), HeadCommitId,
-                    It.Is<IReadOnlyList<Guid>>(elementIds => elementIds.Count == 1 && elementIds[0] == ElementYId), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<Guid>>([RelationshipId, ElementYId]));
+            this.referenceCatalog.Setup(catalog => catalog.WithoutReferencesTo(It.Is<IData>(data => data.Id == ElementXId),
+                    It.Is<ISet<Guid>>(deletedIds => deletedIds.Contains(ElementYId) && deletedIds.Contains(RelationshipId))))
+                .Returns(strippedX);
+
+            this.headRepository.Setup(repository => repository.CleanUpCascadeAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                    It.Is<IReadOnlyCollection<Guid>>(requestedIds => requestedIds.SequenceEqual(new[] { ElementYId })),
+                    It.Is<CascadeCleanupKinds>(kinds => kinds.Connectors.Contains(ClassKind.Connector) && kinds.Associations.Contains(ClassKind.Association)
+                                                        && kinds.Specializations.Contains(ClassKind.Specialization) && kinds.Specializations.Contains(ClassKind.Conjugation)),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.CleanUpCascadeAsync)))
+                .ReturnsAsync(new CascadeCleanup(0, 1, 0));
 
             var deletion = await this.service.CreateCommitAsync([new DataVersion { Identity = new DataIdentity { Id = ElementYId } }], BranchId,
                 new Commit { OwningProject = ProjectId }, CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(deletion.Value.Change, Has.Count.EqualTo(2));
+                Assert.That(deletion.Value.Change, Has.Count.EqualTo(3));
+                Assert.That(this.calls.IndexOf(nameof(IHeadRepository.CleanUpCascadeAsync)), Is.GreaterThan(this.calls.IndexOf(nameof(IHeadRepository.DeleteAsync)))
+                    .And.LessThan(this.calls.IndexOf(nameof(IHeadRepository.ReadChangesAsync))));
+
+                this.logger.VerifyLogged(LogLevel.Debug, "1 relationships whose end lost what defined it", Times.Once());
 
                 this.dataVersionRepository.Verify(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
-                    It.Is<IReadOnlyList<DataVersion>>(change => change.Any(version => version.Identity.Id == RelationshipId && version.Payload == null)),
+                    It.Is<IReadOnlyList<DataVersion>>(change => change.Count == 3
+                                                                && change.Any(version => version.Identity.Id == ElementYId && version.Payload == null)
+                                                                && change.Any(version => version.Identity.Id == RelationshipId && version.Payload == null)
+                                                                && change.Any(version => version.Identity.Id == ElementXId && version.Payload == strippedX)),
                     It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.SetVersionsAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                    It.Is<IReadOnlyDictionary<Guid, Guid>>(versions => versions.Count == 1 && versions.ContainsKey(ElementXId)), It.IsAny<CancellationToken>()), Times.Once);
+
+                this.logger.VerifyLogged(LogLevel.Information, "cascading 1 deletions and 1 updates", Times.Once());
+            }
+
+            this.branch.Head = HeadCommitId;
+            this.dataVersionRepository.Invocations.Clear();
+
+            var alreadyCascaded = await this.service.CreateCommitAsync(
+                [new DataVersion { Identity = new DataIdentity { Id = ElementYId } }, new DataVersion { Identity = new DataIdentity { Id = RelationshipId } }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(alreadyCascaded.Value.Change, Has.Count.EqualTo(3));
+
+                this.dataVersionRepository.Verify(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
+                    It.Is<IReadOnlyList<DataVersion>>(change => change.Count(version => version.Identity.Id == RelationshipId) == 1), It.IsAny<CancellationToken>()),
+                    Times.Once);
             }
 
             this.branch.Head = HeadCommitId;
@@ -575,19 +979,119 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 [new DataVersion { Identity = new DataIdentity { Id = ElementYId } }, new DataVersion { Payload = new Dependency { Id = RelationshipId } }], BranchId,
                 new Commit { OwningProject = ProjectId }, CancellationToken.None);
 
-            Assert.That(dependentUpdated.FirstError.Code, Is.EqualTo("change.dependent.updated"));
-
-            this.dataRepository.Invocations.Clear();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(dependentUpdated.FirstError.Code, Is.EqualTo(DependentUpdatedError.Code));
+                Assert.That(dependentUpdated.FirstError.Description, Does.Contain(RelationshipId.ToString()).And.Contain(ElementYId.ToString()));
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+            }
 
             var usageDeletion = await this.service.CreateCommitAsync([new DataVersion { Identity = new DataIdentity { Id = UsageId } }], BranchId,
                 new Commit { OwningProject = ProjectId }, CancellationToken.None);
 
+            Assert.That(usageDeletion.Value.Change, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_DependingOnDataTheHeadLacks_RestoresIt()
+        {
+            var owner = new PartUsage { Id = ElementXId };
+            var membership = new OwningMembership { Id = RelationshipId, OwningRelatedElement = ElementXId, OwnedRelatedElement = [ElementZId] };
+            var lastLive = new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = RelationshipId }, Payload = membership };
+            var created = new PartUsage { Id = ElementZId, OwningRelationship = RelationshipId };
+            UnsettledDependency[] ownerMissing = [new UnsettledDependency(ElementZId, RelationshipId, UnsettledKind.Owner)];
+            this.states[HeadCommitId] = [new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = ElementXId }, Payload = owner }, this.states[BaseCommitId][1]];
+
+            this.headRepository.SetupSequence(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(ownerMissing))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), HeadCommitId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { RelationshipId })), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([lastLive]));
+
+            var restored = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(usageDeletion.Value.Change, Has.Count.EqualTo(1));
+                Assert.That(restored.Value.Change, Has.Count.EqualTo(3));
+                Assert.That(owner.OwnedRelationship, Is.Empty);
 
-                this.dataRepository.Verify(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<Guid>>(),
-                    It.IsAny<CancellationToken>()), Times.Never);
+                this.dataVersionRepository.Verify(repository => repository.CreateChangeAsync(It.IsAny<IDataStoreTransaction>(),
+                    It.Is<IReadOnlyList<DataVersion>>(change => change.Any(version => version.Payload == created)
+                                                                && change.Any(version => version.Payload == membership && version.Id != lastLive.Id)
+                                                                && change.Any(version => version.Payload != owner && version.Payload is PartUsage
+                                                                                         && version.Payload.Id == ElementXId
+                                                                                         && ((PartUsage)version.Payload).OwnedRelationship.SequenceEqual(
+                                                                                             new[] { RelationshipId }))),
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId,
+                    It.Is<IReadOnlyList<HeadElement>>(elements => elements.Count == 1 && elements[0].IdentityId == RelationshipId), It.IsAny<CancellationToken>()), Times.Once);
+
+                this.headRepository.Verify(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { RelationshipId })), It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.branch.Head = HeadCommitId;
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid _, IReadOnlyCollection<Guid> writtenIds, CancellationToken _) =>
+                    ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>([new UnsettledDependency(writtenIds.First(), Guid.NewGuid(), UnsettledKind.Owner)]));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid _, IReadOnlyCollection<Guid> identityIds, CancellationToken _) =>
+                    ErrorOrFactory.From<IReadOnlyList<DataVersion>>([.. identityIds.Select(Version)]));
+
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("did not settle"));
+
+            this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(ownerMissing));
+
+            var neverHeld = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(neverHeld.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(neverHeld.FirstError.Code, Is.EqualTo("change.dependency.missing"));
+                Assert.That(neverHeld.FirstError.Description, Does.Contain(RelationshipId.ToString()));
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+            }
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>([new UnsettledDependency(ElementZId, ElementYId, UnsettledKind.End)]));
+
+            var deletedByTheChange = await this.service.CreateCommitAsync(
+                [new DataVersion { Identity = new DataIdentity { Id = ElementYId } }, new DataVersion { Payload = new PartUsage { Id = ElementZId } }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            Assert.That(deletedByTheChange.FirstError.Code, Is.EqualTo(DependentUpdatedError.Code));
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.unsettled"));
+
+            this.serviceMocks.Reset();
+
+            var unreadable = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unreadable.FirstError.Code, Is.EqualTo("head.unsettled"));
+                this.serviceMocks.VerifyRolledBack();
             }
         }
 
@@ -596,11 +1100,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         {
             var created = new PartUsage { Id = Guid.NewGuid() };
             var entailed = new PartUsage { Id = Guid.NewGuid() };
-            List<DataVersion> effects = [new() { Payload = entailed }, new() { Identity = new DataIdentity { Id = ElementYId } }];
+            var deletionOfY = new DataVersion { Identity = new DataIdentity { Id = ElementYId } };
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
-                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Any(version => version.Payload == created)), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(effects));
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), deletionOfY);
+            this.SetUpEffects(EffectPhase.Update, versions => versions.Any(version => version.Payload == created), new DataVersion { Payload = entailed });
 
             var commit = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
 
@@ -612,12 +1115,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                     It.Is<IReadOnlyList<DataVersion>>(change => change.Any(version => version.Identity.Id == ElementYId && version.Payload == null)),
                     It.IsAny<CancellationToken>()), Times.Once);
 
-                this.dataRepository.Verify(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), HeadCommitId,
-                    It.Is<IReadOnlyList<Guid>>(elementIds => elementIds.Count == 1 && elementIds[0] == ElementYId), It.IsAny<CancellationToken>()), Times.Once);
-
-                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.Is<IChangeContext>(context => context.Change.Count == 3),
-                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 2 && versions.Any(version => version.Payload == entailed)), It.IsAny<CancellationToken>()),
+                this.headRepository.Verify(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ElementYId, It.IsAny<CancellationToken>()),
                     Times.Once);
+
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 1 && versions[0].Identity.Id == ElementYId), EffectPhase.Deletion,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 2 && versions.Any(version => version.Identity.Id == ElementYId)), EffectPhase.Update,
+                    It.IsAny<CancellationToken>()), Times.Once);
+
+                this.changeExpander.Verify(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(),
+                    It.Is<IReadOnlyList<DataVersion>>(versions => versions.Count == 1 && versions[0].Payload == entailed), EffectPhase.Update,
+                    It.IsAny<CancellationToken>()), Times.Once);
 
                 this.changeValidator.Verify(validator => validator.ValidateAsync(It.Is<IChangeContext>(context => context.Change.Count == 3), It.IsAny<CancellationToken>()),
                     Times.Once);
@@ -625,14 +1136,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.branch.Head = HeadCommitId;
 
-            var duplicate = await this.service.CreateCommitAsync([new DataVersion { Payload = created }, new DataVersion { Payload = entailed }], BranchId,
-                new Commit { OwningProject = ProjectId }, CancellationToken.None);
-
-            Assert.That(duplicate.FirstError.Code, Is.EqualTo("change.identity.duplicate"));
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }, new DataVersion { Payload = entailed }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("already versions"));
 
             this.serviceMocks.Reset();
 
-            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Validation("element.effect"));
 
             var failed = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
@@ -646,6 +1156,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.logger.VerifyLogged(LogLevel.Warning, "CreateCommitAsync failed with element.effect", Times.Once());
             this.logger.VerifyLogged(LogLevel.Information, "Created commit", Times.Once());
+
+            this.SetUpEffects(EffectPhase.Deletion, _ => true);
+            this.SetUpEffects(EffectPhase.Update, _ => true, deletionOfY);
+
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("deletes data"));
+
+            this.SetUpEffects(EffectPhase.Update, _ => true);
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), new DataVersion { Payload = entailed });
+
+            Assert.That(() => this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("creates or updates data"));
+
+            this.SetUpEffects(EffectPhase.Deletion, versions => versions.Any(version => version.Payload == created), deletionOfY, deletionOfY);
+
+            var deletedOnce = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            Assert.That(deletedOnce.Value.Change, Has.Count.EqualTo(2));
         }
 
         [Test]
@@ -851,37 +1380,34 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             var baseRelationship = new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = RelationshipId }, Payload = new Dependency { Id = RelationshipId } };
             var editedRelationship = new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = RelationshipId }, Payload = new Dependency { Id = RelationshipId } };
             this.states[BaseCommitId] = [.. this.states[BaseCommitId], baseRelationship];
-            this.states[HeadCommitId] = [this.states[BaseCommitId][1], baseRelationship];
-            this.states[TheirCommitId] = [this.states[BaseCommitId][0], this.states[BaseCommitId][1], editedRelationship];
+            this.states[HeadCommitId] = [.. this.states[BaseCommitId]];
+            this.states[TheirCommitId] = [this.states[BaseCommitId][1], baseRelationship];
+            this.states[SecondTheirCommitId] = [this.states[BaseCommitId][0], this.states[BaseCommitId][1], editedRelationship];
+            this.cascades[ElementXId] = [new HeadChange(RelationshipId, true)];
 
-            this.dataRepository.Setup(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
-                    It.Is<IReadOnlyList<Guid>>(elementIds => elementIds.Contains(ElementXId)), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<Guid>>([RelationshipId]));
-
-            var edited = await this.service.MergeIntoBranchAsync(BranchId, [TheirCommitId], [], null, CancellationToken.None);
+            var conflicting = await this.service.MergeIntoBranchAsync(BranchId, [TheirCommitId, SecondTheirCommitId], [], null, CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(edited.Value.Conflict, Is.EquivalentTo([RelationshipId, ElementXId]));
-                Assert.That(edited.Value.MergeCommit, Is.Null);
+                Assert.That(conflicting.Value.Conflict, Is.EquivalentTo([RelationshipId, ElementXId]));
+                Assert.That(conflicting.Value.MergeCommit, Is.Null);
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+                this.serviceMocks.VerifyRolledBack();
+                this.logger.VerifyLogged(LogLevel.Warning, "MergeIntoBranchAsync failed with change.dependent.updated", Times.Once());
                 this.commitRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()), Times.Never);
-                this.logger.VerifyLogged(LogLevel.Warning, "left 2 conflicts unresolved", Times.Once());
             }
 
-            this.states[TheirCommitId] = [this.states[BaseCommitId][0], this.states[BaseCommitId][1], baseRelationship,
-                new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = ElementZId }, Payload = new Dependency { Id = ElementZId } }];
+            this.headRepository.Invocations.Clear();
 
-            this.dataRepository.Setup(repository => repository.ReadDependentDataClosureAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
-                    It.Is<IReadOnlyList<Guid>>(elementIds => elementIds.Contains(ElementXId)), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<Guid>>([RelationshipId, ElementZId]));
+            var restored = await this.service.MergeIntoBranchAsync(BranchId, [TheirCommitId, SecondTheirCommitId], [new PartUsage { Id = ElementXId }], null,
+                CancellationToken.None);
 
-            var created = await this.service.MergeIntoBranchAsync(BranchId, [TheirCommitId], [], null, CancellationToken.None);
-
-            Assert.That(created.Value.Conflict, Is.EquivalentTo([ElementZId, ElementXId]));
-
-            var restored = await this.service.MergeIntoBranchAsync(BranchId, [TheirCommitId], [new PartUsage { Id = ElementXId }], null, CancellationToken.None);
-
-            Assert.That(restored.Value.MergeCommit, Is.Not.Null);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(restored.Value.MergeCommit, Is.Not.Null);
+                this.headRepository.Verify(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ElementXId, It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
         }
 
         [Test]
@@ -979,6 +1505,39 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             return new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = identityId }, Payload = new PartUsage { Id = identityId } };
         }
 
+        private void Called(string operation)
+        {
+            if (operation == nameof(IHeadRepository.BeginChangeAsync))
+            {
+                this.captured.Clear();
+                this.goneFromHead.Clear();
+                this.headStateReads.Clear();
+            }
+
+            this.calls.Add(operation);
+        }
+
+        private ErrorOr<IReadOnlyList<DataVersion>> StateOf(Guid commitId, IReadOnlyCollection<Guid> identityIds)
+        {
+            return ErrorOrFactory.From<IReadOnlyList<DataVersion>>([.. this.states[commitId].Where(version => identityIds.Contains(version.Identity.Id))]);
+        }
+
+        private bool DeleteFromHead(Guid identityId)
+        {
+            if (!this.goneFromHead.Add(identityId))
+            {
+                return false;
+            }
+
+            HeadChange[] cascade = [new HeadChange(identityId, true), .. this.cascades.GetValueOrDefault(identityId, [])];
+            this.captured.AddRange(cascade);
+            this.goneFromHead.UnionWith(cascade.Where(change => change.IsDeleted).Select(change => change.IdentityId));
+
+            return true;
+        }
+
+        private Guid HeadOf(Guid branchId) => branchId == BranchId ? this.branch.Head : TheirCommitId;
+
         private ErrorOr<Branch> MoveHead(Guid expectedHeadId, Guid newHeadId)
         {
             if (this.branch.Head != expectedHeadId)
@@ -989,6 +1548,71 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.branch.Head = newHeadId;
 
             return this.branch;
+        }
+
+        private void SetUpEffects(EffectPhase phase, Func<IReadOnlyList<DataVersion>, bool> applies, params DataVersion[] effects)
+        {
+            this.changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.Is<IReadOnlyList<DataVersion>>(versions => applies(versions)),
+                    phase, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(effects));
+        }
+
+        private void SetUpHead()
+        {
+            this.headRepository.Setup(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.BeginChangeAsync)))
+                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, CancellationToken _) => branchId == BranchId ? this.branch.Head : TheirCommitId);
+
+            this.headRepository.Setup(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IDataStoreTransaction _, Guid _, Guid? fromBranchId, CancellationToken _) =>
+                    fromBranchId is { } sourceId ? this.HeadOf(sourceId) : (Guid?)null);
+
+            this.headRepository.Setup(repository => repository.RewindStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), ProjectId,
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<IReadOnlyList<HeadElement>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            this.headRepository.Setup(repository => repository.AttachHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            this.headRepository.Setup(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), ProjectId, It.IsAny<IReadOnlyList<HeadElement>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.PutAsync)))
+                .ReturnsAsync(Result.Success);
+
+            this.headRepository.Setup(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.DeleteAsync)))
+                .ReturnsAsync((IDataStoreTransaction _, Guid _, Guid identityId, CancellationToken _) => this.DeleteFromHead(identityId));
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.ReadUnsettledAsync)))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
+
+            this.headRepository.Setup(repository => repository.ReadChangesAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.ReadChangesAsync)))
+                .ReturnsAsync(() => ErrorOrFactory.From<IReadOnlyList<HeadChange>>([.. this.captured]));
+
+            this.headRepository.Setup(repository => repository.CleanUpCascadeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CascadeCleanupKinds>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.CleanUpCascadeAsync)))
+                .ReturnsAsync(new CascadeCleanup(0, 0, 0));
+
+            this.headRepository.Setup(repository => repository.SetVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyDictionary<Guid, Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.SetVersionsAsync)))
+                .ReturnsAsync(Result.Success);
+
+            this.headRepository.Setup(repository => repository.CreateHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            this.headRepository.Setup(repository => repository.LoadHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), ProjectId, It.IsAny<Guid>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(2L);
+
+            this.headRepository.Setup(repository => repository.ResetStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
         }
 
         [Test]

@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -171,6 +172,33 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task VerifyReadByIdsAsync()
+        {
+            var (project, root, _) = await this.context.CreateProjectAsync();
+            var (otherProject, otherRoot, _) = await this.context.CreateProjectAsync();
+            var element = RepositoryTestContext.CreateNamespace("package");
+            var elementVersion = RepositoryTestContext.Version(element);
+            var deletion = RepositoryTestContext.Deletion(element.Id);
+            var foreignVersion = RepositoryTestContext.Version(RepositoryTestContext.CreateNamespace("foreign package"));
+            var commit = await this.context.CommitAsync(project.Id, [root.Id], elementVersion);
+            await this.context.CommitAsync(project.Id, [commit.Id], deletion);
+            await this.context.CommitAsync(otherProject.Id, [otherRoot.Id], foreignVersion);
+
+            var versions = await this.ReadByIdsAsync(project.Id, [elementVersion.Id, deletion.Id, foreignVersion.Id, Guid.NewGuid()]);
+            var none = await this.ReadByIdsAsync(project.Id, []);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdsAsync(transaction, project.Id, null, CancellationToken.None)),
+                    Throws.TypeOf<ArgumentNullException>());
+                Assert.That(versions.Value.Select(version => version.Id), Is.EquivalentTo([elementVersion.Id, deletion.Id]));
+                Assert.That(versions.Value.Single(version => version.Id == elementVersion.Id).Payload, Is.TypeOf<Namespace>());
+                Assert.That(versions.Value.Single(version => version.Id == deletion.Id).Payload, Is.Null);
+                Assert.That(none.Value, Is.Empty);
+            }
+        }
+
+        [Test]
         public async Task VerifyReadByFilterAsync()
         {
             var (project, root, _) = await this.context.CreateProjectAsync();
@@ -216,5 +244,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
         private Task<ErrorOr<DataVersion>> ReadAsync(Guid versionId) =>
             RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdAsync(transaction, versionId, CancellationToken.None));
+
+        private Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadByIdsAsync(Guid projectId, Guid[] versionIds) =>
+            RepositoryTestContext.ReadAsync(transaction => this.repository.ReadByIdsAsync(transaction, projectId, versionIds, CancellationToken.None));
     }
 }

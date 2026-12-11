@@ -24,6 +24,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Net.Http.Headers;
 
+    using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using SysML2.NET.Core.DTO.Root.Elements;

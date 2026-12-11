@@ -57,7 +57,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// <remarks>
         /// The order of the deletions follows the purge procedure of the <c>SysML2.NET.Dal</c> schema; the subtype and link tables cascade from
         /// <c>element_version</c>. The commit graph and the commit references are deleted before the commits, as their references to commits
-        /// are checked by each cascaded deletion rather than once at the end.
+        /// are checked by each cascaded deletion rather than once at the end. The head graphs of the branches are left in place: no key ties them to the
+        /// deleted rows, and their partitions are reclaimed in the background.
         /// </remarks>
         private const string DeleteSql = """
             DELETE FROM sysml2.derived_version WHERE project_id = @record_id;

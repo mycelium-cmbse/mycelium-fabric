@@ -33,18 +33,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> of the commit.</param>
         /// <param name="change">The resolved <see cref="DataVersion"/>s, each naming a distinct data identity.</param>
-        /// <param name="previousState">The state at the previous commits, by data identity.</param>
+        /// <param name="previousState">The <see cref="IPreviousState"/> of the change.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> that reads the data of the used projects.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        public ChangeContext(IDataStoreTransaction transaction, IReadOnlyList<DataVersion> change, IReadOnlyDictionary<Guid, DataVersion> previousState,
-            IDataRepository dataRepository)
+        public ChangeContext(IDataStoreTransaction transaction, IReadOnlyList<DataVersion> change, IPreviousState previousState, IDataRepository dataRepository)
         {
             this.Transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             this.Change = change ?? throw new ArgumentNullException(nameof(change));
             this.PreviousState = previousState ?? throw new ArgumentNullException(nameof(previousState));
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));
             this.ChangeByIdentity = change.ToDictionary(version => version.Identity.Id);
-            this.UsedProjectCommitIds = [.. this.ResultingData().OfType<ProjectUsage>().Select(usage => usage.UsedProjectCommit).Distinct()];
+            this.UsedProjectCommitIds = [.. this.ResultingUsages().Select(usage => usage.UsedProjectCommit).Distinct()];
         }
 
         /// <summary>
@@ -53,9 +52,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         public IReadOnlyList<DataVersion> Change { get; }
 
         /// <summary>
-        /// Gets the state at the previous commits, by data identity.
+        /// Gets the <see cref="IPreviousState"/>, the state at the previous commits as far as the change reads it.
         /// </summary>
-        public IReadOnlyDictionary<Guid, DataVersion> PreviousState { get; }
+        public IPreviousState PreviousState { get; }
 
         /// <summary>
         /// Gets the <see cref="DataVersion"/>s of the change, by data identity.
@@ -95,6 +94,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
             List<Guid> requested = [.. identityIds.Distinct()];
 
+            var read = await this.PreviousState.ReadAsync([.. requested.Where(identityId => !this.ChangeByIdentity.ContainsKey(identityId))], cancellationToken);
+
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
             var found = requested.Select(identityId => (identityId, data: this.LocalData(identityId)))
                 .Where(local => local.data != null)
                 .ToDictionary(local => local.identityId, local => local.data);
@@ -126,7 +132,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// </summary>
         /// <param name="identityId">The identifier of the data identity.</param>
         /// <returns>Whether the project holds the identity.</returns>
-        private bool IsHeldByProject(Guid identityId) => this.ChangeByIdentity.ContainsKey(identityId) || this.PreviousState.ContainsKey(identityId);
+        private bool IsHeldByProject(Guid identityId) => this.ChangeByIdentity.ContainsKey(identityId) || this.PreviousState.Contains(identityId);
 
         /// <summary>
         /// Gives the data of an identity of the project once the change is committed.
@@ -135,20 +141,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <returns>The data, or <c>null</c> when the project does not hold it or the change deletes it.</returns>
         private IData LocalData(Guid identityId)
         {
-            var version = this.ChangeByIdentity.TryGetValue(identityId, out var changed) ? changed : this.PreviousState.GetValueOrDefault(identityId);
+            var version = this.ChangeByIdentity.TryGetValue(identityId, out var changed) ? changed : this.PreviousState.Find(identityId);
 
             return version?.Payload;
         }
 
         /// <summary>
-        /// Gives the data of the project once the change is committed.
+        /// Gives the project usages of the project once the change is committed.
         /// </summary>
-        /// <returns>The data the change creates or updates, and the data at the previous commits that the change does not touch.</returns>
-        private IEnumerable<IData> ResultingData()
+        /// <returns>The usages the change creates or updates, and the usages at the previous commits that the change does not touch.</returns>
+        private IEnumerable<ProjectUsage> ResultingUsages()
         {
             return this.Change.Select(version => version.Payload)
-                .Concat(this.PreviousState.Where(entry => !this.ChangeByIdentity.ContainsKey(entry.Key)).Select(entry => entry.Value.Payload))
-                .Where(data => data != null);
+                .Concat(this.PreviousState.ProjectUsages.Where(usage => !this.ChangeByIdentity.ContainsKey(usage.Identity.Id)).Select(usage => usage.Payload))
+                .OfType<ProjectUsage>();
         }
     }
 }

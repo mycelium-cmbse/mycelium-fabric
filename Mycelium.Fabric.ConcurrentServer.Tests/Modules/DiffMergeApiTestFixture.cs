@@ -11,7 +11,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net.Http;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -27,6 +29,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Common;
+    using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
@@ -46,6 +49,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
         private static readonly Guid ConflictId = Guid.Parse("66666666-6666-6666-6666-666666666666");
 
+        private static readonly Guid CreatedId = Guid.Parse("77777777-7777-7777-7777-000000000001");
+
+        private static readonly Guid UpdatedId = Guid.Parse("77777777-7777-7777-7777-000000000002");
+
+        private static readonly Guid CreatedVersionId = Guid.Parse("88888888-8888-8888-8888-000000000001");
+
+        private static readonly Guid BaseVersionId = Guid.Parse("88888888-8888-8888-8888-000000000002");
+
+        private static readonly Guid CompareVersionId = Guid.Parse("88888888-8888-8888-8888-000000000003");
+
         private Mock<ILogger<DiffMergeApi>> logger;
 
         private Mock<IProjectDataVersioningService> versioningService;
@@ -59,6 +72,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             this.versioningService = EndpointHost.VersioningService;
         }
+
+        private static DataVersion Version(Guid versionId, Guid identityId) =>
+            new() { Id = versionId, Identity = new DataIdentity { Id = identityId }, Payload = new PartUsage { Id = identityId } };
 
         private void SetUpProjectScope()
         {
@@ -101,6 +117,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             this.SetUpProjectScope();
 
             this.versioningService
+                .Setup(service => service.GetCommitByIdAsync(ProjectId, MergeCommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Commit { Id = MergeCommitId, OwningProject = ProjectId, Description = "Reconciled" });
+
+            this.versioningService
                 .Setup(service => service.MergeIntoBranchAsync(TargetBranchId, It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<IReadOnlyList<IData>>(), It.IsAny<string>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new MergeResult { MergeCommit = MergeCommitId });
@@ -110,8 +130,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             EndpointInvocation.VerifyInformationLogged(this.logger, "merge");
 
-            // §8.1.2 maps MergeResult.mergeCommit onto a Commit, which is the body of a successful merge.
+            // §8.1.2 maps MergeResult.mergeCommit onto a Commit, read back as a whole record for the body of a successful merge.
             invocation.AssertPayload(StatusCodes.Status201Created, MergeCommitId.ToString());
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload().GetProperty("@type").GetString(), Is.EqualTo("Commit"));
+                Assert.That(invocation.Payload().GetProperty("description").GetString(), Is.EqualTo("Reconciled"));
+            }
 
             this.versioningService.Verify(service => service.MergeIntoBranchAsync(TargetBranchId,
                 It.Is<IReadOnlyList<Guid>>(commits => commits.Count == 1 && commits[0] == CompareCommitId), It.Is<IReadOnlyList<IData>>(resolution => resolution.Count == 0),
@@ -127,7 +153,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 It.Is<IReadOnlyList<Guid>>(commits => commits.Count == 2 && commits[0] == CompareCommitId && commits[1] == BaseCommitId),
                 It.Is<IReadOnlyList<IData>>(resolution => resolution.Count == 0), null, It.IsAny<CancellationToken>()), Times.Once);
 
-            // An unsuccessful merge reports MergeResult.conflict as DataIdentity records.
+            // An unsuccessful merge reports MergeResult.conflict as DataIdentity records, and has no commit to read.
             this.versioningService
                 .Setup(service => service.MergeIntoBranchAsync(TargetBranchId, It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<IReadOnlyList<IData>>(), It.IsAny<string>(),
                     It.IsAny<CancellationToken>()))
@@ -139,6 +165,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertPayload(StatusCodes.Status409Conflict, ConflictId.ToString());
 
             Assert.That(invocation.Payload()[0].GetProperty("@type").GetString(), Is.EqualTo("DataIdentity"));
+
+            this.versioningService.Verify(service => service.GetCommitByIdAsync(ProjectId, MergeCommitId, It.IsAny<CancellationToken>()), Times.Exactly(2));
 
             foreach (var query in new[] { string.Empty, $"?commitId={CompareCommitId}", "?sourceCommitId=not-a-guid" })
             {
@@ -178,25 +206,68 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             this.versioningService
                 .Setup(service => service.DiffCommitsAsync(BaseCommitId, CompareCommitId, It.IsAny<IReadOnlyList<ChangeType>>(), It.IsAny<QueryParameters>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new PagedResult<DataDifference> { Records = [new DataDifference { CompareData = ConflictId }] });
+                .ReturnsAsync(new PagedResult<DataDifference>
+                {
+                    Records = [new DataDifference { CompareData = CreatedVersionId }, new DataDifference { BaseData = BaseVersionId, CompareData = CompareVersionId }]
+                });
+
+            IReadOnlyList<DataVersion> versions = [Version(CreatedVersionId, CreatedId), Version(BaseVersionId, UpdatedId), Version(CompareVersionId, UpdatedId)];
+
+            this.versioningService
+                .Setup(service => service.GetDataVersionsByIdsAsync(ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From(versions));
 
             var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
                 $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}&changeTypes=CREATED");
 
             EndpointInvocation.VerifyInformationLogged(this.logger, "diff");
 
+            var created = invocation.Payload()[0];
+            var updated = invocation.Payload()[1];
+
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(invocation.StatusCode, Is.EqualTo(StatusCodes.Status200OK));
 
-                // §7.2.3 leaves baseData empty for data created in the compare commit only.
-                Assert.That(invocation.Payload()[0].GetProperty("compareData").GetProperty("@id").GetString(), Is.EqualTo(ConflictId.ToString()));
-                Assert.That(invocation.Payload()[0].GetProperty("baseData").ValueKind, Is.EqualTo(System.Text.Json.JsonValueKind.Null));
+                // §7.2.3 leaves baseData empty for data created in the compare commit only; the PSM embeds each referenced version with its identity and payload.
+                Assert.That(created.GetProperty("baseData").ValueKind, Is.EqualTo(JsonValueKind.Null));
+                Assert.That(created.GetProperty("compareData").GetProperty("@id").GetString(), Is.EqualTo(CreatedVersionId.ToString()));
+                Assert.That(created.GetProperty("compareData").GetProperty("identity").GetProperty("@id").GetString(), Is.EqualTo(CreatedId.ToString()));
+                Assert.That(created.GetProperty("compareData").GetProperty("payload").GetProperty("@type").GetString(), Is.EqualTo("PartUsage"));
+                Assert.That(updated.GetProperty("baseData").GetProperty("@id").GetString(), Is.EqualTo(BaseVersionId.ToString()));
+                Assert.That(updated.GetProperty("compareData").GetProperty("payload").GetProperty("@id").GetString(), Is.EqualTo(UpdatedId.ToString()));
             }
 
             this.versioningService.Verify(service => service.DiffCommitsAsync(BaseCommitId, CompareCommitId,
                     It.Is<IReadOnlyList<ChangeType>>(types => types.Count == 1 && types[0] == ChangeType.CREATED), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()),
                 Times.Once);
+
+            this.versioningService.Verify(service => service.GetDataVersionsByIdsAsync(ProjectId,
+                It.Is<IReadOnlyCollection<Guid>>(versionIds => versionIds.Count == 3 && versionIds.Contains(CreatedVersionId) && versionIds.Contains(BaseVersionId)
+                                                               && versionIds.Contains(CompareVersionId)), It.IsAny<CancellationToken>()), Times.Once);
+
+            // A referenced version the store does not hold is a server fault, not a difference without data.
+            this.versioningService
+                .Setup(service => service.GetDataVersionsByIdsAsync(ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>([versions[0]]));
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}");
+
+            invocation.AssertError(StatusCodes.Status500InternalServerError, "diff");
+            EndpointInvocation.VerifyErrorLogged(this.logger, "diff");
+
+            // An empty page reads no versions.
+            this.versioningService
+                .Setup(service => service.DiffCommitsAsync(BaseCommitId, CompareCommitId, It.IsAny<IReadOnlyList<ChangeType>>(), It.IsAny<QueryParameters>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<DataDifference>());
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}");
+
+            invocation.AssertPayload(StatusCodes.Status200OK);
+
+            this.versioningService.Verify(service => service.GetDataVersionsByIdsAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(2));
 
             // baseCommit is a required input of diffCommits, and a change type is named, never numbered.
             foreach (var query in new[] { string.Empty, $"?baseCommitId={BaseCommitId}&changeTypes=1" })
@@ -217,7 +288,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status404NotFound, "diff");
 
             this.versioningService.Verify(service => service.DiffCommitsAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<ChangeType>>(),
-                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
+                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
         }
     }
 }

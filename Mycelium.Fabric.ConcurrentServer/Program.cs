@@ -22,10 +22,10 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Options;
 
+    using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
-    using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using Npgsql;
 
@@ -39,7 +39,9 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// </summary>
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
-        /// <exception cref="OptionsValidationException">The <see cref="PaginationOptions"/> are not valid when the host starts.</exception>
+        /// <exception cref="OptionsValidationException">
+        /// The <see cref="PaginationOptions"/> or <see cref="HeadPartitionReclaimerOptions"/> are not valid when the host starts.
+        /// </exception>
         public static void Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
@@ -50,6 +52,8 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
+            builder.Services.AddOptions<HeadPartitionReclaimerOptions>().BindConfiguration(HeadPartitionReclaimerOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
 
@@ -58,12 +62,17 @@ namespace Mycelium.Fabric.ConcurrentServer
                 throw new InvalidOperationException($"The '{SqlSchemaMigrator.ConnectionStringName}' connection string is required.");
             }
 
-            var dataSource = NpgsqlDataSource.Create(schemaConnectionString);
+            // The history arms of the head reads inflate estimated costs past the JIT thresholds, and compiling then dominates each commit.
+            var connection = new NpgsqlConnectionStringBuilder(schemaConnectionString);
+            connection.Options = $"-c jit=off {connection.Options}".TrimEnd();
+
+            var dataSource = NpgsqlDataSource.Create(connection.ConnectionString);
 
             builder.Services.AddSingleton(dataSource);
             builder.Services.AddSingleton<DbDataSource>(dataSource);
             builder.Services.AddSingleton<ISqlSchemaMigrator, SqlSchemaMigrator>();
             builder.Services.AddHostedService<SqlSchemaInitializer>();
+            builder.Services.AddHostedService<HeadPartitionReclaimer>();
 
             var app = builder.Build();
 

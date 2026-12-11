@@ -110,7 +110,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var created = new ExternalRelationship
                 {
-                    Id = externalRelationship.Id == Guid.Empty ? Guid.NewGuid() : externalRelationship.Id,
+                    Id = externalRelationship.Id == Guid.Empty ? Guid.CreateVersion7() : externalRelationship.Id,
                     Specification = externalRelationship.Specification,
                     Language = externalRelationship.Language,
                     ElementEnd = externalRelationship.ElementEnd,

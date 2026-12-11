@@ -22,7 +22,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
     using SysML2.NET.Dal;
 
     /// <summary>
-    /// Applies the <see cref="SqlSchemaScripts"/> to PostgreSQL, tracking the applied ones in <c>public.schema_migration</c>.
+    /// Applies the <see cref="SqlSchemaScripts"/>, then the <see cref="FabricSchemaScripts"/>, to PostgreSQL, tracking the applied ones in <c>public.schema_migration</c>.
     /// </summary>
     [ExcludeFromCodeCoverage]
     public class SqlSchemaMigrator : ISqlSchemaMigrator
@@ -81,7 +81,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         }
 
         /// <summary>
-        /// Applies, in name order and within one transaction, every script the database has not recorded as applied, so a failing script leaves the database untouched.
+        /// Applies within one transaction every script the database has not recorded as applied, the SysML2.NET.Dal scripts before the Fabric scripts, each
+        /// set in name order, so a failing script leaves the database untouched.
         /// </summary>
         /// <param name="cancellationToken">Signals that the migration has been aborted.</param>
         /// <returns>The names of the scripts applied, empty when the schema was already up to date.</returns>
@@ -96,7 +97,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
             }
 
             var appliedScripts = await ReadAppliedScriptsAsync(connection, transaction, cancellationToken);
-            var pendingScripts = SqlSchemaScripts.GetAll().Where(script => !appliedScripts.Contains(script.Name)).ToList();
+            var pendingScripts = SqlSchemaScripts.GetAll()
+                .Concat(FabricSchemaScripts.GetAll())
+                .Where(script => !appliedScripts.Contains(script.Name))
+                .ToList();
 
             foreach (var (name, sql) in pendingScripts)
             {

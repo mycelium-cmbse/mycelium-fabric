@@ -122,7 +122,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 var usage = new ProjectUsage
                 {
-                    Id = projectUsage.Id == Guid.Empty ? Guid.NewGuid() : projectUsage.Id,
+                    Id = projectUsage.Id == Guid.Empty ? Guid.CreateVersion7() : projectUsage.Id,
                     UsedProjectCommit = usedCommit.Value.Id,
                     UsedProject = usedCommit.Value.OwningProject
                 };

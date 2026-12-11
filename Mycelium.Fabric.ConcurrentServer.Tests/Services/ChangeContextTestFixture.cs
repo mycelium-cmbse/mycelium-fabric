@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Systems.Parts;
@@ -52,7 +53,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
         private Mock<IDataRepository> dataRepository;
 
-        private Dictionary<Guid, DataVersion> previousState;
+        private Mock<IPreviousState> previousState;
 
         private PartUsage library;
 
@@ -68,13 +69,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
                     It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(UnresolvedIds)), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IData>>([this.library]));
 
-            this.previousState = new Dictionary<Guid, DataVersion>
+            this.previousState = PreviousStateMocks.Of(new Dictionary<Guid, DataVersion>
             {
                 [UnchangedId] = Version(UnchangedId, new PartUsage { Id = UnchangedId }),
                 [UpdatedId] = Version(UpdatedId, new PartUsage { Id = UpdatedId, DeclaredName = "before" }),
                 [DeletedId] = Version(DeletedId, new PartUsage { Id = DeletedId }),
                 [UsageId] = Version(UsageId, new ProjectUsage { Id = UsageId, UsedProjectCommit = UsedCommitId })
-            };
+            });
         }
 
         [Test]
@@ -84,30 +85,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => new ChangeContext(null, change, this.previousState, this.dataRepository.Object), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ChangeContext(this.transaction, null, this.previousState, this.dataRepository.Object), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ChangeContext(null, change, this.previousState.Object, this.dataRepository.Object), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ChangeContext(this.transaction, null, this.previousState.Object, this.dataRepository.Object), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new ChangeContext(this.transaction, change, null, this.dataRepository.Object), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ChangeContext(this.transaction, change, this.previousState, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ChangeContext(this.transaction, change, this.previousState.Object, null), Throws.TypeOf<ArgumentNullException>());
             }
 
-            var context = new ChangeContext(this.transaction, change, this.previousState, this.dataRepository.Object);
+            var context = new ChangeContext(this.transaction, change, this.previousState.Object, this.dataRepository.Object);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(context.Change, Is.SameAs(change));
-                Assert.That(context.PreviousState, Is.SameAs(this.previousState));
+                Assert.That(context.PreviousState, Is.SameAs(this.previousState.Object));
             }
         }
 
         [Test]
         public async Task VerifyGetDataAsync()
         {
-            var unchanged = this.previousState[UnchangedId].Payload;
+            var unchanged = this.previousState.Object.Find(UnchangedId).Payload;
             var updated = new PartUsage { Id = UpdatedId, DeclaredName = "after" };
             var created = new PartUsage { Id = CreatedId };
 
             List<DataVersion> change = [Version(UpdatedId, updated), Version(DeletedId, null), Version(CreatedId, created)];
-            var context = new ChangeContext(this.transaction, change, this.previousState, this.dataRepository.Object);
+            var context = new ChangeContext(this.transaction, change, this.previousState.Object, this.dataRepository.Object);
 
             Assert.That(() => context.GetDataAsync(null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
 
@@ -124,6 +125,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.dataRepository.Verify(repository => repository.ReadByIdsAsync<IData>(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
                 It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
 
+            this.previousState.Verify(state => state.ReadAsync(It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { UnchangedId })),
+                It.IsAny<CancellationToken>()), Times.Once);
+
             var throughUsage = await context.GetDataAsync([UnchangedId, DeletedId, LibraryId, MissingId, LibraryId], CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
@@ -135,7 +139,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.dataRepository.Verify(repository => repository.ReadByIdsAsync<IData>(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
                 It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
 
-            var usageDeleted = new ChangeContext(this.transaction, [Version(UsageId, null)], this.previousState, this.dataRepository.Object);
+            this.previousState.Verify(state => state.ReadAsync(
+                It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { UnchangedId, LibraryId, MissingId })), It.IsAny<CancellationToken>()),
+                Times.Once);
+
+            var usageDeleted = new ChangeContext(this.transaction, [Version(UsageId, null)], this.previousState.Object, this.dataRepository.Object);
 
             Assert.That((await usageDeleted.GetDataAsync([LibraryId], CancellationToken.None)).Value, Has.Count.EqualTo(0));
 
@@ -144,6 +152,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
                 .ReturnsAsync(Error.Unexpected("store.failed"));
 
             Assert.That((await context.GetDataAsync([LibraryId], CancellationToken.None)).FirstError.Code, Is.EqualTo("store.failed"));
+
+            this.previousState.Setup(state => state.ReadAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("state.read"));
+
+            Assert.That((await context.GetDataAsync([UnchangedId], CancellationToken.None)).FirstError.Code, Is.EqualTo("state.read"));
         }
 
         private static DataVersion Version(Guid identityId, IData payload)

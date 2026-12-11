@@ -216,6 +216,64 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         }
 
         /// <summary>
+        /// Creates the identities of the given data that the store does not hold yet, verifying the others belong to the project and have their kind.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project the data belongs to.</param>
+        /// <param name="payloads">The data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The outcome of the operation, <see cref="ErrorType.Validation"/> when an identity belongs to another project or is of another kind than its data,
+        /// or the errors the store raised.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="payloads"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>, or a payload is of no stored type.</exception>
+        public async Task<ErrorOr<Success>> CreateIdentitiesAsync(IDataStoreTransaction transaction, Guid projectId, IReadOnlyList<IData> payloads,
+            CancellationToken cancellationToken)
+        {
+            var sqlTransaction = transaction.AsSqlTransaction();
+            ArgumentNullException.ThrowIfNull(payloads);
+
+            if (payloads.Count == 0)
+            {
+                return Result.Success;
+            }
+
+            var known = await sqlTransaction.ExecuteReaderAsync(IdentitiesSql,
+                [new NpgsqlParameter<Guid[]>("identity_ids", [.. payloads.Select(payload => payload.Id).Distinct()])], ReadIdentity, cancellationToken);
+
+            if (known.IsError)
+            {
+                return known.Errors;
+            }
+
+            var knownIdentities = known.Value.ToDictionary(identity => identity.Id);
+            var requested = payloads.DistinctBy(payload => payload.Id)
+                .Select(payload => new StoredIdentity(payload.Id, projectId, this.DataDaoProvider.Resolve(payload.GetType()).ClassKind))
+                .ToList();
+
+            var mismatch = requested.Where(identity => knownIdentities.ContainsKey(identity.Id))
+                .Select(identity => VerifyIdentity(knownIdentities[identity.Id], projectId, identity.ClassKind))
+                .FirstOrDefault(verified => verified.IsError);
+
+            if (mismatch.IsError)
+            {
+                return mismatch.Errors;
+            }
+
+            List<StoredIdentity> created = [.. requested.Where(identity => !knownIdentities.ContainsKey(identity.Id))];
+
+            if (created.Count == 0)
+            {
+                return Result.Success;
+            }
+
+            var inserted = await InsertIdentitiesAsync(sqlTransaction, created, cancellationToken);
+
+            return inserted.IsError ? inserted.Errors : Result.Success;
+        }
+
+        /// <summary>
         /// Refuses to delete a version.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
@@ -225,6 +283,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// <exception cref="NotSupportedException">Always: a version is append-only; a deletion is a new version without payload.</exception>
         public override Task<ErrorOr<Deleted>> DeleteAsync(IDataStoreTransaction transaction, Guid recordId, CancellationToken cancellationToken) =>
             throw new NotSupportedException("Systems Modeling API and Services 1.0 §7.1.2 makes a DataVersion append-only: a deletion is a version without payload.");
+
+        /// <summary>
+        /// Reads the versions of a project with the given identifiers, with their payloads.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project the versions belong to.</param>
+        /// <param name="versionIds">The identifiers of the versions.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none for an identifier the project has no version of, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="versionIds"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
+        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadByIdsAsync(IDataStoreTransaction transaction, Guid projectId, IReadOnlyCollection<Guid> versionIds,
+            CancellationToken cancellationToken)
+        {
+            var sqlTransaction = transaction.AsSqlTransaction();
+            ArgumentNullException.ThrowIfNull(versionIds);
+
+            if (versionIds.Count == 0)
+            {
+                return Array.Empty<DataVersion>();
+            }
+
+            var sql = $"SELECT {this.Columns} FROM {this.From} WHERE data_version.project_id = @project_id AND {this.IdColumn} = ANY(@version_ids)";
+
+            var records = await sqlTransaction.ExecuteReaderAsync(sql,
+                [CreateParameter("project_id", NpgsqlDbType.Uuid, projectId), new NpgsqlParameter<Guid[]>("version_ids", [.. versionIds.Distinct()])], this.ReadRecord,
+                cancellationToken);
+
+            return records.IsError ? records.Errors : await this.CompleteAsync(sqlTransaction, records.Value, cancellationToken);
+        }
 
         /// <summary>
         /// Refuses to update a version.
@@ -285,6 +373,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         }
 
         /// <summary>
+        /// Creates the parameters that describe identities, aligned by position.
+        /// </summary>
+        /// <param name="identities">The identities.</param>
+        /// <returns>The <c>identity_ids</c>, <c>project_ids</c> and <c>class_kinds</c> parameters.</returns>
+        private static List<NpgsqlParameter> CreateIdentityParameters(IReadOnlyList<StoredIdentity> identities) =>
+        [
+            new NpgsqlParameter<Guid[]>("identity_ids", [.. identities.Select(identity => identity.Id)]),
+            new NpgsqlParameter<Guid[]>("project_ids", [.. identities.Select(identity => identity.ProjectId)]),
+            new NpgsqlParameter<short[]>("class_kinds", [.. identities.Select(identity => (short)identity.ClassKind)])
+        ];
+
+        /// <summary>
         /// Creates the identities a change creates for the first time, and verifies the ones a concurrent change created first.
         /// </summary>
         /// <param name="transaction">The <see cref="ISqlTransaction"/> the operation takes part in.</param>
@@ -294,7 +394,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// The number of identities this change inserted, <see cref="ErrorType.Validation"/> when a concurrent change created one of the identities
         /// for another project or another kind, or the errors the store raised.
         /// </returns>
-        private static async Task<ErrorOr<int>> CreateIdentitiesAsync(ISqlTransaction transaction, IReadOnlyList<StoredIdentity> identities,
+        private static async Task<ErrorOr<int>> InsertIdentitiesAsync(ISqlTransaction transaction, IReadOnlyList<StoredIdentity> identities,
             CancellationToken cancellationToken)
         {
             var inserted = await transaction.ExecuteNonQueryAsync(InsertIdentitiesSql, CreateIdentityParameters(identities), cancellationToken);
@@ -320,18 +420,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
 
             return VerifyIdentity(conflicting.Value[0], requested.ProjectId, requested.ClassKind).Errors;
         }
-
-        /// <summary>
-        /// Creates the parameters that describe identities, aligned by position.
-        /// </summary>
-        /// <param name="identities">The identities.</param>
-        /// <returns>The <c>identity_ids</c>, <c>project_ids</c> and <c>class_kinds</c> parameters.</returns>
-        private static List<NpgsqlParameter> CreateIdentityParameters(IReadOnlyList<StoredIdentity> identities) =>
-        [
-            new NpgsqlParameter<Guid[]>("identity_ids", [.. identities.Select(identity => identity.Id)]),
-            new NpgsqlParameter<Guid[]>("project_ids", [.. identities.Select(identity => identity.ProjectId)]),
-            new NpgsqlParameter<short[]>("class_kinds", [.. identities.Select(identity => (short)identity.ClassKind)])
-        ];
 
         /// <summary>
         /// Reads the identity of the current row.
@@ -460,7 +548,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
 
             if (newIdentities.Count != 0)
             {
-                var identitiesCreated = await CreateIdentitiesAsync(sqlTransaction, [.. newIdentities.Values], cancellationToken);
+                var identitiesCreated = await InsertIdentitiesAsync(sqlTransaction, [.. newIdentities.Values], cancellationToken);
 
                 if (identitiesCreated.IsError)
                 {

@@ -51,28 +51,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         private ICoreDataServiceProvider ServiceProvider { get; }
 
         /// <summary>
-        /// Computes the versions that the given versions of a change entail, with the core-data service of the metaclass of each element.
+        /// Computes the versions that the given versions of a change entail in one phase, with the core-data service of the metaclass of each element.
         /// </summary>
         /// <param name="context">The <see cref="IChangeContext"/> of the change, which holds the given versions.</param>
         /// <param name="versions">The versions whose effects are computed.</param>
+        /// <param name="phase">The <see cref="EffectPhase"/> whose effects are computed.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions to add to the change, or the errors of every element together.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="versions"/> is <c>null</c>.</exception>
         /// <remarks>
         /// A deleted element is handed over as it stands at the previous commits; data that is not an element has no effect.
         /// </remarks>
-        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IReadOnlyList<DataVersion> versions,
+        public async Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeEffectsAsync(IChangeContext context, IReadOnlyList<DataVersion> versions, EffectPhase phase,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(versions);
+
+            var read = await context.PreviousState.ReadAsync([.. versions.Select(version => version.Identity.Id)], cancellationToken);
+
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
 
             List<DataVersion> effects = [];
             List<Error> errors = [];
 
             foreach (var (element, changeType) in versions.Select(version => Classify(context, version)).Where(changed => changed.Element != null))
             {
-                var outcome = await this.ServiceProvider.Resolve(element.GetType()).ComputeEffectsAsync(context, element, changeType, cancellationToken);
+                var outcome = await this.ServiceProvider.Resolve(element.GetType()).ComputeEffectsAsync(context, element, changeType, phase, cancellationToken);
 
                 if (outcome.IsError)
                 {
@@ -86,8 +94,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
             if (effects.Count + errors.Count > 0 && this.Logger.IsEnabled(LogLevel.Debug))
             {
-                this.Logger.LogDebug("The effects of {VersionCount} versions add {EffectCount} versions to the change, with {ErrorCount} errors", versions.Count, effects.Count,
-                    errors.Count);
+                this.Logger.LogDebug("The {EffectPhase} effects of {VersionCount} versions add {EffectCount} versions to the change, with {ErrorCount} errors", phase,
+                    versions.Count, effects.Count, errors.Count);
             }
 
             return errors.Count == 0 ? await ErrorOrFactory.FromAsync<IReadOnlyList<DataVersion>>(effects) : errors;
@@ -101,7 +109,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <returns>The element, <c>null</c> when the data is not an element, and its <see cref="ChangeType"/>.</returns>
         private static (IElement Element, ChangeType ChangeType) Classify(IChangeContext context, DataVersion version)
         {
-            var previous = context.PreviousState.GetValueOrDefault(version.Identity.Id)?.Payload;
+            var previous = context.PreviousState.Find(version.Identity.Id)?.Payload;
 
             return version.Payload switch
             {

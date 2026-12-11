@@ -21,12 +21,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
+    using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
+    using SysML2.NET.Common;
+    using SysML2.NET.Core;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
 
@@ -218,15 +221,58 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             var changeExpander = new Mock<IChangeExpander>(MockBehavior.Strict);
 
-            changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<CancellationToken>()))
+            changeExpander.Setup(expander => expander.ComputeEffectsAsync(It.IsAny<IChangeContext>(), It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<EffectPhase>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
+
+            dataVersionRepository.Setup(repository => repository.CreateIdentitiesAsync(It.IsAny<IDataStoreTransaction>(), ProjectId, It.IsAny<IReadOnlyList<IData>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), OwnCommitId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
+
+            commitGraphRepository.Setup(repository => repository.ReadHeadVersionsOfKindsAsync(It.IsAny<IDataStoreTransaction>(), branchId,
+                    It.IsAny<IReadOnlyCollection<ClassKind>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
+
+            commitGraphRepository.Setup(repository => repository.ReadHeadVersionsByIdsAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
+
+            var headRepository = new Mock<IHeadRepository>(MockBehavior.Strict);
+            headRepository.Setup(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<CancellationToken>())).ReturnsAsync(OwnCommitId);
+
+            headRepository.Setup(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), branchId, ProjectId, It.IsAny<IReadOnlyList<HeadElement>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
+
+            headRepository.Setup(repository => repository.ReadChangesAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<HeadChange>>(Array.Empty<HeadChange>()));
+
+            headRepository.Setup(repository => repository.SetVersionsAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<IReadOnlyDictionary<Guid, Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            var referenceCatalog = new Mock<IReferenceCatalog>(MockBehavior.Strict);
+
+            referenceCatalog.Setup(catalog => catalog.Describe(It.IsAny<IData>(), It.IsAny<Guid>()))
+                .Returns((IData data, Guid versionId) => new HeadElement(data.Id, versionId, ClassKind.PartUsage, null, false, false, false, []));
+
+            referenceCatalog.Setup(catalog => catalog.ConcreteKindsOf(It.IsAny<string>())).Returns(new HashSet<ClassKind>());
 
             var versioningLogger = new Mock<ILogger<ProjectDataVersioningService>>();
             versioningLogger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
             var versioning = new ProjectDataVersioningService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 branchRepository.Object, new Mock<ITagRepository>().Object, commitRepository.Object, dataVersionRepository.Object,
-                commitGraphRepository.Object, this.dataRepository.Object, changeExpander.Object, changeValidator.Object, versioningLogger.Object);
+                commitGraphRepository.Object, this.dataRepository.Object, headRepository.Object, referenceCatalog.Object,
+                changeExpander.Object, changeValidator.Object, versioningLogger.Object);
 
             var usageService = new ProjectUsageService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 commitRepository.Object, this.dataRepository.Object, versioning, this.projectUsageRepository.Object, this.logger.Object);

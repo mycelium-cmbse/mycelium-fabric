@@ -20,6 +20,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
 
     using SysML2.NET.PIM;
+    using SysML2.NET.Core;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
 
@@ -49,6 +50,78 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadVersionedDataAsync(IDataStoreTransaction transaction, Guid commitId, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Reads the versions of the given data identities in the head graph of a branch, whose row the caller has locked.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in, which holds the lock on the branch.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="identityIds">The identifiers of the data identities.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions of the identities live at the head of the branch, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadHeadVersionsByIdsAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> identityIds,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the versions of the data of the given kinds in the head graph of a branch, whose row the caller has locked.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in, which holds the lock on the branch.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="classKinds">The kinds of data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions, or the errors that prevented reading them.</returns>
+        /// <remarks>
+        /// Only the versions of those kinds the project ever wrote are looked up in the head graph, so a rare kind costs little.
+        /// </remarks>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadHeadVersionsOfKindsAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<ClassKind> classKinds,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the versions in effect at a commit of the given data identities from the history of the commit, never from a head graph.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="identityIds">The identifiers of the data identities.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions of the identities live at the commit, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadVersionsByIdsInHistoryAsync(IDataStoreTransaction transaction, Guid commitId, IReadOnlyCollection<Guid> identityIds,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the versions in effect at a commit of the data of the given kinds.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="classKinds">The kinds of data.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadVersionsOfKindsAsync(IDataStoreTransaction transaction, Guid commitId, IReadOnlyCollection<ClassKind> classKinds,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the live branches of a project whose head is a commit or one of its descendants, those whose head is the commit first.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
+        /// <param name="excludedBranchId">The identifier of a branch left out.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the branches, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<Guid>>> ReadBranchesAtOrAfterAsync(IDataStoreTransaction transaction, Guid commitId, Guid excludedBranchId,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the data identities versioned by the commits a descendant commit has and an ancestor commit has not in its ancestry.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="ancestorId">The identifier of the ancestor commit.</param>
+        /// <param name="descendantId">The identifier of the descendant commit.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The identifiers of the data identities, <see cref="ErrorType.Conflict"/> <c>commit.notAncestor</c> when the ancestor is not one, or the errors that
+        /// prevented reading them.
+        /// </returns>
+        Task<ErrorOr<IReadOnlyList<Guid>>> ReadIdentitiesChangedSinceAsync(IDataStoreTransaction transaction, Guid ancestorId, Guid descendantId,
+            CancellationToken cancellationToken);
+
+        /// <summary>
         /// Reads the commit and every commit that precedes it, most recent first.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
@@ -56,6 +129,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The outcome of the operation, or the errors that prevented it.</returns>
         Task<ErrorOr<IReadOnlyList<Commit>>> ReadAncestryAsync(IDataStoreTransaction transaction, Guid commitId, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads, for each given data identity, its most recent version with a payload in the ancestry of a commit.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitId">The identifier of the commit whose ancestry is searched, itself included.</param>
+        /// <param name="identityIds">The identifiers of the data identities.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none for an identity the ancestry never gave a payload, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadLastLiveVersionsAsync(IDataStoreTransaction transaction, Guid commitId, IReadOnlyCollection<Guid> identityIds,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Reads the most recent commit that precedes all of the given commits.

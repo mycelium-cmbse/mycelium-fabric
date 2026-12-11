@@ -19,10 +19,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
-    using Mycelium.Fabric.ConcurrentServer.Serialization;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Root.Namespaces;
@@ -65,7 +65,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         public static DataVersion Version(IData payload) => new() { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = payload.Id }, Payload = payload };
-
 
         public static async Task WriteAsync(Func<ISqlTransaction, Task> write)
         {

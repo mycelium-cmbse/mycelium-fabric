@@ -31,6 +31,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(Translate("23505"), Is.EqualTo((ErrorType.Conflict, "store.unique")));
+                Assert.That(Translate("P0002"), Is.EqualTo((ErrorType.NotFound, "store.notFound")));
                 Assert.That(Translate("40001"), Is.EqualTo((ErrorType.Conflict, "store.concurrency")));
                 Assert.That(Translate("40P01"), Is.EqualTo((ErrorType.Conflict, "store.concurrency")));
                 Assert.That(Translate("23503"), Is.EqualTo((ErrorType.Validation, "store.reference")));
