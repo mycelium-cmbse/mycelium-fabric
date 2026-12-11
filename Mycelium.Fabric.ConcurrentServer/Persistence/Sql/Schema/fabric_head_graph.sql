@@ -204,8 +204,8 @@ BEGIN
                    || 'WHERE relationship.identity_id = gone.source_id AND gone.is_relationship_end '
                    || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = gone.target_id)', v_elements, v_elements);
 
-    EXECUTE format('INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted) '
-                   || 'SELECT DISTINCT $1, gone.source_id, false FROM gone '
+    EXECUTE format('INSERT INTO pg_temp.head_change (branch_id, identity_id, is_deleted, owner_id, class_kind, is_end) '
+                   || 'SELECT DISTINCT $1, source.identity_id, false, source.owner_id, source.class_kind, source.is_end FROM gone '
                    || 'JOIN fabric.%I AS source ON source.identity_id = gone.source_id '
                    || 'WHERE NOT gone.is_relationship_end '
                    || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = gone.target_id) '

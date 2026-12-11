@@ -167,6 +167,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task VerifyDeleteAsync()
+        {
+            await RepositoryTestContext.WriteAsync(async transaction =>
+            {
+                Succeeded(await this.head.BeginChangeAsync(transaction, this.branchId, CancellationToken.None));
+
+                var deleted = await this.head.DeleteAsync(transaction, this.branchId, this.definition, CancellationToken.None);
+                var deletedAgain = await this.head.DeleteAsync(transaction, this.branchId, this.definition, CancellationToken.None);
+                var changes = await this.head.ReadChangesAsync(transaction, this.branchId, CancellationToken.None);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(deleted.IsError, Is.False, () => deleted.FirstError.Description);
+                    Assert.That(deleted.Value, Is.True);
+                    Assert.That(deletedAgain.Value, Is.False);
+                    Assert.That(changes.Value, Does.Contain(new HeadChange(this.definition, true)));
+                    Assert.That(changes.Value, Does.Contain(new HeadChange(this.typing, true)));
+                    Assert.That(changes.Value, Does.Contain(new HeadChange(this.referrer, false)));
+                    Assert.That(await ReadHeadReferencesAsync(transaction, this.branchId), Is.Empty);
+                }
+            });
+        }
+
+        [Test]
         public async Task VerifyResetStagedHeadAsync()
         {
             var stagedId = Guid.NewGuid();
