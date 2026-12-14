@@ -939,12 +939,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Gives the list of the data an owner owns that holds an owned data.
+        /// Gets the list of the data an owner owns that holds an owned data.
         /// </summary>
         /// <param name="owner">The payload of the owner.</param>
         /// <param name="ownership">The <see cref="Ownership"/> that lists the owned data.</param>
-        /// <returns>The list of the owner in that ownership, or <c>null</c> when the owner has none.</returns>
-        private static List<Guid> OwnedData(IData owner, Ownership ownership) => owner is IElement element ? ownership.GetOwned(element) : null;
+        /// <param name="owned">The list of the owner in that ownership, or <c>null</c> when the owner cannot own in it.</param>
+        /// <returns><c>true</c> when the owner can own in the ownership.</returns>
+        private static bool TryGetOwnedData(IData owner, Ownership ownership, out List<Guid> owned)
+        {
+            owned = owner is IElement element ? ownership.GetOwned(element) : null;
+            return owned != null;
+        }
 
         /// <summary>
         /// Gives the owner data names in one of its ownerships.
@@ -1651,9 +1656,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var changed = change.ToDictionary(version => version.Identity.Id);
             var verified = VerifyEffects(phase, effects.Value, change, pending.PreviousState).ToLookup(effect => changed.ContainsKey(effect.Payload?.Id ?? Guid.Empty));
 
-            foreach (var effect in verified[true])
+            foreach (var payload in verified[true].Select(effect => effect.Payload))
             {
-                changed[effect.Payload.Id].Payload = effect.Payload;
+                changed[payload.Id].Payload = payload;
             }
 
             List<DataVersion> updated = [.. verified[true].Select(effect => changed[effect.Payload.Id])];
@@ -1795,10 +1800,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             foreach (var phase in Enum.GetValues<EffectPhase>().Where(phase => phase != EffectPhase.Request))
             {
                 List<DataVersion> unseen = [.. pending.Versions];
+                var round = 0;
 
-                for (var round = 0; unseen.Count > 0; round++)
+                while (unseen.Count > 0)
                 {
-                    if (round == this.Options.MaxEffectRounds)
+                    if (round++ == this.Options.MaxEffectRounds)
                     {
                         throw new InvalidOperationException(
                             $"The {phase} effects of the change on branch {pending.BranchId} did not settle in {this.Options.MaxEffectRounds} rounds.");
@@ -2244,7 +2250,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 var previous = pending.PreviousState.Find(ownerId);
                 var payload = changed == null ? previous?.Payload : changed.Payload;
 
-                if (OwnedData(payload, ownership) is not { } owned)
+                if (!TryGetOwnedData(payload, ownership, out var owned))
                 {
                     continue;
                 }
@@ -2253,7 +2259,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 var departed = departures[key].ToHashSet();
                 var requested = changed?.Payload != null && pending.RequestedIds.Contains(ownerId);
 
-                var reconciled = ReconcileOwnedData(OwnedData(previous?.Payload, ownership) ?? [], requested ? owned : null, [.. arrivals[key]],
+                var reconciled = ReconcileOwnedData(TryGetOwnedData(previous?.Payload, ownership, out var headList) ? headList : [], requested ? owned : null, [.. arrivals[key]],
                     ownedId => !pending.DeletedIds.Contains(ownedId) && !departed.Contains(ownedId));
 
                 if (owned.SequenceEqual(reconciled))
@@ -2262,7 +2268,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
 
                 var rewritten = (IData)((IElement)payload).Clone();
-                var rewrittenList = OwnedData(rewritten, ownership);
+                var rewrittenList = ownership.GetOwned((IElement)rewritten);
                 rewrittenList.Clear();
                 rewrittenList.AddRange(reconciled);
 

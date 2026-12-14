@@ -61,7 +61,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Effects
 
             if (changeType == ChangeType.DELETED)
             {
-                return ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>());
+                return await ErrorOrFactory.FromAsync<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>());
             }
 
             List<(Guid OwnedId, Ownership Ownership)> listed =
@@ -103,7 +103,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Effects
                 return errors;
             }
 
-            return ErrorOrFactory.From<IReadOnlyList<DataVersion>>(
+            return await ErrorOrFactory.FromAsync<IReadOnlyList<DataVersion>>(
                 [.. moves.Select(move => Moved(move.First().Owned, element.Id, move.Select(claim => claim.Ownership)))]);
         }
 
