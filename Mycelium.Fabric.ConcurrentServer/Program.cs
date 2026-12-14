@@ -26,6 +26,7 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using Npgsql;
 
@@ -40,7 +41,8 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
         /// <exception cref="OptionsValidationException">
-        /// The <see cref="PaginationOptions"/>, the <see cref="HeadPartitionReclaimerOptions"/> or the <c>ReverseProxy:KnownNetwork</c> are not valid when the host starts.
+        /// The <see cref="PaginationOptions"/>, the <see cref="HeadPartitionReclaimerOptions"/>, the <see cref="ProjectDataVersioningOptions"/> or the
+        /// <c>ReverseProxy:KnownNetwork</c> are not valid when the host starts.
         /// </exception>
         public static void Main(string[] args)
         {
@@ -55,6 +57,8 @@ namespace Mycelium.Fabric.ConcurrentServer
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
             builder.Services.AddOptions<HeadPartitionReclaimerOptions>().BindConfiguration(HeadPartitionReclaimerOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();
+            builder.Services.AddOptions<ProjectDataVersioningOptions>().BindConfiguration(ProjectDataVersioningOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<ProjectDataVersioningOptions>, ProjectDataVersioningOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
 

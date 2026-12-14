@@ -77,6 +77,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         private List<Guid> UsedProjectCommitIds { get; }
 
         /// <summary>
+        /// Gives the version the change writes for data.
+        /// </summary>
+        /// <param name="identityId">The identifier of the data identity.</param>
+        /// <returns>The <see cref="DataVersion"/>, or <c>null</c> when the change does not version the data.</returns>
+        public DataVersion FindChanged(Guid identityId) => this.ChangeByIdentity.GetValueOrDefault(identityId);
+
+        /// <summary>
         /// Gets, in one call, the data with any of the given identities that a change can reference once it is committed.
         /// </summary>
         /// <param name="identityIds">The identifiers of the data identities.</param>

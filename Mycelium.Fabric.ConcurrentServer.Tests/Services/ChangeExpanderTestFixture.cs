@@ -127,17 +127,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Update, CancellationToken.None)).Value, Is.Empty);
+                Assert.That((await changeExpander.ComputeEffectsAsync(this.context.Object, versions, EffectPhase.Write, CancellationToken.None)).Value, Is.Empty);
                 Assert.That(this.logger.Collector.Count, Is.Zero);
             }
 
-            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, created, ChangeType.CREATED, EffectPhase.Update,
+            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, created, ChangeType.CREATED, EffectPhase.Write,
                 It.IsAny<CancellationToken>()), Times.Once);
 
-            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, updated, ChangeType.UPDATED, EffectPhase.Update,
+            this.partUsageService.Verify(service => service.ComputeEffectsAsync(this.context.Object, updated, ChangeType.UPDATED, EffectPhase.Write,
                 It.IsAny<CancellationToken>()), Times.Once);
 
-            this.dependencyService.Verify(service => service.ComputeEffectsAsync(this.context.Object, this.deleted, ChangeType.DELETED, EffectPhase.Update,
+            this.dependencyService.Verify(service => service.ComputeEffectsAsync(this.context.Object, this.deleted, ChangeType.DELETED, EffectPhase.Write,
                 It.IsAny<CancellationToken>()), Times.Once);
 
             this.serviceProvider.Verify(provider => provider.Resolve(It.IsAny<Type>()), Times.Exactly(3));

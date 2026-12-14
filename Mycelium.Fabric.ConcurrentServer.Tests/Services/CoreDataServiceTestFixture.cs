@@ -122,7 +122,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
                 Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, EffectPhase.Deletion, CancellationToken.None)).Value,
                     Is.Empty);
 
-                Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, EffectPhase.Update, CancellationToken.None)).Value,
+                Assert.That((await this.service.ComputeEffectsAsync(this.context.Object, feature, ChangeType.DELETED, EffectPhase.Write, CancellationToken.None)).Value,
                     Is.Empty);
             }
 
