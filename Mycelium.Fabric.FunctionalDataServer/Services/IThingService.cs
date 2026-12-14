@@ -26,6 +26,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     public interface IThingService
     {
         /// <summary>
+        /// Gets the class kind of the objects the service handles: the modeled name of its concrete class.
+        /// </summary>
+        string ClassKind { get; }
+
+        /// <summary>
         /// Gets a value indicating whether a new object of the class must have an owner.
         /// </summary>
         bool RequiresOwner { get; }
@@ -34,28 +39,28 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// Collects the identifiers of the composite owners that an object references.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the owners.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByType"/> is null.</exception>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the owners.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByClassKind"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void CollectOwnerIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType);
+        void CollectOwnerIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind);
 
         /// <summary>
         /// Collects the identifiers of the parts that an object contains.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the parts.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByType"/> is null.</exception>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the parts.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByClassKind"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void CollectPartIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType);
+        void CollectPartIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind);
 
         /// <summary>
         /// Collects the identifiers of the objects that an object references without owning or being owned by them.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the references.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByType"/> is null.</exception>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the references.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="idsByClassKind"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void CollectReferencedIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType);
+        void CollectReferencedIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind);
 
         /// <summary>
         /// Creates the required parts that an object lacks and that the server can create, and assigns their identifiers to the object.

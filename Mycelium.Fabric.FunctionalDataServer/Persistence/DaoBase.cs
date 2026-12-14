@@ -35,7 +35,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// class kind of <see cref="IBaseDao"/> and writes no SQL. Its public operations take <see cref="IDataStoreTransaction"/> and recover the Npgsql
     /// transaction it carries; its protected members keep <see cref="NpgsqlTransaction"/>. It assigns no managed reference: it stores the managed user references the DTO carries, which the
     /// service layer assigns. It names no managed property and assigns no time. After a create or update it passes the row that the statement
-    /// returned to the managed-time overrides, which apply the database-assigned times to the DTO passed in; nothing is read back. Its three writes
+    /// returned to the stored-managed-value overrides, which apply the database-assigned times, and on update the kept creator, to the DTO passed
+    /// in; nothing is read back. Its three writes
     /// return the <see cref="DataStoreErrors"/> error of a statement the database refuses and let any other database failure propagate.
     /// </summary>
     /// <typeparam name="TDto">The DTO interface of the concrete model class.</typeparam>
@@ -263,8 +264,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="dto">The object to store, identified by its application-supplied <see cref="IThing.Id"/>; it receives the assigned times.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <paramref name="dto"/>, with the managed date and time values the root insert returned applied to it through
-        /// <see cref="ApplyManagedTimesOnCreate"/>, nothing being read back; or the <see cref="DataStoreErrors"/> error, naming the class kind and the
+        /// <paramref name="dto"/>, with the stored managed values the root insert returned applied to it through
+        /// <see cref="ApplyStoredManagedValuesOnCreate"/>, nothing being read back; or the <see cref="DataStoreErrors"/> error, naming the class kind and the
         /// identifier, of a statement the database refuses.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dto"/> is null.</exception>
@@ -293,7 +294,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
                 if (await reader.ReadAsync(cancellationToken))
                 {
-                    this.ApplyManagedTimesOnCreate(dto, reader);
+                    this.ApplyStoredManagedValuesOnCreate(dto, reader);
                 }
 
                 while (await reader.NextResultAsync(cancellationToken))
@@ -315,11 +316,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// as the DTO carries them, except the creator, which is kept.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the statements.</param>
-        /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>; it receives the stored times.</param>
+        /// <param name="dto">The new state of the object, identified by its <see cref="IThing.Id"/>; it receives the stored managed values.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <paramref name="dto"/>, with the managed date and time values the update stored applied to it through
-        /// <see cref="ApplyManagedTimesOnUpdate"/>, nothing being read back; the <see cref="DataStoreErrors.NotFound"/> error when no object of the
+        /// <paramref name="dto"/>, with the managed values the update stored, its times and the kept creator, applied to it through
+        /// <see cref="ApplyStoredManagedValuesOnUpdate"/>, nothing being read back; the <see cref="DataStoreErrors.NotFound"/> error when no object of the
         /// class has the identifier, in which case nothing is written; or the <see cref="DataStoreErrors"/> error, naming the class kind and the
         /// identifier, of a statement the database refuses.
         /// </returns>
@@ -348,7 +349,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
                     if (await reader.ReadAsync(cancellationToken))
                     {
-                        this.ApplyManagedTimesOnUpdate(dto, reader);
+                        this.ApplyStoredManagedValuesOnUpdate(dto, reader);
                     }
 
                     await reader.CloseAsync();
@@ -501,22 +502,22 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Applies to a created object the managed date and time values that the root insert of <see cref="CreateSql"/> returned; this base
+        /// Applies to a created object the stored managed values that the root insert of <see cref="CreateSql"/> returned; this base
         /// implementation applies nothing, for a class with no such value.
         /// </summary>
         /// <param name="dto">The object passed in for creation, which receives the returned values.</param>
         /// <param name="reader">The reader positioned on the row that the root insert returned.</param>
-        protected virtual void ApplyManagedTimesOnCreate(TDto dto, NpgsqlDataReader reader)
+        protected virtual void ApplyStoredManagedValuesOnCreate(TDto dto, NpgsqlDataReader reader)
         {
         }
 
         /// <summary>
-        /// Applies to an updated object the managed date and time values that <see cref="UpdateDataSql"/> returned; this base implementation applies
-        /// nothing, for a class with no such value.
+        /// Applies to an updated object the stored managed values that <see cref="UpdateDataSql"/> returned, the times and the references assigned
+        /// on creation only; this base implementation applies nothing, for a class with no such value.
         /// </summary>
         /// <param name="dto">The object passed in for update, which receives the returned values.</param>
         /// <param name="reader">The reader positioned on the row that the update statement returned.</param>
-        protected virtual void ApplyManagedTimesOnUpdate(TDto dto, NpgsqlDataReader reader)
+        protected virtual void ApplyStoredManagedValuesOnUpdate(TDto dto, NpgsqlDataReader reader)
         {
         }
 

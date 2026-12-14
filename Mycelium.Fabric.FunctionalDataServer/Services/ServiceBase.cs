@@ -107,6 +107,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private IThingChangeProcessor ThingChangeProcessor { get; }
 
         /// <summary>
+        /// Gets the class kind of the objects the service handles: the modeled name of the concrete class it is for.
+        /// </summary>
+        string IThingService.ClassKind => this.ClassKind;
+
+        /// <summary>
         /// Gets a value indicating whether a new object of the class must have an owner.
         /// </summary>
         bool IThingService.RequiresOwner => this.RequiresOwner;
@@ -231,11 +236,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Deletes the objects that have the specified identifiers, whatever their classes; the database removes the objects they contain.
+        /// Deletes the objects of the class of this service that have the specified identifiers; the database removes the objects they contain,
+        /// of whatever class.
         /// </summary>
         /// <param name="ids">The identifiers of the objects to delete.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of the deletion, in which case nothing is deleted.</returns>
+        /// <returns>
+        /// <see cref="Deleted"/>; a not-found error naming every identifier that names no stored object of the class of this service, including that
+        /// of an object of another class, in which case nothing is deleted; or the errors of the deletion, in which case nothing is deleted.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="ids"/> is null.</exception>
         public Task<ErrorOr<Deleted>> DeleteAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         {
@@ -246,36 +255,36 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// Collects the identifiers of the composite owners that an object references.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the owners.</param>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the owners.</param>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void IThingService.CollectOwnerIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        void IThingService.CollectOwnerIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            this.CollectOwnerIds(this.Cast(thing), idsByType);
+            this.CollectOwnerIds(this.Cast(thing), idsByClassKind);
         }
 
         /// <summary>
         /// Collects the identifiers of the parts that an object contains.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the parts.</param>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the parts.</param>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void IThingService.CollectPartIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        void IThingService.CollectPartIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            this.CollectPartIds(this.Cast(thing), idsByType);
+            this.CollectPartIds(this.Cast(thing), idsByClassKind);
         }
 
         /// <summary>
         /// Collects the identifiers of the objects that an object references without owning or being owned by them.
         /// </summary>
         /// <param name="thing">The object, of the class of this service.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the references.</param>
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the references.</param>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
-        void IThingService.CollectReferencedIds(IThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        void IThingService.CollectReferencedIds(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            this.CollectReferencedIds(this.Cast(thing), idsByType);
+            this.CollectReferencedIds(this.Cast(thing), idsByClassKind);
         }
 
         /// <summary>
@@ -447,8 +456,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// Collects the identifiers of the composite owners that an object references; this base implementation adds nothing.
         /// </summary>
         /// <param name="thing">The object.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the owners.</param>
-        protected virtual void CollectOwnerIds(TThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the owners.</param>
+        protected virtual void CollectOwnerIds(TThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
         }
 
@@ -456,8 +465,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// Collects the identifiers of the parts that an object contains; this base implementation adds nothing.
         /// </summary>
         /// <param name="thing">The object.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the parts.</param>
-        protected virtual void CollectPartIds(TThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the parts.</param>
+        protected virtual void CollectPartIds(TThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
         }
 
@@ -466,8 +475,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// nothing.
         /// </summary>
         /// <param name="thing">The object.</param>
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type; it receives the references.</param>
-        protected virtual void CollectReferencedIds(TThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type; it receives the references.</param>
+        protected virtual void CollectReferencedIds(TThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
         }
 

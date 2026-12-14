@@ -73,27 +73,27 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose parts are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectPartIds(IOrganization thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectPartIds(IOrganization thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectPartIds(thing, idsByType);
+            base.CollectPartIds(thing, idsByClassKind);
 
             foreach (var id in (thing.InvolvedUser ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IOrganizationMember), id);
+                idsByClassKind.AddId("OrganizationMember", id);
             }
 
             if (thing.Policy != Guid.Empty)
             {
-                idsByType.AddId(typeof(IOrganizationPolicy), thing.Policy);
+                idsByClassKind.AddId("OrganizationPolicy", thing.Policy);
             }
 
             foreach (var id in (thing.Projects ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IFunctionalProject), id);
+                idsByClassKind.AddId("FunctionalProject", id);
             }
         }
 

@@ -78,17 +78,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose owner references are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectOwnerIds(IFunctionalProject thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectOwnerIds(IFunctionalProject thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectOwnerIds(thing, idsByType);
+            base.CollectOwnerIds(thing, idsByClassKind);
 
             if (thing.OwningOrganization != Guid.Empty)
             {
-                idsByType.AddId(typeof(IOrganization), thing.OwningOrganization);
+                idsByClassKind.AddId("Organization", thing.OwningOrganization);
             }
         }
 
@@ -98,37 +98,37 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose parts are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectPartIds(IFunctionalProject thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectPartIds(IFunctionalProject thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectPartIds(thing, idsByType);
+            base.CollectPartIds(thing, idsByClassKind);
 
             foreach (var id in (thing.BranchRules ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IBranchProtectionRule), id);
+                idsByClassKind.AddId("BranchProtectionRule", id);
             }
 
             foreach (var id in (thing.Defines ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IOwnership), id);
+                idsByClassKind.AddId("Ownership", id);
             }
 
             foreach (var id in (thing.Involves ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IProjectMember), id);
+                idsByClassKind.AddId("ProjectMember", id);
             }
 
             if (thing.Policy != Guid.Empty)
             {
-                idsByType.AddId(typeof(IFunctionalProjectPolicy), thing.Policy);
+                idsByClassKind.AddId("FunctionalProjectPolicy", thing.Policy);
             }
 
             foreach (var id in (thing.Reviews ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IReview), id);
+                idsByClassKind.AddId("Review", id);
             }
         }
 

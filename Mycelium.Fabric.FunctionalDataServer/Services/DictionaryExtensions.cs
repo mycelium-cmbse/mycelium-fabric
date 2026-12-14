@@ -14,26 +14,26 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     using System.Runtime.InteropServices;
 
     /// <summary>
-    /// Extends the dictionary in which the services collect the identifiers of an operation, by the DTO interface of their declared type, so that
-    /// every type is read in one batch.
+    /// Extends the dictionary in which the services collect the identifiers of an operation, by the class kind of their declared type, so that
+    /// every class kind is read in one batch.
     /// </summary>
     public static class DictionaryExtensions
     {
-        /// <param name="idsByType">The identifiers collected so far, by the DTO interface of their declared type.</param>
-        extension(Dictionary<Type, HashSet<Guid>> idsByType)
+        /// <param name="idsByClassKind">The identifiers collected so far, by the class kind of their declared type.</param>
+        extension(Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
             /// <summary>
-            /// Adds an identifier to the set of its DTO type, creating the set when the type has none, with a single dictionary lookup.
+            /// Adds an identifier to the set of its class kind, creating the set when the class kind has none, with a single dictionary lookup.
             /// </summary>
-            /// <param name="dtoType">The DTO interface of the declared type of the identified object.</param>
+            /// <param name="classKind">The class kind of the declared type of the identified object: the modeled name of that type.</param>
             /// <param name="id">The identifier to add.</param>
-            /// <exception cref="ArgumentNullException">The dictionary or <paramref name="dtoType"/> is null.</exception>
-            public void AddId(Type dtoType, Guid id)
+            /// <exception cref="ArgumentNullException">The dictionary or <paramref name="classKind"/> is null.</exception>
+            public void AddId(string classKind, Guid id)
             {
-                ArgumentNullException.ThrowIfNull(idsByType);
-                ArgumentNullException.ThrowIfNull(dtoType);
+                ArgumentNullException.ThrowIfNull(idsByClassKind);
+                ArgumentNullException.ThrowIfNull(classKind);
 
-                ref var ids = ref CollectionsMarshal.GetValueRefOrAddDefault(idsByType, dtoType, out _);
+                ref var ids = ref CollectionsMarshal.GetValueRefOrAddDefault(idsByClassKind, classKind, out _);
 
                 ids ??= [];
                 ids.Add(id);

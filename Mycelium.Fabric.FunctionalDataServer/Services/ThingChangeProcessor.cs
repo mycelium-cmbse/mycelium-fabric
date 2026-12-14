@@ -61,7 +61,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// </summary>
         /// <param name="thingRepository">The repository that reads objects and class kinds without naming their class.</param>
         /// <param name="thingServiceProvider">The provider of the service of each class kind.</param>
-        /// <param name="databaseHandler">The handler that opens or joins the transaction of each operation.</param>
+        /// <param name="databaseHandler">The handler that opens the transaction of each operation.</param>
         /// <param name="managedValueProvider">The source of the acting user.</param>
         /// <param name="logger">The logger of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
@@ -86,7 +86,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private IThingServiceProvider ThingServiceProvider { get; }
 
         /// <summary>
-        /// Gets the handler that opens or joins the transaction of each operation.
+        /// Gets the handler that opens the transaction of each operation.
         /// </summary>
         private IDatabaseHandler DatabaseHandler { get; }
 
@@ -176,30 +176,34 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Deletes the objects that have the specified identifiers, whatever their classes, in one read-write transaction; the database removes the
-        /// objects they contain.
+        /// Deletes the objects of the class of the service whose operation was called that have the specified identifiers, in one read-write
+        /// transaction, each through that service; the database removes the objects they contain, of whatever class.
         /// </summary>
-        /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
+        /// <param name="classKind">
+        /// The class kind of the service whose operation was called, to which the delete is limited, as logged and named in error descriptions.
+        /// </param>
         /// <param name="ids">The identifiers of the objects to delete.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of the deletion, in which case nothing is deleted.</returns>
+        /// <returns>
+        /// <see cref="Deleted"/>; a not-found error naming every identifier that names no stored object of <paramref name="classKind"/>, in which case
+        /// nothing is deleted; or the errors of the deletion, in which case nothing is deleted.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="ids"/> is null.</exception>
         public Task<ErrorOr<Deleted>> DeleteAsync(string classKind, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(ids);
 
-            return this.ExecuteAsync(classKind, DeleteOperation, TransactionMode.ReadWrite, transaction => this.DeleteThingsAsync(ids, transaction, cancellationToken),
-                _ => ids.Count, cancellationToken);
+            return this.ExecuteAsync(classKind, DeleteOperation, TransactionMode.ReadWrite,
+                transaction => this.DeleteThingsAsync(classKind, ids, transaction, cancellationToken), _ => ids.Count, cancellationToken);
         }
 
         /// <summary>
-        /// Gives the modeled class name of a DTO interface: its name without the leading <c>I</c>.
+        /// Creates an empty dictionary of identifiers by class kind, whose keys are compared ordinally.
         /// </summary>
-        /// <param name="dtoType">The DTO interface.</param>
-        /// <returns>The class kind.</returns>
-        private static string QueryClassKind(Type dtoType)
+        /// <returns>The empty dictionary.</returns>
+        private static Dictionary<string, HashSet<Guid>> CreateIdsByClassKind()
         {
-            return dtoType.Name[1..];
+            return new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
         }
 
         /// <summary>
@@ -211,6 +215,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private static Error ActingUserMissing(string classKind, string operation)
         {
             return Error.Unauthorized("actingUser.missing", $"The {operation} of {classKind} objects requires an acting user and none is recorded");
+        }
+
+        /// <summary>
+        /// Checks that every new object whose class requires an owner references one. Ownership is stored on the part's side, so being listed as a
+        /// part by another object of the request does not exempt a new object.
+        /// </summary>
+        /// <param name="entries">The containment entries of the new objects of the request, in request order.</param>
+        /// <returns>One <c>thing.owner.missing</c> error per new object that requires an owner and references none, in request order.</returns>
+        private static IEnumerable<Error> CheckRequiredOwners(IEnumerable<ContainmentEntry> entries)
+        {
+            return entries.Where(entry => entry.OwnerIds.Count == 0 && entry.Service.RequiresOwner)
+                .Select(entry => Error.Validation("thing.owner.missing",
+                    $"The new {entry.Service.ClassKind} {entry.Thing.Id} requires an owner and references none"));
         }
 
         /// <summary>
@@ -233,51 +250,51 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
                 while (level.Count > 0)
                 {
-                    Dictionary<Type, HashSet<Guid>> partIdsByType = [];
+                    var partIdsByClassKind = CreateIdsByClassKind();
 
                     foreach (var thing in level)
                     {
-                        this.ResolveService(thing).CollectPartIds(thing, partIdsByType);
+                        this.ResolveService(thing).CollectPartIds(thing, partIdsByClassKind);
                     }
 
-                    level = await this.ReadUnknownAsync(partIdsByType, knownIds, transaction, cancellationToken);
+                    level = await this.ReadUnknownAsync(partIdsByClassKind, knownIds, transaction, cancellationToken);
                     things.AddRange(level);
                 }
             }
 
             if (queryParameter.IncludeReferenced)
             {
-                Dictionary<Type, HashSet<Guid>> referencedIdsByType = [];
+                var referencedIdsByClassKind = CreateIdsByClassKind();
 
                 foreach (var thing in things)
                 {
-                    this.ResolveService(thing).CollectReferencedIds(thing, referencedIdsByType);
+                    this.ResolveService(thing).CollectReferencedIds(thing, referencedIdsByClassKind);
                 }
 
-                things.AddRange(await this.ReadUnknownAsync(referencedIdsByType, knownIds, transaction, cancellationToken));
+                things.AddRange(await this.ReadUnknownAsync(referencedIdsByClassKind, knownIds, transaction, cancellationToken));
             }
 
             return things;
         }
 
         /// <summary>
-        /// Reads, in one batch per type, the collected objects that are not known yet, and records them as known.
+        /// Reads, in one batch per class kind, the collected objects that are not known yet, and records them as known.
         /// </summary>
-        /// <param name="idsByType">The collected identifiers, by the DTO interface of their declared type.</param>
+        /// <param name="idsByClassKind">The collected identifiers, by the class kind of their declared type.</param>
         /// <param name="knownIds">The identifiers of the objects already read; it receives those of the objects read here.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>The objects read here.</returns>
-        private async Task<List<IThing>> ReadUnknownAsync(Dictionary<Type, HashSet<Guid>> idsByType, HashSet<Guid> knownIds, IDataStoreTransaction transaction,
-            CancellationToken cancellationToken)
+        private async Task<List<IThing>> ReadUnknownAsync(Dictionary<string, HashSet<Guid>> idsByClassKind, HashSet<Guid> knownIds,
+            IDataStoreTransaction transaction, CancellationToken cancellationToken)
         {
             List<IThing> read = [];
 
-            foreach (var (dtoType, unknownIds) in idsByType
-                         .Select(typeIds => (typeIds.Key, UnknownIds: typeIds.Value.Where(id => !knownIds.Contains(id)).ToArray()))
-                         .Where(typeIds => typeIds.UnknownIds.Length > 0))
+            foreach (var (classKind, unknownIds) in idsByClassKind
+                         .Select(classKindIds => (classKindIds.Key, UnknownIds: classKindIds.Value.Where(id => !knownIds.Contains(id)).ToArray()))
+                         .Where(classKindIds => classKindIds.UnknownIds.Length > 0))
             {
-                var stored = await this.ThingRepository.ReadByTypeAsync(transaction, QueryClassKind(dtoType), unknownIds, cancellationToken);
+                var stored = await this.ThingRepository.ReadByTypeAsync(transaction, classKind, unknownIds, cancellationToken);
 
                 read.AddRange(stored.Where(thing => knownIds.Add(thing.Id)));
             }
@@ -402,7 +419,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
             string[] missing =
             [
-                .. things.Where(thing => !storedThings.Contains((thing.Id, thing.GetType().Name))).Select(thing => $"{thing.GetType().Name} {thing.Id}")
+                .. things.Select(thing => (thing.Id, this.ResolveService(thing).ClassKind))
+                    .Where(identity => !storedThings.Contains(identity))
+                    .Select(identity => $"{identity.ClassKind} {identity.Id}")
             ];
 
             if (missing.Length > 0)
@@ -428,27 +447,39 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Deletes objects inside the transaction of the operation: every identifier must name a stored object, and each object is deleted by the
-        /// service of its class.
+        /// Deletes objects inside the transaction of the operation: every identifier must name a stored object of the class kind of the service
+        /// whose operation was called, and each object is deleted by that service.
         /// </summary>
+        /// <param name="classKind">The class kind of the service whose operation was called, to which the delete is limited.</param>
         /// <param name="ids">The identifiers of the objects to delete.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of the deletion, including the data-store error of a delete the database refuses.</returns>
-        private async Task<ErrorOr<Deleted>> DeleteThingsAsync(IReadOnlyList<Guid> ids, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        /// <returns>
+        /// <see cref="Deleted"/>; a not-found error naming every identifier that names no stored object of <paramref name="classKind"/>; or the errors
+        /// of the deletion, including the data-store error of a delete the database refuses.
+        /// </returns>
+        private async Task<ErrorOr<Deleted>> DeleteThingsAsync(string classKind, IReadOnlyList<Guid> ids, IDataStoreTransaction transaction,
+            CancellationToken cancellationToken)
         {
             var stored = await this.ThingRepository.ReadClassKindsAsync(transaction, ids, cancellationToken);
-            var classKindById = stored.ToDictionary(row => row.Id, row => row.ClassKind);
-            Guid[] missing = [.. ids.Where(id => !classKindById.ContainsKey(id))];
+
+            HashSet<Guid> deletableIds =
+            [
+                .. stored.Where(row => string.Equals(row.ClassKind, classKind, StringComparison.Ordinal)).Select(row => row.Id)
+            ];
+
+            Guid[] missing = [.. ids.Where(id => !deletableIds.Contains(id)).Distinct()];
 
             if (missing.Length > 0)
             {
-                return Error.NotFound(NotFoundCode, $"No stored object has the identifiers {string.Join(", ", missing)}");
+                return Error.NotFound(NotFoundCode, $"The data store holds no {classKind} with the identifiers {string.Join(", ", missing)}");
             }
 
-            foreach (var (id, classKind) in classKindById)
+            var service = this.ResolveService(classKind);
+
+            foreach (var id in deletableIds)
             {
-                var deleted = await this.ResolveService(classKind).DeleteThingAsync(id, transaction, cancellationToken);
+                var deleted = await service.DeleteThingAsync(id, transaction, cancellationToken);
 
                 if (deleted.IsError)
                 {
@@ -460,86 +491,140 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Checks that every owner and part that the objects of a request name exists in the request or in the data store, and that a new object
-        /// that requires an owner has one.
+        /// Checks the containment of the objects of a request: every owner and part they name exists in the request, as an object of the declared
+        /// class or of one of its subclasses, or in the data store; a new object that requires an owner references one; and an object of the
+        /// request listed as a part by another object of the request references that object as its owner, when it references an owner.
         /// </summary>
         /// <param name="things">The objects of the request.</param>
         /// <param name="isCreate"><see langword="true"/> when the objects are new, so that the owner requirement applies.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>One error per unknown identifier and per object without its required owner; an empty list when containment holds.</returns>
+        /// <returns>
+        /// One error per new object without its required owner, per part whose owner reference names another object than the object that lists it,
+        /// and per unknown identifier; an empty list when containment holds.
+        /// </returns>
         private async Task<List<Error>> CheckContainmentAsync(IReadOnlyList<IThing> things, bool isCreate, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
         {
-            Dictionary<Type, HashSet<Guid>> idsByType = [];
-
-            foreach (var thing in things)
-            {
-                this.ResolveService(thing).CollectPartIds(thing, idsByType);
-            }
-
-            HashSet<Guid> partIds = [.. idsByType.Values.SelectMany(ids => ids)];
-
-            foreach (var thing in things)
-            {
-                this.ResolveService(thing).CollectOwnerIds(thing, idsByType);
-            }
-
+            var idsByClassKind = CreateIdsByClassKind();
+            List<ContainmentEntry> entries = [.. things.Select(thing => this.CollectContainment(thing, idsByClassKind))];
+            var entriesById = entries.ToLookup(entry => entry.Thing.Id);
+            Dictionary<string, IReadOnlyCollection<string>> concreteClassKindsByDeclaredClassKind = new(StringComparer.Ordinal);
             List<Error> errors = [];
 
             if (isCreate)
             {
-                errors.AddRange(things.Where(thing => !partIds.Contains(thing.Id) && this.LacksRequiredOwner(thing))
-                    .Select(thing => Error.Validation("thing.owner.missing",
-                        $"The new {thing.GetType().Name} {thing.Id} requires an owner, names none and is listed as a part by no object of the request")));
+                errors.AddRange(CheckRequiredOwners(entries));
             }
 
-            var requestedById = things.ToLookup(thing => thing.Id);
+            errors.AddRange(this.CheckOwnerReferences(entries, entriesById, concreteClassKindsByDeclaredClassKind));
 
-            foreach (var (dtoType, remainingIds) in idsByType
-                         .Select(typeIds => (typeIds.Key, RemainingIds: typeIds.Value.Where(id => !requestedById[id].Any(typeIds.Key.IsInstanceOfType)).ToArray()))
-                         .Where(typeIds => typeIds.RemainingIds.Length > 0))
+            foreach (var (classKind, remainingIds) in idsByClassKind
+                         .Select(classKindIds => (classKindIds.Key, RemainingIds: classKindIds.Value
+                             .Where(id => !entriesById[id].Any(entry => this.IsOfClassKind(entry, classKindIds.Key, concreteClassKindsByDeclaredClassKind)))
+                             .ToArray()))
+                         .Where(classKindIds => classKindIds.RemainingIds.Length > 0))
             {
-                var typeClassKind = QueryClassKind(dtoType);
-                var stored = await this.ThingRepository.ReadByTypeAsync(transaction, typeClassKind, remainingIds, cancellationToken);
+                var stored = await this.ThingRepository.ReadByTypeAsync(transaction, classKind, remainingIds, cancellationToken);
                 HashSet<Guid> storedIds = [.. stored.Select(thing => thing.Id)];
 
                 errors.AddRange(remainingIds.Where(id => !storedIds.Contains(id))
-                    .Select(id => Error.Validation("thing.reference.unknown", $"No {typeClassKind} with identifier {id} exists in the request or in the data store")));
+                    .Select(id => Error.Validation("thing.reference.unknown", $"No {classKind} with identifier {id} exists in the request or in the data store")));
             }
 
             return errors;
         }
 
         /// <summary>
-        /// Queries whether an object is of a class that requires an owner and references none.
+        /// Collects, through the service of its class, the owners and the parts an object names, calling each collecting member of the service
+        /// once, and adds them to the identifiers of the request.
         /// </summary>
         /// <param name="thing">The object of the request.</param>
-        /// <returns><see langword="true"/> when the class requires an owner and the object names none.</returns>
-        private bool LacksRequiredOwner(IThing thing)
+        /// <param name="idsByClassKind">The identifiers of the request, by the class kind of their declared type; it receives those of the object.</param>
+        /// <returns>The <see cref="ContainmentEntry"/> of <paramref name="thing"/>.</returns>
+        private ContainmentEntry CollectContainment(IThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
             var service = this.ResolveService(thing);
+            var ownerIdsByClassKind = CreateIdsByClassKind();
+            var partIdsByClassKind = CreateIdsByClassKind();
 
-            if (!service.RequiresOwner)
+            service.CollectOwnerIds(thing, ownerIdsByClassKind);
+            service.CollectPartIds(thing, partIdsByClassKind);
+
+            foreach (var (classKind, collectedId) in ownerIdsByClassKind.Concat(partIdsByClassKind)
+                         .SelectMany(classKindIds => classKindIds.Value.Select(id => (classKindIds.Key, id))))
             {
-                return false;
+                idsByClassKind.AddId(classKind, collectedId);
             }
 
-            Dictionary<Type, HashSet<Guid>> ownerIdsByType = [];
-
-            service.CollectOwnerIds(thing, ownerIdsByType);
-
-            return ownerIdsByType.Count == 0;
+            return new ContainmentEntry(thing, service, [.. ownerIdsByClassKind.Values.SelectMany(ids => ids)], partIdsByClassKind);
         }
 
         /// <summary>
-        /// Resolves the service that handles an object: the service of its own class, named by its DTO class.
+        /// Checks that an object of the request listed as a part by another object of the request references that object as its owner, when it
+        /// references an owner. A part counts only when it is an object of the declared class of the listing property or of one of its subclasses.
+        /// </summary>
+        /// <param name="entries">The containment entries of the objects of the request, in request order.</param>
+        /// <param name="entriesById">The containment entries of the objects of the request, by identifier.</param>
+        /// <param name="concreteClassKindsByDeclaredClassKind">
+        /// The concrete class kinds of each declared class kind queried so far in the operation; it receives those queried here.
+        /// </param>
+        /// <returns>
+        /// One <c>thing.owner.mismatch</c> error per part whose owner reference names another object than the object that lists it, ordered by the
+        /// listing object, then by the collected part identifiers.
+        /// </returns>
+        private IEnumerable<Error> CheckOwnerReferences(IReadOnlyList<ContainmentEntry> entries, ILookup<Guid, ContainmentEntry> entriesById,
+            Dictionary<string, IReadOnlyCollection<string>> concreteClassKindsByDeclaredClassKind)
+        {
+            foreach (var listing in entries)
+            {
+                foreach (var (declaredClassKind, partIds) in listing.PartIdsByClassKind)
+                {
+                    foreach (var part in partIds.SelectMany(partId => entriesById[partId])
+                                 .Where(part => this.IsOfClassKind(part, declaredClassKind, concreteClassKindsByDeclaredClassKind)
+                                                && part.OwnerIds.Count > 0
+                                                && !part.OwnerIds.Contains(listing.Thing.Id)))
+                    {
+                        yield return Error.Validation("thing.owner.mismatch",
+                            $"The {part.Service.ClassKind} {part.Thing.Id} references the owner {string.Join(", ", part.OwnerIds)} but is listed as a part by "
+                            + $"the {listing.Service.ClassKind} {listing.Thing.Id}");
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Tells whether an object of the request is an object of a declared class or of one of its subclasses. The concrete class kinds of a
+        /// declared class kind are queried from <see cref="IThingRepository"/> once per operation.
+        /// </summary>
+        /// <param name="entry">The containment entry of the object of the request.</param>
+        /// <param name="declaredClassKind">The class kind of the declared type.</param>
+        /// <param name="concreteClassKindsByDeclaredClassKind">
+        /// The concrete class kinds of each declared class kind queried so far in the operation; it receives those of
+        /// <paramref name="declaredClassKind"/> when they are queried here.
+        /// </param>
+        /// <returns><see langword="true"/> when the class kind of the object is one of the concrete class kinds of <paramref name="declaredClassKind"/>.</returns>
+        private bool IsOfClassKind(ContainmentEntry entry, string declaredClassKind,
+            Dictionary<string, IReadOnlyCollection<string>> concreteClassKindsByDeclaredClassKind)
+        {
+            if (!concreteClassKindsByDeclaredClassKind.TryGetValue(declaredClassKind, out var concreteClassKinds))
+            {
+                concreteClassKinds = this.ThingRepository.QueryConcreteClassKinds(declaredClassKind);
+                concreteClassKindsByDeclaredClassKind[declaredClassKind] = concreteClassKinds;
+            }
+
+            return concreteClassKinds.Contains(entry.Service.ClassKind, StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Resolves, through <see cref="IThingServiceProvider"/>, the service that handles an object: the service of its own class, from the exact
+        /// runtime type of the object.
         /// </summary>
         /// <param name="thing">The object.</param>
         /// <returns>The <see cref="IThingService"/> of the class of <paramref name="thing"/>.</returns>
         private IThingService ResolveService(IThing thing)
         {
-            return this.ResolveService(thing.GetType().Name);
+            return this.ThingServiceProvider.Resolve(thing);
         }
 
         /// <summary>
@@ -574,7 +659,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Runs an operation in one transaction and logs its outcome when the operation owns that transaction.
+        /// Runs an operation in one transaction and logs its outcome once it is settled.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
         /// <param name="classKind">The class kind of the service whose operation was called.</param>
@@ -587,12 +672,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private async Task<ErrorOr<TResult>> ExecuteAsync<TResult>(string classKind, string operation, TransactionMode mode,
             Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> action, Func<TResult, int> countThings, CancellationToken cancellationToken)
         {
-            var (result, isOwner) = await this.RunInTransactionAsync(classKind, operation, mode, action, cancellationToken);
-
-            if (!isOwner)
-            {
-                return result;
-            }
+            var result = await this.RunInTransactionAsync(classKind, operation, mode, action, cancellationToken);
 
             if (result.IsError)
             {
@@ -635,7 +715,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Opens or joins the transaction of an operation, runs its work, and commits on success or rolls back on any error. An error that the commit
+        /// Opens the transaction of an operation, runs its work, and commits on success or rolls back on any error. An error that the commit
         /// returns is the result of the operation.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
@@ -644,8 +724,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="mode">The <see cref="TransactionMode"/> of the operation.</param>
         /// <param name="action">The work of the operation, inside the transaction.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The result of the operation or its errors, and whether the operation owned its transaction.</returns>
-        private async Task<(ErrorOr<TResult> Result, bool IsOwner)> RunInTransactionAsync<TResult>(string classKind, string operation, TransactionMode mode,
+        /// <returns>The result of the operation, or its errors.</returns>
+        /// <exception cref="InvalidOperationException">A transaction is already open in the scope: operations do not nest.</exception>
+        private async Task<ErrorOr<TResult>> RunInTransactionAsync<TResult>(string classKind, string operation, TransactionMode mode,
             Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> action, CancellationToken cancellationToken)
         {
             await using var scope = await this.DatabaseHandler.BeginTransactionAsync(mode, cancellationToken);
@@ -658,23 +739,23 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 {
                     await scope.RollbackAsync(cancellationToken);
 
-                    return (result, scope.IsOwner);
+                    return result;
                 }
 
                 var committed = await scope.CommitAsync(cancellationToken);
 
                 if (committed.IsError)
                 {
-                    return (committed.Errors, scope.IsOwner);
+                    return committed.Errors;
                 }
 
-                return (result, scope.IsOwner);
+                return result;
             }
             catch (Exception exception)
             {
                 await scope.RollbackAsync(cancellationToken);
 
-                if (scope.IsOwner && exception is not OperationCanceledException && this.Logger.IsEnabled(LogLevel.Error))
+                if (exception is not OperationCanceledException && this.Logger.IsEnabled(LogLevel.Error))
                 {
                     this.Logger.LogError(exception, "{Operation} of {ClassKind} failed unexpectedly", operation, classKind);
                 }
@@ -682,5 +763,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 throw;
             }
         }
+
+        /// <summary>
+        /// The containment of one object of a request, as the service of its class collects it.
+        /// </summary>
+        /// <param name="Thing">The object of the request.</param>
+        /// <param name="Service">The <see cref="IThingService"/> of the class of <paramref name="Thing"/>.</param>
+        /// <param name="OwnerIds">The identifiers of the owners <paramref name="Thing"/> references, of whatever class kind.</param>
+        /// <param name="PartIdsByClassKind">The identifiers of the parts <paramref name="Thing"/> lists, by the class kind of their declared type.</param>
+        private readonly record struct ContainmentEntry(IThing Thing, IThingService Service, HashSet<Guid> OwnerIds,
+            Dictionary<string, HashSet<Guid>> PartIdsByClassKind);
     }
 }

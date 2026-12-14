@@ -166,5 +166,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 ? await repository.ReadThingsByIdsAsync(transaction, ids, cancellationToken)
                 : await this.DaoProvider.Resolve(classKind).ReadThingsByIdsAsync(transaction, ids, cancellationToken);
         }
+
+        /// <summary>
+        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query: the <see cref="IBaseRepository.ClassKinds"/>
+        /// of its type repository when the class is abstract, and otherwise the class kind itself.
+        /// </summary>
+        /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
+        /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
+        public IReadOnlyCollection<string> QueryConcreteClassKinds(string classKind)
+        {
+            ArgumentNullException.ThrowIfNull(classKind);
+
+            return this.RepositoryProvider.TryResolve(classKind, out var repository) ? repository.ClassKinds : [classKind];
+        }
     }
 }

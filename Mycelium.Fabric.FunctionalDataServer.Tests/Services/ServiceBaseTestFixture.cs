@@ -20,12 +20,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
     using FluentValidation.Results;
 
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Logging.Testing;
 
     using Moq;
 
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
-    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Http;
 
@@ -41,13 +41,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         private Mock<IValidator<IFunctionalProject>> validator;
         private Mock<IThingChangeProcessor> thingChangeProcessor;
         private Mock<IDataStoreTransaction> transaction;
-        private Mock<ILogger<FunctionalProjectService>> logger;
+        private FakeLogger<FunctionalProjectService> logger;
         private FunctionalProjectService service;
 
         [SetUp]
         public void SetUp()
         {
-            this.dao = new Mock<IDao<IFunctionalProject>>();
+            this.dao = new Mock<IDao<IFunctionalProject>>(MockBehavior.Strict);
 
             this.dao.Setup(dao => dao.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<IFunctionalProject>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, IFunctionalProject project, CancellationToken _) => project.ToErrorOr());
@@ -59,17 +59,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.validator = new Mock<IValidator<IFunctionalProject>>();
             this.validator.Setup(validator => validator.ValidateAsync(It.IsAny<IFunctionalProject>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ValidationResult());
             this.transaction = new Mock<IDataStoreTransaction>();
-            this.thingChangeProcessor = new Mock<IThingChangeProcessor>();
+            this.thingChangeProcessor = new Mock<IThingChangeProcessor>(MockBehavior.Strict);
 
             this.thingChangeProcessor.Setup(processor => processor.ReadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<QueryParameter>(),
                     It.IsAny<Func<IDataStoreTransaction, Task<ErrorOr<IReadOnlyList<IThing>>>>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, string _, QueryParameter _, Func<IDataStoreTransaction, Task<ErrorOr<IReadOnlyList<IThing>>>> read, CancellationToken _) =>
                     read(this.transaction.Object));
 
-            this.logger = new Mock<ILogger<FunctionalProjectService>>();
-            this.logger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+            this.logger = new FakeLogger<FunctionalProjectService>();
 
-            this.service = new FunctionalProjectService(this.dao.Object, this.validator.Object, this.thingChangeProcessor.Object, this.logger.Object);
+            this.service = new FunctionalProjectService(this.dao.Object, this.validator.Object, this.thingChangeProcessor.Object, this.logger);
         }
 
         [Test]
@@ -77,13 +76,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         {
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => new FunctionalProjectService(null, this.validator.Object, this.thingChangeProcessor.Object, this.logger.Object),
+                Assert.That(() => new FunctionalProjectService(null, this.validator.Object, this.thingChangeProcessor.Object, this.logger),
                     Throws.ArgumentNullException);
 
-                Assert.That(() => new FunctionalProjectService(this.dao.Object, null, this.thingChangeProcessor.Object, this.logger.Object),
+                Assert.That(() => new FunctionalProjectService(this.dao.Object, null, this.thingChangeProcessor.Object, this.logger),
                     Throws.ArgumentNullException);
 
-                Assert.That(() => new FunctionalProjectService(this.dao.Object, this.validator.Object, null, this.logger.Object), Throws.ArgumentNullException);
+                Assert.That(() => new FunctionalProjectService(this.dao.Object, this.validator.Object, null, this.logger), Throws.ArgumentNullException);
 
                 Assert.That(() => new FunctionalProjectService(this.dao.Object, this.validator.Object, this.thingChangeProcessor.Object, null),
                     Throws.ArgumentNullException);
@@ -96,16 +95,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             IThingService thingService = this.service;
             var project = this.CreateProject();
             var actingUserId = Guid.NewGuid();
-            Dictionary<Type, HashSet<Guid>> idsByType = [];
+            Dictionary<string, HashSet<Guid>> idsByClassKind = new(StringComparer.Ordinal);
 
-            thingService.CollectOwnerIds(project, idsByType);
+            thingService.CollectOwnerIds(project, idsByClassKind);
             var parts = thingService.CreateRequiredParts(project);
             thingService.AssignManagedValuesOnCreate(project, actingUserId);
 
             using (Assert.EnterMultipleScope())
             {
+                Assert.That(thingService.ClassKind, Is.EqualTo(ClassKind));
                 Assert.That(thingService.RequiresOwner, Is.True);
-                Assert.That(idsByType[typeof(IOrganization)], Is.EquivalentTo(new[] { this.organizationId }));
+                Assert.That(idsByClassKind.Keys, Is.EquivalentTo(new[] { "Organization" }));
+                Assert.That(idsByClassKind["Organization"], Is.EquivalentTo(new[] { this.organizationId }));
                 Assert.That(parts, Has.Count.EqualTo(1));
                 Assert.That(parts[0], Is.TypeOf<FunctionalProjectPolicy>());
                 Assert.That(project.Policy, Is.EqualTo(parts[0].Id));
@@ -117,15 +118,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             var updatingUserId = Guid.NewGuid();
             thingService.AssignManagedValuesOnUpdate(project, updatingUserId);
-            thingService.CollectPartIds(project, idsByType);
+            thingService.CollectPartIds(project, idsByClassKind);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(project.CreatedBy, Is.EqualTo(actingUserId));
                 Assert.That(project.UpdatedBy, Is.EqualTo(updatingUserId));
-                Assert.That(idsByType[typeof(IFunctionalProjectPolicy)], Is.EquivalentTo(new[] { project.Policy }));
-                Assert.That(() => thingService.CollectPartIds(new User { Id = Guid.NewGuid() }, idsByType), Throws.ArgumentException);
-                Assert.That(() => thingService.CollectPartIds(null, idsByType), Throws.ArgumentNullException);
+                Assert.That(idsByClassKind["FunctionalProjectPolicy"], Is.EquivalentTo(new[] { project.Policy }));
+                Assert.That(() => thingService.CollectOwnerIds(project, null), Throws.ArgumentNullException);
+                Assert.That(() => thingService.CollectPartIds(new User { Id = Guid.NewGuid() }, idsByClassKind), Throws.ArgumentException);
+                Assert.That(() => thingService.CollectPartIds(null, idsByClassKind), Throws.ArgumentNullException);
                 Assert.That(() => thingService.CreateRequiredParts(new User { Id = Guid.NewGuid() }), Throws.ArgumentException.With.Message.Contains(ClassKind));
             }
         }
@@ -273,6 +275,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             var otherId = Guid.NewGuid();
             var queryParameter = new QueryParameter { IncludeComposed = true };
 
+            this.dao.Setup(dao => dao.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IFunctionalProject)null);
+
             this.dao.Setup(dao => dao.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), project.Id, It.IsAny<CancellationToken>())).ReturnsAsync(project);
 
             var found = await this.service.ReadByIdAsync(project.Id, queryParameter, CancellationToken.None);
@@ -303,7 +308,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             var complete = await this.service.ReadByIdsAsync([project.Id], new QueryParameter(), CancellationToken.None);
 
-            this.logger.VerifyLogged(LogLevel.Warning, "found no stored object", Times.Never());
+            Assert.That(this.logger.Collector.Count, Is.EqualTo(0));
 
             var partial = await this.service.ReadByIdsAsync([project.Id, missingId], new QueryParameter(), CancellationToken.None);
 
@@ -314,7 +319,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                 Assert.That(() => this.service.ReadByIdsAsync(null, new QueryParameter(), CancellationToken.None), Throws.ArgumentNullException);
             }
 
-            this.logger.VerifyLogged(LogLevel.Warning, $"ReadByIds of {ClassKind} found no stored object for the identifiers {missingId}", Times.Once());
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.logger.Collector.Count, Is.EqualTo(1));
+                Assert.That(this.logger.LatestRecord.Level, Is.EqualTo(LogLevel.Warning));
+                Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"ReadByIds of {ClassKind} found no stored object for the identifiers {missingId}"));
+            }
 
             this.thingChangeProcessor.Verify(processor => processor.ReadAsync(ClassKind, "ReadByIds", It.IsAny<QueryParameter>(),
                 It.IsAny<Func<IDataStoreTransaction, Task<ErrorOr<IReadOnlyList<IThing>>>>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));

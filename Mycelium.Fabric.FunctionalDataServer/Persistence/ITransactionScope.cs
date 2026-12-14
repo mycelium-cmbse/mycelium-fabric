@@ -16,15 +16,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using ErrorOr;
 
     /// <summary>
-    /// The part an operation takes in a transaction: it either owns the transaction it opened, or joined the one already open in its scope.
+    /// The transaction of one operation, which the operation commits or rolls back and disposes.
     /// </summary>
     public interface ITransactionScope : IAsyncDisposable
     {
-        /// <summary>
-        /// Gets a value indicating whether this scope opened the transaction, and therefore commits and disposes it.
-        /// </summary>
-        bool IsOwner { get; }
-
         /// <summary>
         /// Gets the <see cref="TransactionMode"/> the transaction was opened with.
         /// </summary>
@@ -36,21 +31,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         IDataStoreTransaction Transaction { get; }
 
         /// <summary>
-        /// Commits the transaction when this scope owns it; does nothing in a joined scope.
+        /// Commits the transaction.
         /// </summary>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// <see cref="Success"/> when the owned transaction is committed, and always in a joined scope; or the <see cref="DataStoreErrors"/> error,
-        /// naming the violated constraint, when the database rejects the commit, in which case the database has rolled the transaction back.
+        /// <see cref="Success"/> when the transaction is committed; or the <see cref="DataStoreErrors"/> error, naming the violated constraint, when
+        /// the database rejects the commit, in which case the database has rolled the transaction back.
         /// </returns>
-        /// <exception cref="InvalidOperationException">An operation that joined the transaction rolled it back; the transaction is rolled back.</exception>
         Task<ErrorOr<Success>> CommitAsync(CancellationToken cancellationToken);
 
         /// <summary>
-        /// Rolls the transaction back when this scope owns it; a joined scope marks the owning scope, whose commit then rolls back.
+        /// Rolls the transaction back, unless it has already been committed or rolled back.
         /// </summary>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>A task that completes when the rollback is settled.</returns>
+        /// <returns>A task that completes when the transaction is rolled back.</returns>
         Task RollbackAsync(CancellationToken cancellationToken);
     }
 }

@@ -23,6 +23,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
     [TestFixture]
     public class TypeRepositoryBaseTestFixture
     {
+        private static readonly string[] MessageClassKinds = ["Comment", "Reply"];
+
         private Mock<IBaseDao> commentDao;
         private Mock<IBaseDao> replyDao;
         private Mock<IDataStoreTransaction> foreignTransaction;
@@ -49,6 +51,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                     Throws.ArgumentException.With.Message.Contains("'Comment'"));
 
                 Assert.That(() => new MessageReadingRepository(this.commentDao.Object, this.replyDao.Object), Throws.Nothing);
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(new MessageReadingRepository(this.commentDao.Object, this.replyDao.Object).ClassKinds, Is.EquivalentTo(MessageClassKinds));
+                Assert.That(new MessageReadingRepository().ClassKinds, Is.Empty);
             }
         }
 

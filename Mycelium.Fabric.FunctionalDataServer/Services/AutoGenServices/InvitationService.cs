@@ -70,17 +70,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose references are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectReferencedIds(TThing thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectReferencedIds(TThing thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectReferencedIds(thing, idsByType);
+            base.CollectReferencedIds(thing, idsByClassKind);
 
             if (thing.Invitee.GetValueOrDefault() != Guid.Empty)
             {
-                idsByType.AddId(typeof(IUser), thing.Invitee.Value);
+                idsByClassKind.AddId("User", thing.Invitee.Value);
             }
         }
     }

@@ -20,9 +20,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
     using Microsoft.Extensions.DependencyInjection;
 
+    using Mycelium.SDK.DTO;
+
     /// <summary>
-    /// Provides the service of a concrete class from its class kind, the modeled class name, so that the objects of a request are handled by
-    /// the service of their own class.
+    /// Provides the service of a concrete class from its class kind, the modeled class name, or from an object by its exact DTO class, so that
+    /// the objects of a request are handled by the service of their own class.
     /// </summary>
     [GeneratedCode("Mycelium.SDK", "latest")]
     public sealed class ThingServiceProvider : IThingServiceProvider
@@ -47,6 +49,28 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 ["Reply"] = serviceProvider => serviceProvider.GetRequiredService<IReplyService>(),
                 ["Review"] = serviceProvider => serviceProvider.GetRequiredService<IReviewService>(),
                 ["User"] = serviceProvider => serviceProvider.GetRequiredService<IUserService>(),
+            };
+
+        /// <summary>
+        /// Maps the exact DTO class of each concrete class to the resolution of its service.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<Type, Func<IServiceProvider, IThingService>> ServiceTypeMap =
+            new Dictionary<Type, Func<IServiceProvider, IThingService>>
+            {
+                [typeof(BranchProtectionRule)] = serviceProvider => serviceProvider.GetRequiredService<IBranchProtectionRuleService>(),
+                [typeof(Comment)] = serviceProvider => serviceProvider.GetRequiredService<ICommentService>(),
+                [typeof(FunctionalProject)] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectService>(),
+                [typeof(FunctionalProjectPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectPolicyService>(),
+                [typeof(Organization)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationService>(),
+                [typeof(OrganizationInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationInvitationService>(),
+                [typeof(OrganizationMember)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationMemberService>(),
+                [typeof(OrganizationPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationPolicyService>(),
+                [typeof(Ownership)] = serviceProvider => serviceProvider.GetRequiredService<IOwnershipService>(),
+                [typeof(ProjectInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IProjectInvitationService>(),
+                [typeof(ProjectMember)] = serviceProvider => serviceProvider.GetRequiredService<IProjectMemberService>(),
+                [typeof(Reply)] = serviceProvider => serviceProvider.GetRequiredService<IReplyService>(),
+                [typeof(Review)] = serviceProvider => serviceProvider.GetRequiredService<IReviewService>(),
+                [typeof(User)] = serviceProvider => serviceProvider.GetRequiredService<IUserService>(),
             };
 
         /// <summary>
@@ -90,6 +114,32 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             return ServiceMap.TryGetValue(classKind, out var resolve)
                 ? resolve(this.ServiceProvider)
                 : throw new ArgumentException($"No service handles class kind '{classKind}'.", nameof(classKind));
+        }
+
+        /// <summary>
+        /// Resolves the service that handles an object, from its exact DTO class.
+        /// </summary>
+        /// <param name="thing">
+        /// The <see cref="IThing" /> whose exact runtime type is the DTO class of a concrete class.
+        /// </param>
+        /// <returns>
+        /// The service of the class of <paramref name="thing" />.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="thing" /> is <see langword="null" />.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when the exact runtime type of <paramref name="thing" /> is not the DTO class of a concrete class.
+        /// </exception>
+        public IThingService Resolve(IThing thing)
+        {
+            ArgumentNullException.ThrowIfNull(thing);
+
+            var runtimeType = thing.GetType();
+
+            return ServiceTypeMap.TryGetValue(runtimeType, out var resolve)
+                ? resolve(this.ServiceProvider)
+                : throw new ArgumentException($"No service handles runtime DTO type '{runtimeType.FullName}'.", nameof(thing));
         }
     }
 }

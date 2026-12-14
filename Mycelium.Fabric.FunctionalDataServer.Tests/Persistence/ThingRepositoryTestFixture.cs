@@ -22,6 +22,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
     [TestFixture]
     public class ThingRepositoryTestFixture
     {
+        private static readonly string[] MessageClassKinds = ["Comment", "Reply"];
+
         private Mock<IDaoProvider> daoProvider;
         private Mock<IRepositoryProvider> repositoryProvider;
         private Mock<ITypeRepository<IThing>> thingTypeRepository;
@@ -118,6 +120,26 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                 Assert.That(() => this.repository.ReadByTypeAsync(this.foreignTransaction.Object, "Message", [Guid.NewGuid()], CancellationToken.None),
                     Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("transaction"));
             }
+        }
+
+        [Test]
+        public void VerifyQueryConcreteClassKinds()
+        {
+            var messageRepository = new Mock<IBaseRepository>(MockBehavior.Strict);
+            messageRepository.Setup(repository => repository.ClassKinds).Returns(MessageClassKinds);
+            var resolvedRepository = messageRepository.Object;
+            IBaseRepository noRepository = null;
+            this.repositoryProvider.Setup(provider => provider.TryResolve("Message", out resolvedRepository)).Returns(true);
+            this.repositoryProvider.Setup(provider => provider.TryResolve("User", out noRepository)).Returns(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.repository.QueryConcreteClassKinds("Message"), Is.EquivalentTo(MessageClassKinds));
+                Assert.That(this.repository.QueryConcreteClassKinds("User"), Is.EqualTo(new[] { "User" }));
+                Assert.That(() => this.repository.QueryConcreteClassKinds(null), Throws.ArgumentNullException);
+            }
+
+            this.repositoryProvider.Verify(provider => provider.TryResolve(It.IsAny<string>(), out It.Ref<IBaseRepository>.IsAny), Times.Exactly(2));
         }
     }
 }

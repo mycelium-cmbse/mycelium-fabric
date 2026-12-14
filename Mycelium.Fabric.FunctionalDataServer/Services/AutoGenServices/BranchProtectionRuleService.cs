@@ -78,17 +78,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose owner references are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectOwnerIds(IBranchProtectionRule thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectOwnerIds(IBranchProtectionRule thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectOwnerIds(thing, idsByType);
+            base.CollectOwnerIds(thing, idsByClassKind);
 
             if (thing.OwningProject != Guid.Empty)
             {
-                idsByType.AddId(typeof(IFunctionalProject), thing.OwningProject);
+                idsByClassKind.AddId("FunctionalProject", thing.OwningProject);
             }
         }
 
@@ -98,17 +98,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="thing">
         /// The object whose references are collected.
         /// </param>
-        /// <param name="idsByType">
-        /// The identifiers collected so far, grouped by DTO type, to which each identifier is added under the DTO type of its property;
-        /// empty identifiers and absent references are skipped.
+        /// <param name="idsByClassKind">
+        /// The identifiers collected so far, grouped by class kind, to which each identifier is added under the modeled name of the type of its
+        /// property; empty identifiers and absent references are skipped.
         /// </param>
-        protected override void CollectReferencedIds(IBranchProtectionRule thing, Dictionary<Type, HashSet<Guid>> idsByType)
+        protected override void CollectReferencedIds(IBranchProtectionRule thing, Dictionary<string, HashSet<Guid>> idsByClassKind)
         {
-            base.CollectReferencedIds(thing, idsByType);
+            base.CollectReferencedIds(thing, idsByClassKind);
 
             foreach (var id in (thing.DefaultReviewers ?? []).Where(id => id != Guid.Empty))
             {
-                idsByType.AddId(typeof(IUser), id);
+                idsByClassKind.AddId("User", id);
             }
         }
     }

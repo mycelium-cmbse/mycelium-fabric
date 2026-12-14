@@ -90,5 +90,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <exception cref="NpgsqlException">The database rejects or fails a query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         Task<IReadOnlyList<IThing>> ReadByTypeAsync(IDataStoreTransaction transaction, string classKind, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query: those of the concrete subclasses of an
+        /// abstract class, or the class kind itself.
+        /// </summary>
+        /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
+        /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
+        IReadOnlyCollection<string> QueryConcreteClassKinds(string classKind);
     }
 }

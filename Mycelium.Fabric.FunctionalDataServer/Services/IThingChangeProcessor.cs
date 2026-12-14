@@ -62,13 +62,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         Task<ErrorOr<IReadOnlyList<IThing>>> UpdateAsync(string classKind, IReadOnlyList<IThing> things, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Deletes the objects that have the specified identifiers, whatever their classes, in one read-write transaction; the database removes the
-        /// objects they contain.
+        /// Deletes the objects of the class of the service whose operation was called that have the specified identifiers, in one read-write
+        /// transaction, each through that service; the database removes the objects they contain, of whatever class.
         /// </summary>
-        /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
+        /// <param name="classKind">
+        /// The class kind of the service whose operation was called, to which the delete is limited, as logged and named in error descriptions.
+        /// </param>
         /// <param name="ids">The identifiers of the objects to delete.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of the deletion, in which case nothing is deleted.</returns>
+        /// <returns>
+        /// <see cref="Deleted"/>; a not-found error naming every identifier that names no stored object of <paramref name="classKind"/>, in which case
+        /// nothing is deleted; or the errors of the deletion, in which case nothing is deleted.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="ids"/> is null.</exception>
         Task<ErrorOr<Deleted>> DeleteAsync(string classKind, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
     }
