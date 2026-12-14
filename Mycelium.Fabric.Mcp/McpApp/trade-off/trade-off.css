@@ -67,7 +67,10 @@
 
 .tr-option { display: flex; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .tr-option:hover { background: var(--muted-bg); }
-.tr-option.on { background: var(--primary-50); }
+/* The chosen option has a check mark, which forced-colors mode keeps; the tint only adds to it. */
+.tr-option[aria-pressed="true"] { background: var(--primary-50); }
+.tr-option > .ic { margin-left: auto; color: var(--primary); }
+.tr-option:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .tr-rank { flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--primary); color: #fff; font: 600 11px/22px var(--mono); text-align: center; }
 .tr-rank.n2 { background: var(--rank2); }
 .tr-rank.n3 { background: var(--rank3); }

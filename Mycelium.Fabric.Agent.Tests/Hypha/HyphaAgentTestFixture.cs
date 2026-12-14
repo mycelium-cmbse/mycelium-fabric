@@ -41,6 +41,8 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
 
         private static readonly string LongText = string.Concat(Enumerable.Repeat("A long answer about the satellite. ", 20));
 
+        private static readonly string[] AppToolNames = ["apply_changes", "check_requirements", "solve_trade_off", "propose_requirements"];
+
         [Test]
         public void VerifyConstructor()
         {
@@ -132,6 +134,10 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(resultPart?.Contents, Does.Contain(apps[0]));
                 Assert.That(string.Concat(withApps.Select(update => update.Text)), Is.Empty);
                 Assert.That(callsAfterTheView, Is.EqualTo(7));
+                Assert.That(UserTexts(calls[4]), Is.EqualTo(["Check the requirements."]));
+                Assert.That(UserTexts(calls[6]), Is.EqualTo([$"{HyphaInstructions.ForApps(AppToolNames)}\n\nCheck the requirements."]));
+                Assert.That(UserTexts(calls[7])[^1], Does.StartWith(HyphaInstructions.ForApps(AppToolNames)).And.EndWith("Which ones?"));
+                Assert.That(new[] { calls[4], calls[6], calls[7] }.Select(Instructions), Has.All.EqualTo(HyphaInstructions.System));
                 Assert.That(calls[7].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Select(result => result.CallId), Is.EqualTo(["call-3"]));
                 Assert.That(calls[7].Messages.SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
                 Assert.That(agent.GetHistory("user-4:project-1").SelectMany(message => message.Contents).OfType<McpAppContent>(), Is.Empty);
@@ -152,6 +158,27 @@ namespace Mycelium.Fabric.Agent.Tests.Hypha
                 Assert.That(failed.SelectMany(update => update.Contents).OfType<McpAppContent>(), Is.Empty);
                 Assert.That(string.Concat(failed.Select(update => update.Text)), Is.EqualTo("The check failed."));
                 Assert.That(failedResult.Result?.ToString(), Does.Contain("\"isError\":true").And.Contain("The offset must be 0 or greater."));
+            }
+
+            // A view ends the answer before the call of a tool that does not exist, which runs no tool: Hypha gives it the result
+            // that the agent framework would give, so that the LLM reads a result for each call of the history.
+            FunctionCallContent[] round = [new("call-5", "check_requirements", new Dictionary<string, object>()), new("call-6", "made_up_tool")];
+            var roundCalls = application.ChatClient.SetupAnswers(
+                [new ChatResponseUpdate(ChatRole.Assistant, [.. round]) { MessageId = Guid.CreateVersion7().ToString() }],
+                ChatClientMockExtensions.Text("You are welcome."));
+
+            var madeUp = await agent.RunAsync("user-6:project-1", new ChatMessage(ChatRole.User, "Check the requirements."), null, appCapability, CancellationToken.None).ToListAsync();
+            await agent.RunAsync("user-6:project-1", new ChatMessage(ChatRole.User, "Thanks."), null, appCapability, CancellationToken.None).ToListAsync();
+            var madeUpResult = madeUp.SelectMany(update => update.Contents).OfType<FunctionResultContent>().SingleOrDefault(result => result.CallId == "call-6");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(madeUp.SelectMany(update => update.Contents).OfType<McpAppContent>().Select(app => app.CallId), Is.EqualTo(["call-5"]));
+                Assert.That(madeUpResult?.Result, Is.EqualTo("Error: Requested function \"made_up_tool\" not found."));
+                Assert.That(string.Concat(madeUp.Select(update => update.Text)), Is.Empty);
+                Assert.That(roundCalls, Has.Count.EqualTo(2));
+                Assert.That(roundCalls[1].Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Select(result => result.CallId), Is.EqualTo(["call-5", "call-6"]));
+                Assert.That(agent.GetHistory("user-6:project-1").SelectMany(message => message.Contents).OfType<FunctionResultContent>().Select(result => result.CallId), Is.EqualTo(["call-5", "call-6"]));
             }
         }
 

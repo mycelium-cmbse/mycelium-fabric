@@ -23,9 +23,11 @@ namespace Mycelium.Fabric.Agent.Hypha
 
     /// <summary>
     /// A tool of Fabric in an answer for a client that shows the MCP Apps. There, the view of a tool is the answer: the user reads
-    /// the result in the view, and the LLM does not call more tools or write about it. The answer ends after the last call of the
-    /// round of calls in which a tool with an app gave its result, so that each call of that round keeps its result, as the API
-    /// of the LLM demands: ending at the call of the tool with an app would leave the next calls of the round without a result.
+    /// the result in the view, and the LLM does not call more tools or write about it. The answer ends after the last call that
+    /// runs a tool of the answer in the round of calls in which a tool with an app gave its result, so that each call of that
+    /// round keeps its result, as the API of the LLM demands: ending at the call of the tool with an app would leave the next
+    /// calls of the round without a result. A call of a tool that does not exist runs no tool: the agent framework gives it its
+    /// result, but not after the end of the answer, and <see cref="HyphaAgent"/> then gives it.
     /// A batch that Fabric refuses does not end the answer: the user has nothing to decide, and the LLM corrects the batch.
     /// </summary>
     public sealed class AppAnswerTool : DelegatingAIFunction
@@ -64,13 +66,15 @@ namespace Mycelium.Fabric.Agent.Hypha
             ArgumentNullException.ThrowIfNull(tools);
             ArgumentNullException.ThrowIfNull(appResourceUris);
 
-            var answer = new AnswerState();
+            var answerTools = tools.ToList();
+            var answer = new AnswerState(answerTools.OfType<AIFunction>().Select(function => function.Name));
 
-            return [.. tools.Select(tool => tool is AIFunction function ? new AppAnswerTool(function, appResourceUris.ContainsKey(function.Name), answer) : tool)];
+            return [.. answerTools.Select(tool => tool is AIFunction function ? new AppAnswerTool(function, appResourceUris.ContainsKey(function.Name), answer) : tool)];
         }
 
         /// <summary>
-        /// Calls the tool, then ends the answer when this call is the last of a round in which a view got its result.
+        /// Calls the tool, then ends the answer when no other tool of the answer runs after this call in a round in which a view
+        /// got its result.
         /// </summary>
         /// <param name="arguments">The arguments of the call, given by the LLM.</param>
         /// <param name="cancellationToken">Cancels the call.</param>
@@ -84,10 +88,10 @@ namespace Mycelium.Fabric.Agent.Hypha
             {
                 var result = await base.InvokeCoreAsync(arguments, cancellationToken);
 
-                // The McpAppTool of a tool with an app keeps the whole result for the view; a failed call has no view, and the LLM
-                // reads its error and goes on. So does a batch that Fabric refuses: its view shows the problems, which the LLM corrects.
-                if (this.HasApp && context is not null && result is AIContent { RawRepresentation: CallToolResult { IsError: not true } toolResult }
-                    && !toolResult.IsRefusedBatch())
+                // The McpAppTool of a tool with an app keeps the whole result for the view; a failed call gives its result in JSON,
+                // with no view, and the LLM reads its error and goes on. So does a batch that Fabric refuses: its view shows the
+                // problems, which the LLM corrects.
+                if (this.HasApp && context is not null && result is AIContent { RawRepresentation: CallToolResult toolResult } && !toolResult.IsRefusedBatch())
                 {
                     this.Answer.RoundWithView = context.Iteration;
                 }
@@ -96,7 +100,7 @@ namespace Mycelium.Fabric.Agent.Hypha
             }
             finally
             {
-                if (context is not null && this.Answer.RoundWithView == context.Iteration && context.FunctionCallIndex == context.FunctionCount - 1)
+                if (context is not null && this.Answer.RoundWithView == context.Iteration && !this.Answer.HasToolCallAfter(context))
                 {
                     context.Terminate = true;
                 }
@@ -106,12 +110,33 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <summary>
         /// What the tools of an answer share.
         /// </summary>
-        private sealed class AnswerState
+        /// <param name="toolNames">The names of the tools of the answer, those that run through an <see cref="AppAnswerTool"/>.</param>
+        private sealed class AnswerState(IEnumerable<string> toolNames)
         {
             /// <summary>
             /// Gets or sets the round of calls in which a view got its result, or <c>null</c> while none has.
             /// </summary>
             public int? RoundWithView { get; set; }
+
+            /// <summary>
+            /// Gets the names of the tools of the answer.
+            /// </summary>
+            private HashSet<string> ToolNames { get; } = [.. toolNames];
+
+            /// <summary>
+            /// Tells whether a call of a tool of the answer comes after a call in its round. The other calls run no tool, such as
+            /// the calls of a tool that does not exist, to which the agent framework gives their result itself.
+            /// </summary>
+            /// <param name="context">The context of the call.</param>
+            /// <returns><c>true</c> when a later call of the round runs a tool of the answer.</returns>
+            public bool HasToolCallAfter(FunctionInvocationContext context)
+            {
+                // The calls of the round are the last calls of the messages, which get their results once the round is over.
+                var calls = context.Messages.SelectMany(message => message.Contents).OfType<FunctionCallContent>().ToList();
+                var place = calls.FindLastIndex(call => call.CallId == context.CallContent.CallId);
+
+                return calls.Skip(place + 1).Any(call => this.ToolNames.Contains(call.Name));
+            }
         }
     }
 }

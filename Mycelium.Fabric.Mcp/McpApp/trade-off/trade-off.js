@@ -102,17 +102,18 @@ function el(tag, className, text) {
 // The drawings of the icons, inside a 24 × 24 box.
 const ICONS = {
     grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
-    excluded: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>'
+    excluded: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
+    chosen: '<path d="M20 6 9 17l-5-5"/>'
 };
 
 /**
- * Creates an icon.
+ * Creates an icon, hidden from screen readers: the text or the state of its element says the same.
  * @param {string} name The name of the icon in ICONS.
  * @param {number} size The width and height of the icon, in pixels.
  * @returns {SVGElement} The icon.
  */
 function icon(name, size) {
-    const image = svg("svg", { class: "ic", width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const image = svg("svg", { class: "ic", "aria-hidden": "true", width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round" });
     image.innerHTML = ICONS[name];
     return image;
 }
@@ -286,8 +287,9 @@ function drawHeader(study) {
 }
 
 /**
- * Draws the best options, numbered from 1, the selected one highlighted, and whether today meets everything (its totals in
- * the tooltip). An option shows the totals that it changes, unless the table at the centre already shows them.
+ * Draws the best options, numbered from 1, and whether today meets everything (its totals in the tooltip). Each option is a
+ * toggle button: the selected one is pressed and carries a check mark, so that its state does not rest on a colour. An
+ * option shows the totals that it changes, unless the table at the centre already shows them.
  * @param {object} study The study.
  * @param {string} kind The kind of chart at the centre: bars, points or table.
  */
@@ -301,13 +303,18 @@ function drawOptions(study, kind) {
 
     study.best.forEach((option, index) => {
         const number = index + 1;
-        const card = el("div", number === state.selected ? "tr-option on" : "tr-option");
+        const chosen = number === state.selected;
+        const card = el("div", "tr-option");
         card.dataset.option = number;
+        card.role = "button";
+        card.tabIndex = 0;
+        card.setAttribute("aria-pressed", String(chosen));
         const body = el("div");
         body.append(el("div", "tr-name", describe(option.choices)));
         if (kind !== "table") body.append(drawTotals(changedTotals(option.totals), option.totals.length));
         body.append(drawChecks(option.constraints, option.requirements ?? []));
         card.append(el("span", "tr-rank n" + option.rank, number), body);
+        if (chosen) card.append(icon("chosen", 16));
         target.append(card);
     });
     if (study.best.length === 0) target.append(el("div", "tr-empty", "The rules leave no combination."));
@@ -1320,6 +1327,18 @@ function onOptionClick(event) {
 }
 
 /**
+ * Selects the best option that has the focus with the Enter or Space key, as a button does, and keeps the focus on it.
+ * @param {KeyboardEvent} event The keydown event.
+ */
+function onOptionKey(event) {
+    const card = event.target.closest(".tr-option[data-option]");
+    if (!card || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    select(Number(card.dataset.option));
+    $("options").querySelector(`[data-option="${card.dataset.option}"]`).focus();
+}
+
+/**
  * Draws the selected option with the button that sends it to the assistant; hidden when there is no best option.
  * @param {object} study The study.
  */
@@ -1430,6 +1449,7 @@ $("objectives").addEventListener("pointerup", onObjectiveDrop);
 $("objectives").addEventListener("pointercancel", onObjectiveDrop);
 $("objectives").addEventListener("keydown", onObjectiveKey);
 $("options").addEventListener("click", onOptionClick);
+$("options").addEventListener("keydown", onOptionKey);
 $("chart").addEventListener("click", onOptionClick);
 listenToHost(onFirstStudy, onHostContext);
 const resizing = new ResizeObserver(onResize);
