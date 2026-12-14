@@ -192,7 +192,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
         {
             IReadOnlyList<ModelChange> changes = [new ModelChange { Payload = new ElementPayload { Type = "PartUsage", Name = "starTracker" } }];
             var createdElement = new CreatedElement(Guid.NewGuid(), "EOSat1::starTracker", "PartUsage");
-            this.modelProvider.Setup(provider => provider.PreviewChanges(changes)).Returns(new ModelPreview([]) { CreatedElements = [createdElement] });
+            this.modelProvider.Setup(provider => provider.PreviewChanges(changes)).Returns(new ModelPreview([]) { CreatedElements = [createdElement], ModelVersion = 7 });
             this.appHostDetector.Setup(detector => detector.ShowsApps(It.IsAny<ClientCapabilities>())).Returns(true);
 
             var toolResult = this.CreateTools().ApplyChanges(changes);
@@ -209,6 +209,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
                 Assert.That(toolResult.Content.OfType<TextContentBlock>().Single().Text, Does.Not.Contain(token));
                 Assert.That(review.Preview.BudgetImpacts, Is.Empty);
                 Assert.That(this.pendingBatchStore.HasPendingBatch, Is.True);
+                Assert.That(this.pendingBatchStore.PendingBatch.ModelVersion, Is.EqualTo(7));
                 this.modelProvider.Verify(provider => provider.ApplyChanges(It.IsAny<IReadOnlyList<ModelChange>>()), Times.Never);
             }
         }
@@ -265,7 +266,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
         public void ApplyChanges_WithABatchWaiting_RefusesTheBatchInAHostWithoutApps()
         {
             IReadOnlyList<ModelChange> changes = [new ModelChange { Payload = new ElementPayload { Type = "PartUsage", Name = "lens" } }];
-            this.pendingBatchStore.TryAdd(changes);
+            this.pendingBatchStore.TryAdd(changes, 0);
 
             var toolResult = this.CreateTools().ApplyChanges(changes);
 
@@ -308,14 +309,14 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
 
             var tools = this.CreateTools();
 
-            var rejectedBatch = this.pendingBatchStore.TryAdd(changes);
+            var rejectedBatch = this.pendingBatchStore.TryAdd(changes, 0);
             var wrongToken = new string('0', 32);
             Assert.That(() => tools.DecideBatch(rejectedBatch.Id, wrongToken, true), Throws.TypeOf<McpException>());
             Assert.That(() => tools.DecideBatch(Guid.NewGuid(), rejectedBatch.Token, true), Throws.TypeOf<McpException>());
             var hasPendingBatchAfterWrongCalls = this.pendingBatchStore.HasPendingBatch;
             var rejection = tools.DecideBatch(rejectedBatch.Id, rejectedBatch.Token, false, "Put it in the AOCS.");
 
-            var appliedBatch = this.pendingBatchStore.TryAdd(changes);
+            var appliedBatch = this.pendingBatchStore.TryAdd(changes, 0);
             var application = tools.DecideBatch(appliedBatch.Id, appliedBatch.Token, true);
 
             using (Assert.EnterMultipleScope())
@@ -338,7 +339,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
             IReadOnlyList<ModelChange> changes = [new ModelChange { Identity = Guid.NewGuid().ToString(), Payload = null }];
             this.modelProvider.Setup(provider => provider.ApplyChanges(changes)).Returns(new ApplyChangesResult([], ["Change 1 (delete): no such element."]));
 
-            var pendingBatch = this.pendingBatchStore.TryAdd(changes);
+            var pendingBatch = this.pendingBatchStore.TryAdd(changes, 0);
             var review = this.CreateTools().DecideBatch(pendingBatch.Id, pendingBatch.Token, true);
 
             using (Assert.EnterMultipleScope())
@@ -346,6 +347,24 @@ namespace Mycelium.Fabric.Mcp.Tests.Tools
                 Assert.That(review.Status, Is.EqualTo(BatchReviewStatus.Refused));
                 Assert.That(review.Result.Problems, Is.EqualTo(["Change 1 (delete): no such element."]));
                 Assert.That(review.Message, Does.Contain("can no longer be applied"));
+            }
+        }
+
+        [Test]
+        public void DecideBatch_OnAModelThatHasChangedSinceThePreview_RefusesTheBatch()
+        {
+            IReadOnlyList<ModelChange> changes = [new ModelChange { Payload = new ElementPayload { Type = "Package", Name = "Spacecraft" } }];
+            this.modelProvider.Setup(provider => provider.ModelVersion).Returns(2);
+
+            var pendingBatch = this.pendingBatchStore.TryAdd(changes, 1);
+            var review = this.CreateTools().DecideBatch(pendingBatch.Id, pendingBatch.Token, true);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(review.Status, Is.EqualTo(BatchReviewStatus.Refused));
+                Assert.That(review.Result.Problems.Single(), Does.Contain("The model has changed since the batch was shown to the user"));
+                Assert.That(this.pendingBatchStore.HasPendingBatch, Is.False);
+                this.modelProvider.Verify(provider => provider.ApplyChanges(It.IsAny<IReadOnlyList<ModelChange>>()), Times.Never);
             }
         }
 

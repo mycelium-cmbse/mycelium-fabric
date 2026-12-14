@@ -33,11 +33,12 @@ namespace Mycelium.Fabric.Mcp.Services
         /// Keeps a batch until the user decides, with a new identifier and a new secret token.
         /// </summary>
         /// <param name="changes">The changes of the batch.</param>
+        /// <param name="modelVersion">The version of the model on which the preview of the batch has been computed.</param>
         /// <returns>The kept <see cref="PendingBatch"/>, or <c>null</c> when another batch is already waiting.</returns>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="changes"/> is <c>null</c>.
         /// </exception>
-        PendingBatch TryAdd(IReadOnlyList<ModelChange> changes);
+        PendingBatch TryAdd(IReadOnlyList<ModelChange> changes, long modelVersion);
 
         /// <summary>
         /// Removes the waiting batch and returns it, when the identifier and the token are its own.

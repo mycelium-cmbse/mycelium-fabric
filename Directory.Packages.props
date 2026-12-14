@@ -31,6 +31,7 @@
         <PackageVersion Include="Mycelium.SDK.Serializer.Json" Version="0.5.0" />
         <PackageVersion Include="SysML2.NET.Dal" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Extensions" Version="0.29.1" />
+        <PackageVersion Include="SysML2.NET.REST" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Serializer.Json" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Serializer.MessagePack" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Serializer.Xmi" Version="0.29.1" />

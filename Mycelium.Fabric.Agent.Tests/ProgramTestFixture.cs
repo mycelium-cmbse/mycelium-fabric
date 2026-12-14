@@ -19,6 +19,7 @@ namespace Mycelium.Fabric.Agent.Tests
     using Microsoft.Extensions.Options;
 
     using ModelContextProtocol.Client;
+    using ModelContextProtocol.Protocol;
     using ModelContextProtocol.Server;
 
     using Mycelium.Fabric.Agent.Extensions;
@@ -71,6 +72,38 @@ namespace Mycelium.Fabric.Agent.Tests
                 Assert.That(registeredTools, Does.Contain("sum_attribute").And.Contain("apply_changes"));
                 Assert.That(tools.Select(tool => tool.Name), Is.EquivalentTo(registeredTools));
                 Assert.That(resources.Select(resource => resource.Uri), Is.EquivalentTo([BatchReviewResource.Uri, TradeOffResource.Uri, ModelHealthResource.Uri, RequirementExtractionResource.Uri]));
+            }
+        }
+
+        [Test]
+        public async Task VerifyMainOnServerProject()
+        {
+            using var factory = new AgentApplicationFactory();
+
+            using (var applicationWithoutProject = factory.WithWebHostBuilder(builder => builder
+                       .UseSetting(ServiceCollectionExtensions.ServerKey, "https://fabric.example.com/")
+                       .UseSetting(ServiceCollectionExtensions.ProjectKey, "satellite")))
+            {
+                // The server is preferred to the model file, and needs a project.
+                Assert.That(() => applicationWithoutProject.Services, Throws.TypeOf<InvalidOperationException>().With.Message.Contains(ServiceCollectionExtensions.ProjectKey));
+            }
+
+            // Nothing listens on the discard port: the server cannot be reached.
+            using var application = factory.WithWebHostBuilder(builder => builder
+                .UseSetting(ServiceCollectionExtensions.ServerKey, "http://127.0.0.1:9/")
+                .UseSetting(ServiceCollectionExtensions.ProjectKey, "0193b8a2-5f4e-7c1d-9a3b-2e6f8d4c1a70"));
+
+            var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = new Uri(application.Server.BaseAddress, Program.McpRoute) }, application.CreateClient(), ownsHttpClient: true);
+            await using var client = await McpClient.CreateAsync(transport);
+
+            var tools = await client.ListToolsAsync();
+            var result = await client.CallToolAsync("get_model_overview");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(tools, Is.Not.Empty);
+                Assert.That(result.IsError, Is.True);
+                Assert.That(((TextContentBlock)result.Content[0]).Text, Does.Contain("The server http://127.0.0.1:9/ cannot be reached"));
             }
         }
     }

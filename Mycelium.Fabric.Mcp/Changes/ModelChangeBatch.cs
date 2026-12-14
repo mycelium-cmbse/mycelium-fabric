@@ -173,6 +173,12 @@ namespace Mycelium.Fabric.Mcp.Changes
         private readonly IStandardLibrary standardLibrary;
 
         /// <summary>
+        /// Whether the model can reference the elements of the standard library: <c>false</c> for the project of a server that
+        /// does not hold the library, where a unit is copied into the model and any other reference to the library is refused.
+        /// </summary>
+        private readonly bool canReferenceLibrary;
+
+        /// <summary>
         /// The stand-ins of the elements of the standard library that the changes reference, indexed by their <c>Id</c>.
         /// </summary>
         private readonly Dictionary<Guid, IElement> libraryStandIns = [];
@@ -191,12 +197,17 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// The <c>Id</c> of the elements created by the previous batches, indexed by their temporary name.
         /// </param>
         /// <param name="standardLibrary">The <see cref="IStandardLibrary"/> whose elements the working copy can reference.</param>
-        public ModelChangeBatch(IEnumerable<IElement> workingCopy, IReadOnlyDictionary<string, Guid> earlierTemporaryNames, IStandardLibrary standardLibrary)
+        /// <param name="canReferenceLibrary">
+        /// Whether the model can reference the elements of the standard library: <c>false</c> for the project of a server that
+        /// does not hold the library.
+        /// </param>
+        public ModelChangeBatch(IEnumerable<IElement> workingCopy, IReadOnlyDictionary<string, Guid> earlierTemporaryNames, IStandardLibrary standardLibrary, bool canReferenceLibrary)
         {
             this.elementsById = workingCopy.ToDictionary(element => element.Id);
             this.originalIds = [.. this.elementsById.Keys];
             this.earlierTemporaryNames = earlierTemporaryNames;
             this.standardLibrary = standardLibrary;
+            this.canReferenceLibrary = canReferenceLibrary;
         }
 
         /// <summary>
@@ -989,8 +1000,9 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// <param name="role">The role of the element in the change, used in the messages.</param>
         /// <returns>The stand-in of the element.</returns>
         /// <exception cref="InvalidChangeException">
-        /// Thrown when the element has no name, since the POCOs of the model only see the named elements of the library, or
-        /// when it is designated as the owner of an element or as the element to update or delete.
+        /// Thrown when the element has no name, since the POCOs of the model only see the named elements of the library, when
+        /// it is designated as the owner of an element or as the element to update or delete, or when the model cannot
+        /// reference the standard library.
         /// </exception>
         private IElement GetLibraryStandIn(PocoElement libraryElement, string reference, string role)
         {
@@ -1007,6 +1019,11 @@ namespace Mycelium.Fabric.Mcp.Changes
             if (role == ElementRole)
             {
                 throw new InvalidChangeException($"The element '{reference}' is {libraryElement.qualifiedName}, an element of the standard library, which is read-only: it cannot be updated or deleted.");
+            }
+
+            if (!this.canReferenceLibrary)
+            {
+                throw new InvalidChangeException($"The {role} '{reference}' is {libraryElement.qualifiedName}, an element of the standard library, which the server of the project does not hold yet: the server would refuse the batch. Use an element of the model instead, or leave the {role} out.");
             }
 
             if (!this.libraryStandIns.TryGetValue(libraryElement.Id, out var standIn))

@@ -59,10 +59,12 @@ namespace Mycelium.Fabric.Mcp.Tests.Changes
     using SysML2.NET.Serializer.Json;
 
     using DtoAnnotation = SysML2.NET.Core.DTO.Root.Annotations.Annotation;
+    using DtoAttributeUsage = SysML2.NET.Core.DTO.Systems.Attributes.AttributeUsage;
     using DtoDependency = SysML2.NET.Core.DTO.Root.Dependencies.Dependency;
     using DtoDocumentation = SysML2.NET.Core.DTO.Root.Annotations.Documentation;
     using DtoElement = SysML2.NET.Core.DTO.Root.Elements.IElement;
     using DtoFeatureTyping = SysML2.NET.Core.DTO.Core.Features.FeatureTyping;
+    using DtoLibraryPackage = SysML2.NET.Core.DTO.Kernel.Packages.LibraryPackage;
     using DtoMetadataUsage = SysML2.NET.Core.DTO.Systems.Metadata.MetadataUsage;
     using DtoOwningMembership = SysML2.NET.Core.DTO.Root.Namespaces.OwningMembership;
     using DtoRequirementUsage = SysML2.NET.Core.DTO.Systems.Requirements.RequirementUsage;
@@ -1694,6 +1696,63 @@ namespace Mycelium.Fabric.Mcp.Tests.Changes
             ], new Dictionary<string, Guid>());
 
             Assert.That(laterResult.IsError, Is.False);
+        }
+
+        [Test]
+        public void Apply_OnAServerWithoutTheStandardLibrary_CopiesTheUnitsAndRefusesTheOtherReferences()
+        {
+            var applier = new ModelChangeApplier(new Serializer(), new DeSerializer(), StandardLibraryHelper.Loaded, false);
+            var dtos = ReadSatelliteDtos();
+
+            var result = applier.Apply(dtos,
+            [
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "heat", Value = 5, Unit = "W" } },
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "peakHeat", Value = 8, Unit = "W" } },
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "lensMass", Value = 2, Unit = "kg" } }
+            ], new Dictionary<string, Guid>());
+
+            // The model after the batch, in which a second batch finds the units already copied.
+            var model = dtos.ToDictionary(element => element.Id);
+            result.Value.Change.ForEach(dataVersion => model[dataVersion.Identity.Id] = (DtoElement)dataVersion.Payload);
+
+            var secondResult = applier.Apply([.. model.Values],
+            [
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "standbyHeat", Value = 1, Unit = "W" } },
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "voltage", Value = 28, Unit = "V" } }
+            ], new Dictionary<string, Guid>());
+
+            var refusal = applier.Apply(dtos,
+            [
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "nominalMass", Definition = "ISQ::MassValue" } },
+                new ModelChange { Payload = new ElementPayload { Type = "Dependency", Clients = [CameraId.ToString()], Suppliers = [PayloadSubsystemId.ToString()], IsRefinement = true } },
+                new ModelChange { Payload = new ElementPayload { Type = "AttributeUsage", Owner = CameraId.ToString(), Name = "power", Value = 1, Unit = "hp" } }
+            ], new Dictionary<string, Guid>());
+
+            var firstElements = result.Value.Change.Select(dataVersion => (DtoElement)dataVersion.Payload).ToList();
+            var secondElements = secondResult.Value.Change.Select(dataVersion => (DtoElement)dataVersion.Payload).ToList();
+            var unitPackage = firstElements.OfType<DtoLibraryPackage>().Single();
+            var copiedUnits = firstElements.OfType<DtoAttributeUsage>().Where(attribute => attribute.DeclaredShortName != null).ToDictionary(unit => unit.DeclaredShortName, unit => unit.Id);
+            var unitMemberships = firstElements.Concat(secondElements).Where(element => element.GetType() == typeof(DtoMembership)).Cast<DtoMembership>().ToList();
+            var problems = refusal.Errors.Select(error => error.Description).ToList();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unitPackage.DeclaredName, Is.EqualTo("SI"));
+                Assert.That(copiedUnits.Keys, Is.EquivalentTo(["W", "kg"]));
+                Assert.That(firstElements.Where(element => element.GetType() == typeof(DtoMembership)).Select(membership => ((DtoMembership)membership).MemberElement), Is.EqualTo(new[] { copiedUnits["W"], copiedUnits["W"], copiedUnits["kg"] }));
+
+                // The second batch reuses the package and the unit W, and copies V.
+                Assert.That(secondElements.OfType<DtoLibraryPackage>().Select(package => package.Id), Is.EqualTo(new[] { unitPackage.Id }));
+                Assert.That(secondElements.OfType<DtoAttributeUsage>().Where(attribute => attribute.DeclaredShortName != null).Select(unit => unit.DeclaredShortName), Is.EqualTo(new[] { "V" }));
+                Assert.That(unitMemberships.Select(membership => membership.MemberElement), Is.All.Matches<Guid?>(unitId => model.ContainsKey(unitId.Value) || secondElements.Any(element => element.Id == unitId)));
+                Assert.That(unitMemberships[3].MemberElement, Is.EqualTo(copiedUnits["W"]));
+
+                Assert.That(refusal.IsError, Is.True);
+                Assert.That(problems, Has.Count.EqualTo(3));
+                Assert.That(problems[0], Does.Contain("is ISQBase::MassValue, an element of the standard library, which the server of the project does not hold yet"));
+                Assert.That(problems[1], Does.Contain("the server of the project does not hold the standard library yet: create the Dependency without isRefinement"));
+                Assert.That(problems[2], Does.Contain("The unit 'hp' is defined by the standard library, which the server of the project does not hold yet"));
+            }
         }
 
         [Test]
