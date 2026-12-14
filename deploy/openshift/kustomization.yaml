@@ -9,14 +9,13 @@ labels:
 
 resources:
   - concurrent-server.yaml
+  - imagestream.yaml
   - concurrent-server-postgres.yaml
   - nginx.yaml
   - route.yaml
   - network-policies.yaml
 
 images:
-  - name: ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server
-    newTag: latest
   - name: docker.io/library/postgres
     newTag: "18.6"
   - name: docker.io/nginxinc/nginx-unprivileged

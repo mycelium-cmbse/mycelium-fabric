@@ -4,6 +4,8 @@ metadata:
   name: concurrent-server
   labels:
     app.kubernetes.io/name: concurrent-server
+  annotations:
+    image.openshift.io/triggers: '[{"from": {"kind": "ImageStreamTag", "name": "concurrent-server:latest"}, "fieldPath": "spec.template.spec.containers[?(@.name==\"concurrent-server\")].image"}]'
 spec:
   replicas: 1
   revisionHistoryLimit: 3
@@ -25,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: concurrent-server
-          image: ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server
+          image: ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server:latest
           imagePullPolicy: Always
           ports:
             - name: http

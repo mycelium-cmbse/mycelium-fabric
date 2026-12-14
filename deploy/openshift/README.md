@@ -19,6 +19,7 @@ The API is **anonymous**: anyone who can reach `PUBLIC_HOST` can read and change
 | `route.yaml` | The public entry point (TLS passthrough, HTTP redirected to HTTPS) |
 | `network-policies.yaml` | Router → nginx → each component → its database, nothing else |
 | `concurrent-server.yaml` | Concurrent Server Deployment and Service |
+| `imagestream.yaml` | The Concurrent Server release the cluster follows, re-checked on GHCR every 15 minutes |
 | `concurrent-server-postgres.yaml` | Its PostgreSQL StatefulSet, 10 Gi volume claim, and Service |
 
 The Secrets are created by hand and never committed; see [Secrets](#secrets).
@@ -123,7 +124,7 @@ The `functional-data-server` component releases the same way, to `ghcr.io/myceli
 
 3. **Find the pod network.** Run `oc get network.config.openshift.io cluster -o jsonpath='{.status.clusterNetwork[*].cidr}'`. If you are not allowed to, ask the administrators for the *cluster network CIDR*; the OpenShift default is `10.128.0.0/14`.
 
-4. **Edit `kustomization.yaml`.** Set `PUBLIC_HOST` to the host name (no scheme, no port), `POD_NETWORK_CIDR` to the value from step 3, and, to pin a release instead of following `latest`, `newTag` of the server image.
+4. **Edit `kustomization.yaml`.** Set `PUBLIC_HOST` to the host name (no scheme, no port), and `POD_NETWORK_CIDR` to the value from step 3.
 
 5. **Create the Secrets** `concurrent-server-postgres` and `fabric-tls`, and `ghcr-pull` if the package is private, as described in [Secrets](#secrets).
 
@@ -203,15 +204,16 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
 
 ## Adding a component behind nginx
 
-1. Add its manifests (Deployment, Service, and its own database if it has one) to `resources` in `kustomization.yaml`, and its image to `images`.
+1. Add its manifests (Deployment, Service, and its own database if it has one) to `resources` in `kustomization.yaml`, an ImageStream for its image to `imagestream.yaml`, and the `image.openshift.io/triggers` annotation to its Deployment, as for the Concurrent Server.
 2. In `nginx.conf`, add an `upstream` for its Service and a `location` for its path prefix, with the same `proxy_set_header` lines as the Concurrent Server's. The prefix must not collide with a Systems Modeling API path. If nginx strips the prefix (`proxy_pass http://<upstream>/;`), the component sees root-relative paths and must be told its public base path to build absolute links.
 3. In `network-policies.yaml`, allow the component's port from `fabric-nginx`, and its database's port only from the component.
 4. Apply: the changed ConfigMap rolls nginx automatically.
 
 ## Day-to-day operations
 
-- **Upgrade the server.** With `newTag: latest`, publishing a stable release moves the tag but does not touch the cluster: run `oc rollout restart deployment/concurrent-server` to pull it. With a pinned tag, change `newTag`, then `oc apply -k deploy/openshift`. A new release migrates the schema at start-up.
-- **Roll back.** A schema migration is not undone by rolling back the image, so restore a backup taken before the upgrade if the previous release cannot read the migrated schema. Otherwise pin `newTag` to the previous release and apply.
+- **Upgrade the server.** Automatic: the ImageStream re-checks `ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server:latest` every 15 minutes (the cluster's import interval), and the Deployment's trigger rolls out each new image it finds. Only stable releases move `latest`. To upgrade at once, run `oc import-image concurrent-server:latest`. `oc get istag concurrent-server:latest` shows the image currently followed. A new release migrates the schema at start-up as soon as it is published, so back up the database before publishing a release that changes the schema.
+- **Pin or roll back.** Set `from.name` in `imagestream.yaml` to a release tag, for example `ghcr.io/mycelium-cmbse/mycelium-fabric-concurrent-server:0.1.0`, then `oc apply -k deploy/openshift`; the trigger rolls the server to it and automatic upgrades stop until `from.name` is back on `latest`. `oc rollout undo` does not work here, because the trigger restores the ImageStream's image. A schema migration is not undone by rolling back the image, so restore a backup taken before the upgrade if the previous release cannot read the migrated schema.
+- **Apply restarts the server.** The trigger replaces the Deployment's `:latest` image with the exact image digest; every `oc apply -k` puts `:latest` back, so the server restarts, and the trigger may restart it once more.
 - **Back up the database.**
   ```bash
   oc exec statefulset/concurrent-server-postgres -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > concurrent-server-$(date +%F).dump
@@ -238,7 +240,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
 
 | Symptom | Cause |
 |---|---|
-| Server pod `ImagePullBackOff` | The tag in `newTag` does not exist on GHCR, or the package is not public |
+| Server pod `ImagePullBackOff`, or `oc describe is concurrent-server` shows an import error | The tag in `imagestream.yaml` does not exist on GHCR, or the package is not public |
 | nginx or PostgreSQL pod `ImagePullBackOff` | Docker Hub unreachable or rate-limited: use a mirror (`images[].newName`) |
 | No PostgreSQL pod at all, `oc describe statefulset concurrent-server-postgres` shows `exceeded quota` | The containers' limits exceed the project quota: lower `resources.limits` or ask for a larger quota |
 | PostgreSQL pod `Pending` | The volume claim is not bound: no default StorageClass, or quota exhausted (`oc describe pvc data-concurrent-server-postgres-0`) |
