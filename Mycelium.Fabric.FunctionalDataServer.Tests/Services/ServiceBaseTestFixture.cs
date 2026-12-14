@@ -36,6 +36,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
     {
         private const string ClassKind = "FunctionalProject";
 
+        private static readonly string[] CollectedOwnerClassKinds = ["Organization"];
+
         private readonly Guid organizationId = Guid.NewGuid();
         private Mock<IDao<IFunctionalProject>> dao;
         private Mock<IValidator<IFunctionalProject>> validator;
@@ -105,7 +107,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             {
                 Assert.That(thingService.ClassKind, Is.EqualTo(ClassKind));
                 Assert.That(thingService.RequiresOwner, Is.True);
-                Assert.That(idsByClassKind.Keys, Is.EquivalentTo(new[] { "Organization" }));
+                Assert.That(idsByClassKind.Keys, Is.EquivalentTo(CollectedOwnerClassKinds));
                 Assert.That(idsByClassKind["Organization"], Is.EquivalentTo(new[] { this.organizationId }));
                 Assert.That(parts, Has.Count.EqualTo(1));
                 Assert.That(parts[0], Is.TypeOf<FunctionalProjectPolicy>());

@@ -24,6 +24,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
     {
         private static readonly string[] MessageClassKinds = ["Comment", "Reply"];
 
+        private static readonly string[] UserConcreteClassKinds = ["User"];
+
         private Mock<IDaoProvider> daoProvider;
         private Mock<IRepositoryProvider> repositoryProvider;
         private Mock<ITypeRepository<IThing>> thingTypeRepository;
@@ -135,7 +137,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(this.repository.QueryConcreteClassKinds("Message"), Is.EquivalentTo(MessageClassKinds));
-                Assert.That(this.repository.QueryConcreteClassKinds("User"), Is.EqualTo(new[] { "User" }));
+                Assert.That(this.repository.QueryConcreteClassKinds("User"), Is.EqualTo(UserConcreteClassKinds));
                 Assert.That(() => this.repository.QueryConcreteClassKinds(null), Throws.ArgumentNullException);
             }
 
