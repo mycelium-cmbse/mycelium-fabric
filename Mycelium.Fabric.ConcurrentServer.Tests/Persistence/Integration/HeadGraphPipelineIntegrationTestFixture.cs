@@ -30,6 +30,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Effects;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using Npgsql;
@@ -356,6 +357,51 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Assert.That(elements[this.usage.Id].OwnedRelationship, Is.Empty);
                 Assert.That(elements[this.root.Id].OwnedRelationship, Is.EquivalentTo([this.referrerMembership.Id, newMembership.Id]));
                 Assert.That(await this.HeadDriftAsync(commit.Value.Id), Is.Zero);
+            }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_ListingDataOfAnotherOwner_MovesItUnlessTheChangeDisagrees()
+        {
+            var listing = this.RootOwning(this.definitionMembership.Id, this.referrerMembership.Id, this.usageMembership.Id);
+
+            var disagreeing = new OwningMembership
+            {
+                Id = this.usageMembership.Id, ElementId = this.usageMembership.ElementId, OwningRelatedElement = this.definition.Id, OwnedRelatedElement = [this.usage.Id]
+            };
+
+            var rejected = await this.CommitAsync(null, Version(listing), Version(disagreeing));
+            var unmoved = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(rejected.Errors.Select(error => error.Code), Is.EqualTo([OwnershipCoherenceEffect.DisagreementCode]));
+                Assert.That(unmoved.Value.Id, Is.EqualTo(this.modelCommit.Id));
+            }
+
+            var moved = await this.CommitAsync(null, Version(listing));
+
+            Assert.That(moved.IsError, Is.False, () => moved.FirstError.Description);
+
+            var updated = await this.ChangeAsync(moved.Value.Id, ChangeType.UPDATED);
+            var elements = await this.ElementsAsync(moved.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(updated.Select(version => version.Identity.Id), Is.EquivalentTo([this.root.Id, this.usageMembership.Id, this.definition.Id]));
+                Assert.That(elements[this.root.Id].OwnedRelationship, Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, this.usageMembership.Id]));
+                Assert.That(((OwningMembership)elements[this.usageMembership.Id]).OwningRelatedElement, Is.EqualTo(this.root.Id));
+                Assert.That(((OwningMembership)elements[this.usageMembership.Id]).OwnedRelatedElement, Is.EqualTo([this.usage.Id]));
+                Assert.That(elements[this.definition.Id].OwnedRelationship, Is.Empty);
+                Assert.That(await this.HeadDriftAsync(moved.Value.Id), Is.Zero);
+            }
+
+            var definitionDeleted = await this.CommitAsync(null, Deletion(this.definition.Id));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(definitionDeleted.IsError, Is.False, () => definitionDeleted.FirstError.Description);
+                Assert.That(await this.ElementIdsAsync(definitionDeleted.Value.Id), Does.Contain(this.usageMembership.Id).And.Contain(this.usage.Id));
             }
         }
 

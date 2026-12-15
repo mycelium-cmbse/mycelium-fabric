@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
     using ErrorOr;
 
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Moq;
 
@@ -272,7 +273,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             var versioning = new ProjectDataVersioningService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 branchRepository.Object, new Mock<ITagRepository>().Object, commitRepository.Object, dataVersionRepository.Object,
                 commitGraphRepository.Object, this.dataRepository.Object, headRepository.Object, referenceCatalog.Object,
-                changeExpander.Object, changeValidator.Object, versioningLogger.Object);
+                changeExpander.Object, changeValidator.Object, Options.Create(new ProjectDataVersioningOptions()), versioningLogger.Object);
 
             var usageService = new ProjectUsageService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 commitRepository.Object, this.dataRepository.Object, versioning, this.projectUsageRepository.Object, this.logger.Object);

@@ -19,6 +19,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using ErrorOr;
 
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
@@ -61,16 +62,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private const string HeadBuiltTemplate = "Built the head graph of branch {BranchId} of project {ProjectId} from commit {CommitId} with {DataCount} data";
 
         /// <summary>
-        /// The number of rounds after which restoring what a change depends on is a defect rather than a long dependency chain.
-        /// </summary>
-        private const int MaxSettleRounds = 20;
-
-        /// <summary>
-        /// The number of data written to the head graph in one statement when it is built from the state at a commit.
-        /// </summary>
-        private const int HeadBuildBatchSize = 5000;
-
-        /// <summary>
         /// Initializes a new instance of the <see cref="ProjectDataVersioningService"/> class.
         /// </summary>
         /// <param name="databaseHandler">The <see cref="IDatabaseHandler"/> that manages the transaction of the request.</param>
@@ -86,14 +77,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="referenceCatalog">The <see cref="IReferenceCatalog"/> that describes a payload for the head graph.</param>
         /// <param name="changeExpander">The <see cref="IChangeExpander"/> that adds the effects of a change to it before it is validated.</param>
         /// <param name="changeValidator">The <see cref="IChangeValidator"/> that validates a change before it is committed.</param>
+        /// <param name="options">The <see cref="ProjectDataVersioningOptions"/>.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectDataVersioningService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
             ITagRepository tagRepository, ICommitRepository commitRepository, IDataVersionRepository dataVersionRepository,
             ICommitGraphRepository commitGraphRepository, IDataRepository dataRepository, IHeadRepository headRepository, IReferenceCatalog referenceCatalog,
-            IChangeExpander changeExpander, IChangeValidator changeValidator, ILogger<ProjectDataVersioningService> logger)
+            IChangeExpander changeExpander, IChangeValidator changeValidator, IOptions<ProjectDataVersioningOptions> options, ILogger<ProjectDataVersioningService> logger)
             : base(databaseHandler, projectScope, projectRepository, logger)
         {
+            this.Options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
             this.ChangeExpander = changeExpander ?? throw new ArgumentNullException(nameof(changeExpander));
             this.ChangeValidator = changeValidator ?? throw new ArgumentNullException(nameof(changeValidator));
             this.BranchRepository = branchRepository ?? throw new ArgumentNullException(nameof(branchRepository));
@@ -151,6 +144,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Gets the <see cref="IHeadRepository"/> of the head graph of each branch.
         /// </summary>
         private IHeadRepository HeadRepository { get; }
+
+        /// <summary>
+        /// Gets the <see cref="ProjectDataVersioningOptions"/>.
+        /// </summary>
+        private ProjectDataVersioningOptions Options { get; }
 
         /// <summary>
         /// Gets the <see cref="IReferenceCatalog"/> that describes a payload for the head graph.
@@ -884,19 +882,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="phase">The <see cref="EffectPhase"/> of the effect.</param>
         /// <param name="effect">The version the effect returns.</param>
         /// <param name="identityId">The identifier of the data the version names, <see cref="Guid.Empty"/> when it names none.</param>
-        /// <param name="changedIds">The identifiers of the data identities the change already versions.</param>
+        /// <param name="changed">The versions the change already holds, by data identity.</param>
         /// <param name="previousState">The state at the previous commits, by data identity.</param>
         /// <returns>The breach, or <c>null</c> when the version keeps to the contract.</returns>
-        private static string EffectBreach(EffectPhase phase, DataVersion effect, Guid identityId, HashSet<Guid> changedIds, IPreviousState previousState)
+        private static string EffectBreach(EffectPhase phase, DataVersion effect, Guid identityId, Dictionary<Guid, DataVersion> changed, IPreviousState previousState)
         {
             return (phase, effect.Payload) switch
             {
                 _ when identityId == Guid.Empty => "names no data",
-                _ when changedIds.Contains(identityId) => "versions data the change already versions",
+                (EffectPhase.Deletion, _) when changed.ContainsKey(identityId) => "versions data the change already versions",
                 (EffectPhase.Deletion, not null) => "creates or updates data",
                 (EffectPhase.Deletion, null) when !previousState.Contains(identityId) => "deletes data the previous commits do not hold",
-                (EffectPhase.Update, null) => "deletes data",
-                (EffectPhase.Update, _) when effect.Identity is { } identity && identity.Id != Guid.Empty && identity.Id != identityId =>
+                (not EffectPhase.Deletion, null) => "deletes data",
+                (not EffectPhase.Deletion, _) when changed.TryGetValue(identityId, out var version) && version.Payload == null => "updates data the change deletes",
+                (not EffectPhase.Deletion, _) when effect.Identity is { } identity && identity.Id != Guid.Empty && identity.Id != identityId =>
                     "names an identity that is not the identifier of its payload",
                 _ => null
             };
@@ -940,28 +939,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Gives the composite owner of data and the list of the owner that holds it.
-        /// </summary>
-        /// <param name="data">The payload, or <c>null</c> for a deletion.</param>
-        /// <returns>
-        /// The owner with <c>true</c> when the data is listed in its <c>ownedRelatedElement</c>, with <c>false</c> when in its <c>ownedRelationship</c>,
-        /// or <c>null</c> when the data has no owner.
-        /// </returns>
-        private static (Guid OwnerId, bool OwnsRelatedElement)? OwnerOf(IData data) => data switch
-        {
-            IRelationship { OwningRelatedElement: { } owningRelatedElement } => (owningRelatedElement, false),
-            IElement { OwningRelationship: { } owningRelationship } => (owningRelationship, true),
-            _ => null
-        };
-
-        /// <summary>
-        /// Gives the list of the data an owner owns that holds an owned data.
+        /// Gets the list of the data an owner owns that holds an owned data.
         /// </summary>
         /// <param name="owner">The payload of the owner.</param>
-        /// <param name="ownsRelatedElement">Whether the owned data names the owner as its <c>owningRelationship</c>, rather than as its <c>owningRelatedElement</c>.</param>
-        /// <returns>The <c>ownedRelatedElement</c> or the <c>ownedRelationship</c> of the owner, or <c>null</c> when the owner has none.</returns>
-        private static List<Guid> OwnedData(IData owner, bool ownsRelatedElement) =>
-            ownsRelatedElement ? (owner as IRelationship)?.OwnedRelatedElement : (owner as IElement)?.OwnedRelationship;
+        /// <param name="ownership">The <see cref="Ownership"/> that lists the owned data.</param>
+        /// <param name="owned">The list of the owner in that ownership, or <c>null</c> when the owner cannot own in it.</param>
+        /// <returns><c>true</c> when the owner can own in the ownership.</returns>
+        private static bool TryGetOwnedData(IData owner, Ownership ownership, out List<Guid> owned)
+        {
+            owned = owner is IElement element ? ownership.GetOwned(element) : null;
+            return owned != null;
+        }
+
+        /// <summary>
+        /// Gives the owner data names in one of its ownerships.
+        /// </summary>
+        /// <param name="data">The payload, or <c>null</c> for a deletion.</param>
+        /// <param name="ownership">The <see cref="Ownership"/>.</param>
+        /// <returns>The identifier of the owner, or <c>null</c> when the data names none in that ownership.</returns>
+        private static Guid? OwnerIn(IData data, Ownership ownership) => data is IElement element ? ownership.GetOwner(element) : null;
 
         /// <summary>
         /// Reads one page of the records of a project.
@@ -1109,21 +1105,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="versions">The versions of the change so far.</param>
         /// <param name="previousState">The <see cref="IPreviousState"/> of the change, which has read the identities of the effects.</param>
         /// <returns>The versions, a deletion that several effects return being kept once.</returns>
-        /// <exception cref="InvalidOperationException">A version breaks the contract of the phase, or update effects version the same data twice.</exception>
+        /// <exception cref="InvalidOperationException">A version breaks the contract of the phase, or creating or updating effects version the same data twice.</exception>
         /// <remarks>
         /// A breach is a defect of an effect, not of the request, so it is not reported as a validation error of the change.
         /// </remarks>
         private static List<DataVersion> VerifyEffects(EffectPhase phase, IReadOnlyList<DataVersion> effects, IReadOnlyList<DataVersion> versions,
             IPreviousState previousState)
         {
-            var changedIds = versions.Select(version => version.Identity.Id).ToHashSet();
+            var changed = versions.ToDictionary(version => version.Identity.Id);
             var effectIds = new HashSet<Guid>();
             List<DataVersion> verified = [];
 
             foreach (var effect in effects)
             {
                 var identityId = effect.Payload?.Id ?? effect.Identity?.Id ?? Guid.Empty;
-                var breach = EffectBreach(phase, effect, identityId, changedIds, previousState);
+                var breach = EffectBreach(phase, effect, identityId, changed, previousState);
 
                 if (breach != null)
                 {
@@ -1237,9 +1233,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
         /// <param name="pending">The <see cref="PendingChange"/>.</param>
-        /// <param name="versions">The resolved versions.</param>
+        /// <param name="versions">The resolved versions, new to the change or already in it with a rewritten payload.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The versions added to the change, or the errors that prevented applying them.</returns>
+        /// <returns>The versions applied or added to the change, or the errors that prevented applying them.</returns>
         /// <remarks>
         /// Writes precede deletions, so that data the change moves out of a deleted owner survives it. A deletion of data the head graph no longer holds is
         /// left out of the change, since an earlier deletion of the change took it and its cascade records it (§7.1.2: a change only versions what it changes).
@@ -1278,7 +1274,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
             }
 
-            pending.Add(applied);
+            pending.Add([.. applied.Where(version => !pending.ByIdentity.ContainsKey(version.Identity.Id))]);
 
             if (deletedCount > 0)
             {
@@ -1383,7 +1379,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 .. state.Value.Where(version => version.Payload != null).Select(version => WithinState(this.ReferenceCatalog.Describe(version.Payload, version.Id), heldIds))
             ];
 
-            foreach (var batch in elements.Chunk(HeadBuildBatchSize))
+            foreach (var batch in elements.Chunk(this.Options.HeadBuildBatchSize))
             {
                 var put = await this.HeadRepository.PutAsync(transaction, branchId, projectId, batch, cancellationToken);
 
@@ -1628,6 +1624,50 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Computes one round of the effects of a phase, updates in place the versions of the change they rewrite and resolves the versions they add.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="change">The versions of the change so far.</param>
+        /// <param name="unseen">The versions of the change whose effects are computed.</param>
+        /// <param name="phase">The <see cref="EffectPhase"/> whose effects are computed.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The resolved versions the effects add and the versions of the change they updated, or the errors of the effects.</returns>
+        /// <exception cref="InvalidOperationException">An effect breaks the contract of <paramref name="phase"/>.</exception>
+        private async Task<ErrorOr<(List<DataVersion> Added, List<DataVersion> Updated)>> ComputeEffectsAsync(IDataStoreTransaction transaction,
+            PendingChange pending, IReadOnlyList<DataVersion> change, IReadOnlyList<DataVersion> unseen, EffectPhase phase, CancellationToken cancellationToken)
+        {
+            var context = new ChangeContext(transaction, change, pending.PreviousState, this.DataRepository);
+            var effects = await this.ChangeExpander.ComputeEffectsAsync(context, unseen, phase, cancellationToken);
+
+            if (effects.IsError)
+            {
+                return effects.Errors;
+            }
+
+            var effectsRead = await pending.PreviousState.ReadAsync([.. effects.Value.Select(effect => effect.Payload?.Id ?? effect.Identity?.Id ?? Guid.Empty)],
+                cancellationToken);
+
+            if (effectsRead.IsError)
+            {
+                return effectsRead.Errors;
+            }
+
+            var changed = change.ToDictionary(version => version.Identity.Id);
+            var verified = VerifyEffects(phase, effects.Value, change, pending.PreviousState).ToLookup(effect => changed.ContainsKey(effect.Payload?.Id ?? Guid.Empty));
+
+            foreach (var payload in verified[true].Select(effect => effect.Payload))
+            {
+                changed[payload.Id].Payload = payload;
+            }
+
+            List<DataVersion> updated = [.. verified[true].Select(effect => changed[effect.Payload.Id])];
+            var added = ResolveChange(pending, [.. verified[false]]);
+
+            return added.IsError ? added.Errors : (added.Value, updated);
+        }
+
+        /// <summary>
         /// Gives the result of a merge that left conflicts, after logging them.
         /// </summary>
         /// <param name="commitCount">The number of commits merged.</param>
@@ -1717,11 +1757,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="change">The change.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>Success, or the errors that prevented resolving the change.</returns>
-        /// <exception cref="InvalidOperationException">An effect breaks the contract of its <see cref="EffectPhase"/>.</exception>
+        /// <exception cref="InvalidOperationException">An effect breaks the contract of its <see cref="EffectPhase"/>, or a phase does not settle.</exception>
         /// <remarks>
-        /// Each <see cref="EffectPhase"/> computes the effects of every version of the change, then of the versions it adds, until it adds none,
-        /// before the next phase starts; since only the deletion phase deletes, and it only deletes, every deletion is known before an update
-        /// effect runs. An effect cannot version data the change already versions, so the change only grows.
+        /// The <see cref="EffectPhase.Request"/> effects see the request as the client sent it, once, and their versions are applied with it. Each later
+        /// <see cref="EffectPhase"/> computes the effects of every version of the change, then of the versions it adds, until it adds none, before the next
+        /// phase starts; since only the deletion phase deletes, and it only deletes, every deletion is known before a write effect runs. Outside the
+        /// deletion phase an effect may rewrite data the change versions, which then counts as unseen again, so a phase is bounded in rounds.
         /// </remarks>
         private async Task<ErrorOr<Success>> ExpandChangeAsync(IDataStoreTransaction transaction, PendingChange pending, IReadOnlyList<DataVersion> change,
             CancellationToken cancellationToken)
@@ -1742,44 +1783,41 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return known.Errors;
             }
 
-            var applied = await this.ApplyAsync(transaction, pending, requested.Value, cancellationToken);
+            var entailed = await this.ComputeEffectsAsync(transaction, pending, requested.Value, requested.Value, EffectPhase.Request, cancellationToken);
+
+            if (entailed.IsError)
+            {
+                return entailed.Errors;
+            }
+
+            var applied = await this.ApplyAsync(transaction, pending, [.. requested.Value, .. entailed.Value.Added], cancellationToken);
 
             if (applied.IsError)
             {
                 return applied.Errors;
             }
 
-            foreach (var phase in Enum.GetValues<EffectPhase>())
+            foreach (var phase in Enum.GetValues<EffectPhase>().Where(phase => phase != EffectPhase.Request))
             {
                 List<DataVersion> unseen = [.. pending.Versions];
+                var round = 0;
 
                 while (unseen.Count > 0)
                 {
-                    var context = new ChangeContext(transaction, pending.Versions, pending.PreviousState, this.DataRepository);
-                    var effects = await this.ChangeExpander.ComputeEffectsAsync(context, unseen, phase, cancellationToken);
-
-                    if (effects.IsError)
+                    if (round++ == this.Options.MaxEffectRounds)
                     {
-                        return effects.Errors;
+                        throw new InvalidOperationException(
+                            $"The {phase} effects of the change on branch {pending.BranchId} did not settle in {this.Options.MaxEffectRounds} rounds.");
                     }
 
-                    var effectsRead = await pending.PreviousState.ReadAsync([.. effects.Value.Select(effect => effect.Payload?.Id ?? effect.Identity?.Id ?? Guid.Empty)],
-                        cancellationToken);
-
-                    if (effectsRead.IsError)
-                    {
-                        return effectsRead.Errors;
-                    }
-
-                    var verified = VerifyEffects(phase, effects.Value, pending.Versions, pending.PreviousState);
-                    var resolved = ResolveChange(pending, verified);
+                    var resolved = await this.ComputeEffectsAsync(transaction, pending, pending.Versions, unseen, phase, cancellationToken);
 
                     if (resolved.IsError)
                     {
                         return resolved.Errors;
                     }
 
-                    var added = await this.ApplyAsync(transaction, pending, resolved.Value, cancellationToken);
+                    var added = await this.ApplyAsync(transaction, pending, [.. resolved.Value.Added, .. resolved.Value.Updated], cancellationToken);
 
                     if (added.IsError)
                     {
@@ -2165,7 +2203,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The versions of the owners the change did not version yet, or the errors of the reads.</returns>
         /// <remarks>
-        /// A list is never written as the client sent it, so that a stale list neither brings back data deleted since nor drops data created since.
+        /// A list is never written as the client sent it, so that a stale list neither brings back data deleted since nor drops data created since; data
+        /// a requested owner lists under another owner arrives here as a move, made by <see cref="Effects.OwnershipCoherenceEffect"/>.
         /// </remarks>
         private static async Task<ErrorOr<List<DataVersion>>> ReconcileOwnershipAsync(PendingChange pending, CancellationToken cancellationToken)
         {
@@ -2177,20 +2216,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             }
 
             var moves = pending.Versions
-                .Select(version => (Id: version.Identity.Id, Before: OwnerOf(pending.PreviousState.Find(version.Identity.Id)?.Payload),
-                    After: OwnerOf(version.Payload)))
-                .Where(move => !move.Before.Equals(move.After))
+                .SelectMany(version => Ownership.All.Select(ownership => (Id: version.Identity.Id, Ownership: ownership,
+                    Before: OwnerIn(pending.PreviousState.Find(version.Identity.Id)?.Payload, ownership), After: OwnerIn(version.Payload, ownership))))
+                .Where(move => move.Before != move.After)
                 .ToList();
 
-            var departures = moves.Where(move => move.Before.HasValue).ToLookup(move => move.Before.Value, move => move.Id);
-            var arrivals = moves.Where(move => move.After.HasValue).ToLookup(move => move.After.Value, move => move.Id);
+            var departures = moves.Where(move => move.Before.HasValue).ToLookup(move => (OwnerId: move.Before.Value, move.Ownership), move => move.Id);
+            var arrivals = moves.Where(move => move.After.HasValue).ToLookup(move => (OwnerId: move.After.Value, move.Ownership), move => move.Id);
 
-            List<(Guid OwnerId, bool OwnsRelatedElement)> owners =
+            List<(Guid OwnerId, Ownership Ownership)> owners =
             [
                 .. departures.Select(group => group.Key)
                     .Concat(arrivals.Select(group => group.Key))
-                    .Concat(pending.Versions.Where(version => version.Payload is IElement).Select(version => (OwnerId: version.Identity.Id, OwnsRelatedElement: false)))
-                    .Concat(pending.Versions.Where(version => version.Payload is IRelationship).Select(version => (OwnerId: version.Identity.Id, OwnsRelatedElement: true)))
+                    .Concat(pending.Versions.Select(version => (Id: version.Identity.Id, Element: version.Payload as IElement))
+                        .Where(owner => owner.Element != null)
+                        .SelectMany(owner => Ownership.All.Where(ownership => ownership.GetOwned(owner.Element) != null).Select(ownership => (OwnerId: owner.Id, ownership))))
                     .Distinct()
                     .Where(owner => !pending.DeletedIds.Contains(owner.OwnerId))
             ];
@@ -2204,22 +2244,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             List<DataVersion> added = [];
 
-            foreach (var (ownerId, ownsRelatedElement) in owners)
+            foreach (var (ownerId, ownership) in owners)
             {
                 var changed = pending.ByIdentity.GetValueOrDefault(ownerId);
                 var previous = pending.PreviousState.Find(ownerId);
                 var payload = changed == null ? previous?.Payload : changed.Payload;
 
-                if (OwnedData(payload, ownsRelatedElement) is not { } owned)
+                if (!TryGetOwnedData(payload, ownership, out var owned))
                 {
                     continue;
                 }
 
-                var key = (ownerId, ownsRelatedElement);
+                var key = (ownerId, ownership);
                 var departed = departures[key].ToHashSet();
                 var requested = changed?.Payload != null && pending.RequestedIds.Contains(ownerId);
 
-                var reconciled = ReconcileOwnedData(OwnedData(previous?.Payload, ownsRelatedElement) ?? [], requested ? owned : null, [.. arrivals[key]],
+                var reconciled = ReconcileOwnedData(TryGetOwnedData(previous?.Payload, ownership, out var headList) ? headList : [], requested ? owned : null, [.. arrivals[key]],
                     ownedId => !pending.DeletedIds.Contains(ownedId) && !departed.Contains(ownedId));
 
                 if (owned.SequenceEqual(reconciled))
@@ -2228,7 +2268,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
 
                 var rewritten = (IData)((IElement)payload).Clone();
-                var rewrittenList = OwnedData(rewritten, ownsRelatedElement);
+                var rewrittenList = ownership.GetOwned((IElement)rewritten);
                 rewrittenList.Clear();
                 rewrittenList.AddRange(reconciled);
 
@@ -2332,9 +2372,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             while (dependentIds.Count > 0)
             {
-                if (round++ == MaxSettleRounds)
+                if (round++ == this.Options.MaxSettleRounds)
                 {
-                    throw new InvalidOperationException($"Restoring what the change on branch {pending.BranchId} depends on did not settle in {MaxSettleRounds} rounds.");
+                    throw new InvalidOperationException(
+                        $"Restoring what the change on branch {pending.BranchId} depends on did not settle in {this.Options.MaxSettleRounds} rounds.");
                 }
 
                 var unsettled = await this.HeadRepository.ReadUnsettledAsync(transaction, pending.BranchId, dependentIds, cancellationToken);

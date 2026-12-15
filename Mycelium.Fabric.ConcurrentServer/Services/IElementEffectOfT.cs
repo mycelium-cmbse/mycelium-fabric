@@ -41,7 +41,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <param name="element">The element, as it stands before the change when the change deletes it.</param>
         /// <param name="changeType">The <see cref="ChangeType"/> of the element in the change.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The versions to add to the change, none for data the change already versions, or the errors the effect found.</returns>
+        /// <returns>
+        /// The versions to add to the change, or outside <see cref="EffectPhase.Deletion"/> to replace the payload of data it already versions, only when that
+        /// changes the payload; or the errors the effect found.
+        /// </returns>
         Task<ErrorOr<IReadOnlyList<DataVersion>>> ComputeAsync(IChangeContext context, TElement element, ChangeType changeType, CancellationToken cancellationToken);
     }
 }

@@ -48,7 +48,13 @@ never have their changes rejected.
 5. **Update wins**: data a stale change depends on is restored from its last live version. A deletion of data
    already deleted is a no-op that stays out of the commit (§7.1.2).
 6. Owner lists are reconciled, never applied as sent: the client's order is kept, and children added
-   concurrently are kept.
+   concurrently are kept. Each ownership (`ownedRelationship`/`owningRelatedElement`,
+   `ownedRelatedElement`/`owningRelationship`) is reconciled on its own. Before the change is applied,
+   `OwnershipCoherenceEffect` (`EffectPhase.Request`) moves under a requested owner the data its list names, and rejects
+   with `change.ownership.disagreement` a request whose owners and owned data, both versioned, do not name each other.
+   The server cannot tell a move from a list the client has not refreshed, so an out-of-date owner list moves back data
+   moved elsewhere since, as an out-of-date version of the owned data does (update wins). Absence from a list still
+   removes nothing.
 7. Effects and validation run. The versions are written, the head points at them, and the branch head moves.
    When nothing is left to record, no commit is written and the current head is returned.
 

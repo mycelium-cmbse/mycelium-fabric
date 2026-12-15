@@ -15,6 +15,7 @@
         <PackageReleaseNotes>
             [Add] Support of nearly all API routes defined by the Systems Modelling API
         </PackageReleaseNotes>
+        <Nullable>disable</Nullable>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <GenerateSBOM>true</GenerateSBOM>
