@@ -16,7 +16,7 @@ The API is **anonymous**: anyone who can reach `PUBLIC_HOST` can read and change
 |---|---|
 | `kustomization.yaml` | The values you edit: namespace, image tags, public host name, pod network CIDR |
 | `nginx.yaml`, `nginx.conf` | The shared nginx: Deployment, Service and configuration (one `upstream` and `location` per component, plus the two landing page locations) |
-| `landing/` | The landing page nginx serves at `/`: one HTML page, its stylesheet, the Inter font with its licence, the icon and the Starion logo |
+| `landing/` | The landing page nginx serves at `/`: one HTML page, its stylesheet, the Inter font with its licence, the icon and the Starion logo; `SOURCE.md` records where the font comes from and is not served |
 | `route.yaml` | The public entry point (TLS passthrough, HTTP redirected to HTTPS) |
 | `network-policies.yaml` | Router → nginx → each component → its database, nothing else |
 | `concurrent-server.yaml` | Concurrent Server Deployment and Service |
