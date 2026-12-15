@@ -1,2 +1,5 @@
 mycelium fabric
 Copyright 2026 Starion Group S.A.
+
+deploy/openshift/landing/Inter-normal.woff2: Inter font, Copyright (c) 2016 The Inter Project Authors, licensed under the SIL Open Font License 1.1 (deploy/openshift/landing/OFL.txt).
+deploy/openshift/landing/starion-logo.svg: Starion logo, a trademark of Starion Group S.A., not covered by the Apache-2.0 licence.

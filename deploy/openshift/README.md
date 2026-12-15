@@ -6,7 +6,7 @@ client ──HTTPS──▶ OpenShift router ──TLS passthrough──▶ fabr
                   (Route "fabric")                      (terminates TLS)            └──▶ further Fabric components, each on its own path
 ```
 
-One nginx, one Route and one certificate serve every Fabric component under `PUBLIC_HOST`; nginx routes each request to a component by its path. Only the Concurrent Server is deployed for now, at the root, since the Systems Modeling API defines its endpoints there (`/projects/…`).
+One nginx, one Route and one certificate serve every Fabric component under `PUBLIC_HOST`; nginx routes each request to a component by its path. Only the Concurrent Server is deployed for now, at the root, since the Systems Modeling API defines its endpoints there (`/projects/…`). nginx answers the bare `/` itself with a static landing page, and serves its files under `/landing/`.
 
 The OpenShift router does not decrypt anything: it forwards the encrypted stream to nginx, which holds the certificate and proxies plain HTTP to the components. Each component is reachable only from nginx and its database only from the component (NetworkPolicy). The Concurrent Server trusts `X-Forwarded-*` headers only from the pod network (`ReverseProxy__KnownNetwork`), which is what makes the pagination `Link` headers advertise `https://<PUBLIC_HOST>`.
 
@@ -15,7 +15,8 @@ The API is **anonymous**: anyone who can reach `PUBLIC_HOST` can read and change
 | File | Content |
 |---|---|
 | `kustomization.yaml` | The values you edit: namespace, image tags, public host name, pod network CIDR |
-| `nginx.yaml`, `nginx.conf` | The shared nginx: Deployment, Service and configuration (one `upstream` and `location` per component) |
+| `nginx.yaml`, `nginx.conf` | The shared nginx: Deployment, Service and configuration (one `upstream` and `location` per component, plus the two landing page locations) |
+| `landing/` | The landing page nginx serves at `/`: one HTML page, its stylesheet, the Inter font with its licence, the icon and the Starion logo |
 | `route.yaml` | The public entry point (TLS passthrough, HTTP redirected to HTTPS) |
 | `network-policies.yaml` | Router → nginx → each component → its database, nothing else |
 | `concurrent-server.yaml` | Concurrent Server Deployment and Service |
@@ -151,6 +152,12 @@ The `functional-data-server` component releases the same way, to `ghcr.io/myceli
    ```
    The first must print `Healthy`; the second must redirect to `https://`. The log line must show `https://<PUBLIC_HOST>/healthz?through=nginx` (the probes' own requests show `http://`, since they bypass nginx): the server sees the request as HTTPS only when it trusts nginx's forwarded headers, and it builds the pagination `Link` URLs from that.
 
+   The landing page comes from nginx itself, without the server:
+   ```bash
+   curl -s https://<PUBLIC_HOST>/ | grep "<title>"
+   ```
+   It must print `<title>Mycelium Fabric</title>`. Its version numbers are placeholders until the server exposes them.
+
 ## Let's Encrypt certificate with certbot
 
 Let's Encrypt validates the host name by fetching `http://<PUBLIC_HOST>/.well-known/acme-challenge/<token>` from the internet; the Route redirects it to HTTPS and nginx answers it from `/tmp/acme` in its own pod. Certificates last 90 days and Let's Encrypt sends no expiry reminders: renew every 60 days by repeating steps 2–4.
@@ -205,7 +212,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
 ## Adding a component behind nginx
 
 1. Add its manifests (Deployment, Service, and its own database if it has one) to `resources` in `kustomization.yaml`, an ImageStream for its image to `imagestream.yaml`, and the `image.openshift.io/triggers` annotation to its Deployment, as for the Concurrent Server.
-2. In `nginx.conf`, add an `upstream` for its Service and a `location` for its path prefix, with the same `proxy_set_header` lines as the Concurrent Server's. The prefix must not collide with a Systems Modeling API path. If nginx strips the prefix (`proxy_pass http://<upstream>/;`), the component sees root-relative paths and must be told its public base path to build absolute links.
+2. In `nginx.conf`, add an `upstream` for its Service and a `location` for its path prefix, with the same `proxy_set_header` lines as the Concurrent Server's. The prefix must not collide with a Systems Modeling API path, nor with `/landing/`, which holds the landing page files. If nginx strips the prefix (`proxy_pass http://<upstream>/;`), the component sees root-relative paths and must be told its public base path to build absolute links.
 3. In `network-policies.yaml`, allow the component's port from `fabric-nginx`, and its database's port only from the component.
 4. Apply: the changed ConfigMap rolls nginx automatically.
 
@@ -231,7 +238,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
   oc create secret tls fabric-tls --cert=fullchain.pem --key=privkey.pem --dry-run=client -o yaml | oc apply -f -
   oc rollout restart deployment/fabric-nginx
   ```
-- **Change nginx configuration.** Edit `nginx.conf` and apply; the generated ConfigMap name changes, which rolls nginx automatically.
+- **Change nginx configuration or the landing page.** Edit `nginx.conf` or a file in `landing/` and apply; the generated ConfigMap name changes, which rolls nginx automatically.
 - **Logs.** `oc logs deployment/concurrent-server`, `oc logs statefulset/concurrent-server-postgres` and `oc logs deployment/fabric-nginx` (add `-f` to follow).
 - **Status.** `oc get pods,svc,route,pvc`; `oc describe pod <name>` shows probe failures and scheduling events.
 - **Remove everything.** `oc delete -k deploy/openshift`, then `oc delete secret fabric-tls concurrent-server-postgres` (and `ghcr-pull` if you created it). The volume claim survives the StatefulSet: `oc delete pvc data-concurrent-server-postgres-0` deletes the data for good.
@@ -253,6 +260,7 @@ Each step is given for bash (Linux, macOS) and Windows PowerShell; run them from
 | `Request finished` log lines or `Link` header URLs show `http://` | `POD_NETWORK_CIDR` does not contain nginx's pod IP (`oc get pod -o wide`) |
 | Client gets `413 Request Entity Too Large` | The commit is larger than `client_max_body_size` in `nginx.conf` |
 | Route `Application is not available` | nginx not ready, or `PUBLIC_HOST` DNS points elsewhere |
+| `/` returns `404`, or the landing page has no style | A file of `landing/` is missing from the `fabric-landing` generator in `kustomization.yaml`, or the `landing` volume is missing from `nginx.yaml` |
 
 ## Limits of this setup
 
