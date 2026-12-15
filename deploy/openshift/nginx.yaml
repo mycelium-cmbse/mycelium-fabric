@@ -52,6 +52,9 @@ spec:
               mountPath: /etc/nginx/nginx.conf
               subPath: nginx.conf
               readOnly: true
+            - name: landing
+              mountPath: /usr/share/nginx/landing
+              readOnly: true
             - name: tls
               mountPath: /etc/nginx/tls
               readOnly: true
@@ -61,6 +64,9 @@ spec:
         - name: config
           configMap:
             name: fabric-nginx
+        - name: landing
+          configMap:
+            name: fabric-landing
         - name: tls
           secret:
             secretName: fabric-tls

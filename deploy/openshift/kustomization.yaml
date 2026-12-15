@@ -29,6 +29,14 @@ configMapGenerator:
   - name: fabric-nginx
     files:
       - nginx.conf
+  - name: fabric-landing
+    files:
+      - landing/index.html
+      - landing/landing.css
+      - landing/favicon.svg
+      - landing/starion-logo.svg
+      - landing/Inter-normal.woff2
+      - landing/OFL.txt
 
 replacements:
   - source:
