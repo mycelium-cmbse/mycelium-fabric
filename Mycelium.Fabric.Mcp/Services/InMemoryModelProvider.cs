@@ -250,14 +250,14 @@ namespace Mycelium.Fabric.Mcp.Services
                 knownHeadCommitId = this.headCommitId;
             }
 
-            var headCommitId = await this.serverProject.GetHeadCommitIdAsync(cancellationToken);
+            var serverHeadCommitId = await this.serverProject.GetHeadCommitIdAsync(cancellationToken);
 
-            if (knownModelVersion > 0 && headCommitId == knownHeadCommitId)
+            if (knownModelVersion > 0 && serverHeadCommitId == knownHeadCommitId)
             {
                 return;
             }
 
-            IReadOnlyList<DtoElement> dtos = headCommitId == Guid.Empty ? [] : await this.serverProject.GetElementsAsync(headCommitId, cancellationToken);
+            IReadOnlyList<DtoElement> dtos = serverHeadCommitId == Guid.Empty ? [] : await this.serverProject.GetElementsAsync(serverHeadCommitId, cancellationToken);
 
             lock (this.modelLock)
             {
@@ -268,7 +268,7 @@ namespace Mycelium.Fabric.Mcp.Services
                 }
 
                 this.SetModel([.. dtos]);
-                this.headCommitId = headCommitId;
+                this.headCommitId = serverHeadCommitId;
             }
         }
 

@@ -144,6 +144,11 @@ namespace Mycelium.Fabric.Mcp.Tests.Changes
         /// </summary>
         private static readonly Guid OnBoardComputerId = Guid.Parse("3d4c9630-97ec-0a3a-296a-742885df1bc0");
 
+        /// <summary>
+        /// The short names of the units that the second batch on a server project copies.
+        /// </summary>
+        private static readonly string[] SecondBatchCopiedUnits = ["V"];
+
         private ModelChangeApplier applier;
 
         [SetUp]
@@ -1743,7 +1748,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Changes
 
                 // The second batch reuses the package and the unit W, and copies V.
                 Assert.That(secondElements.OfType<DtoLibraryPackage>().Select(package => package.Id), Is.EqualTo(new[] { unitPackage.Id }));
-                Assert.That(secondElements.OfType<DtoAttributeUsage>().Where(attribute => attribute.DeclaredShortName != null).Select(unit => unit.DeclaredShortName), Is.EqualTo(new[] { "V" }));
+                Assert.That(secondElements.OfType<DtoAttributeUsage>().Where(attribute => attribute.DeclaredShortName != null).Select(unit => unit.DeclaredShortName), Is.EqualTo(SecondBatchCopiedUnits));
                 Assert.That(unitMemberships.Select(membership => membership.MemberElement), Is.All.Matches<Guid?>(unitId => model.ContainsKey(unitId.Value) || secondElements.Any(element => element.Id == unitId)));
                 Assert.That(unitMemberships[3].MemberElement, Is.EqualTo(copiedUnits["W"]));
 
