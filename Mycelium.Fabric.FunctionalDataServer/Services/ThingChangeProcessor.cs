@@ -218,16 +218,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Checks that every new object whose class requires an owner references one. Ownership is stored on the part's side, so being listed as a
-        /// part by another object of the request does not exempt a new object.
+        /// Checks that every object of the request whose class requires an owner references one, on create and on update. Ownership is stored on
+        /// the part's side, so being listed as a part by another object of the request does not exempt an object.
         /// </summary>
-        /// <param name="entries">The containment entries of the new objects of the request, in request order.</param>
-        /// <returns>One <c>thing.owner.missing</c> error per new object that requires an owner and references none, in request order.</returns>
+        /// <param name="entries">The containment entries of the objects of the request, in request order.</param>
+        /// <returns>One <c>thing.owner.missing</c> error per object of the request that requires an owner and references none, in request order.</returns>
         private static IEnumerable<Error> CheckRequiredOwners(IEnumerable<ContainmentEntry> entries)
         {
             return entries.Where(entry => entry.OwnerIds.Count == 0 && entry.Service.RequiresOwner)
                 .Select(entry => Error.Validation("thing.owner.missing",
-                    $"The new {entry.Service.ClassKind} {entry.Thing.Id} requires an owner and references none"));
+                    $"The {entry.Service.ClassKind} {entry.Thing.Id} requires an owner and references none"));
         }
 
         /// <summary>
@@ -360,7 +360,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 }
             }
 
-            var containmentErrors = await this.CheckContainmentAsync(things, true, transaction, cancellationToken);
+            var containmentErrors = await this.CheckContainmentAsync(things, transaction, cancellationToken);
 
             if (containmentErrors.Count > 0)
             {
@@ -425,7 +425,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 }
             }
 
-            var containmentErrors = await this.CheckContainmentAsync(things, false, transaction, cancellationToken);
+            var containmentErrors = await this.CheckContainmentAsync(things, transaction, cancellationToken);
 
             if (containmentErrors.Count > 0)
             {
@@ -510,31 +510,24 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
         /// <summary>
         /// Checks the containment of the objects of a request: every owner and part they name exists in the request, as an object of the declared
-        /// class or of one of its subclasses, or in the data store; a new object that requires an owner references one; and a part an object of
-        /// the request lists, of the request or only stored, references that object as its owner, when it references an owner.
+        /// class or of one of its subclasses, or in the data store; an object of the request that requires an owner references one; and a part an
+        /// object of the request lists, of the request or only stored, references that object as its owner, when it references an owner.
         /// </summary>
-        /// <param name="things">The objects of the request.</param>
-        /// <param name="isCreate"><see langword="true"/> when the objects are new, so that the owner requirement applies.</param>
+        /// <param name="things">The objects of the request, created or updated.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// One error per new object without its required owner, then per part of the request whose owner reference names another object than the
-        /// object that lists it, then, for each declared class kind read from the data store, per unknown identifier and per stored part whose
-        /// owner reference names another object than the object that lists it; an empty list when containment holds.
+        /// One error per object of the request without its required owner, then per part of the request whose owner reference names another object
+        /// than the object that lists it, then, for each declared class kind read from the data store, per unknown identifier and per stored part
+        /// whose owner reference names another object than the object that lists it; an empty list when containment holds.
         /// </returns>
-        private async Task<List<Error>> CheckContainmentAsync(IReadOnlyList<IThing> things, bool isCreate, IDataStoreTransaction transaction,
-            CancellationToken cancellationToken)
+        private async Task<List<Error>> CheckContainmentAsync(IReadOnlyList<IThing> things, IDataStoreTransaction transaction, CancellationToken cancellationToken)
         {
             var idsByClassKind = CreateIdsByClassKind();
             List<ContainmentEntry> entries = [.. things.Select(thing => this.CollectContainment(thing, idsByClassKind))];
             var entriesById = entries.ToLookup(entry => entry.Thing.Id);
             Dictionary<string, IReadOnlyCollection<string>> concreteClassKindsByDeclaredClassKind = new(StringComparer.Ordinal);
-            List<Error> errors = [];
-
-            if (isCreate)
-            {
-                errors.AddRange(CheckRequiredOwners(entries));
-            }
+            List<Error> errors = [.. CheckRequiredOwners(entries)];
 
             errors.AddRange(this.CheckOwnerReferences(entries, entriesById, concreteClassKindsByDeclaredClassKind));
 
@@ -768,7 +761,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
         /// <summary>
         /// Opens the transaction of an operation, runs its work, and commits on success or rolls back on any error. An error that the commit
-        /// returns is the result of the operation.
+        /// returns is the result of the operation. After an exception the transaction is rolled back with <see cref="CancellationToken.None"/>, so
+        /// that the cancellation that stopped the operation does not stop its rollback; when that rollback throws, its failure is logged at
+        /// <see cref="LogLevel.Error"/>, and the original exception is still logged, unless it is an <see cref="OperationCanceledException"/>, and
+        /// rethrown, never replaced.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
         /// <param name="classKind">The class kind of the service whose operation was called.</param>
@@ -805,7 +801,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             }
             catch (Exception exception)
             {
-                await scope.RollbackAsync(cancellationToken);
+                try
+                {
+                    await scope.RollbackAsync(CancellationToken.None);
+                }
+                catch (Exception rollbackException)
+                {
+                    if (this.Logger.IsEnabled(LogLevel.Error))
+                    {
+                        this.Logger.LogError(rollbackException, "{Operation} of {ClassKind} failed to roll back after an exception", operation, classKind);
+                    }
+                }
 
                 if (exception is not OperationCanceledException && this.Logger.IsEnabled(LogLevel.Error))
                 {

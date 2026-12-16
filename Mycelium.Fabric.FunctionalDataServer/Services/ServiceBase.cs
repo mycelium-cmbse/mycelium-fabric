@@ -82,7 +82,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         protected abstract string ClassKind { get; }
 
         /// <summary>
-        /// Gets a value indicating whether a new object of the class must have an owner; <see langword="false"/> in this base.
+        /// Gets a value indicating whether an object of the class must have an owner, on create and on update; <see langword="false"/> in this base.
         /// </summary>
         protected virtual bool RequiresOwner => false;
 
@@ -112,7 +112,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         string IThingService.ClassKind => this.ClassKind;
 
         /// <summary>
-        /// Gets a value indicating whether a new object of the class must have an owner.
+        /// Gets a value indicating whether an object of the class must have an owner, on create and on update.
         /// </summary>
         bool IThingService.RequiresOwner => this.RequiresOwner;
 

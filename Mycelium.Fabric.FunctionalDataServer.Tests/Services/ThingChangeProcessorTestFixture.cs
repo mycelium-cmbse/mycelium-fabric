@@ -281,7 +281,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                     Is.EqualTo($"No Organization with identifier {unknownOwner.OwningOrganization} exists in the request or in the data store"));
 
                 Assert.That(unknownAndMissing.Errors.Single(error => error.Code == "thing.owner.missing").Description,
-                    Is.EqualTo($"The new FunctionalProject {withoutOwner.Id} requires an owner and references none"));
+                    Is.EqualTo($"The FunctionalProject {withoutOwner.Id} requires an owner and references none"));
             }
 
             // A part listed by its owner in the request still needs its own owner reference.
@@ -437,10 +437,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         [Test]
         public void CreateAsync_WithException_RollsBackLogsAndRethrows()
         {
+            // The token that stopped the operation is cancelled: the rollback after the exception does not use it.
+            var cancelledToken = new CancellationToken(true);
+
             this.projectService.Setup(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("The store failed."));
 
-            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], CancellationToken.None), Throws.InvalidOperationException);
+            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], cancelledToken), Throws.InvalidOperationException);
 
             using (Assert.EnterMultipleScope())
             {
@@ -451,9 +454,55 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.projectService.Setup(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new OperationCanceledException());
 
-            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], CancellationToken.None), Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], cancelledToken), Throws.InstanceOf<OperationCanceledException>());
             Assert.That(this.CountLogged(LogLevel.Error, "Create of FunctionalProject failed unexpectedly"), Is.EqualTo(1));
-            this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+            this.transactionScope.Verify(scope => scope.RollbackAsync(CancellationToken.None), Times.Exactly(2));
+            this.transactionScope.Verify(scope => scope.RollbackAsync(cancelledToken), Times.Never);
+            this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
+            this.transactionScope.Verify(scope => scope.DisposeAsync(), Times.Exactly(2));
+        }
+
+        [Test]
+        public void CreateAsync_WithExceptionAndFailingRollback_LogsBothAndRethrowsTheOriginalException()
+        {
+            var storeFailure = new InvalidOperationException("The store failed.");
+            var rollbackFailure = new TimeoutException("The rollback failed.");
+
+            this.projectService.Setup(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(storeFailure);
+
+            this.transactionScope.Setup(scope => scope.RollbackAsync(It.IsAny<CancellationToken>())).ThrowsAsync(rollbackFailure);
+
+            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], CancellationToken.None),
+                Throws.InvalidOperationException.And.SameAs(storeFailure));
+
+            var errorRecords = this.logger.Collector.GetSnapshot().Where(record => record.Level == LogLevel.Error).ToList();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(errorRecords, Has.Count.EqualTo(2));
+                Assert.That(errorRecords[0].Message, Is.EqualTo("Create of FunctionalProject failed to roll back after an exception"));
+                Assert.That(errorRecords[0].Exception, Is.SameAs(rollbackFailure));
+                Assert.That(errorRecords[^1].Message, Is.EqualTo("Create of FunctionalProject failed unexpectedly"));
+                Assert.That(errorRecords[^1].Exception, Is.SameAs(storeFailure));
+            }
+
+            // A cancelled operation whose rollback fails logs the rollback failure only, and rethrows the cancellation.
+            var cancellation = new OperationCanceledException();
+
+            this.projectService.Setup(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(cancellation);
+
+            Assert.That(() => this.processor.CreateAsync(ClassKind, [this.CreateProject()], CancellationToken.None),
+                Throws.InstanceOf<OperationCanceledException>().And.SameAs(cancellation));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.CountLogged(LogLevel.Error, "Create of FunctionalProject failed to roll back after an exception"), Is.EqualTo(2));
+                Assert.That(this.CountLogged(LogLevel.Error, "Create of FunctionalProject failed unexpectedly"), Is.EqualTo(1));
+            }
+
+            this.transactionScope.Verify(scope => scope.RollbackAsync(CancellationToken.None), Times.Exactly(2));
             this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
             this.transactionScope.Verify(scope => scope.DisposeAsync(), Times.Exactly(2));
         }
@@ -515,6 +564,29 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.databaseHandler.Verify(handler => handler.BeginTransactionAsync(TransactionMode.ReadWrite, It.IsAny<CancellationToken>()), Times.Exactly(5));
             this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Exactly(4));
             this.projectService.Verify(service => service.AssignManagedValuesOnUpdate(project, this.actingUserId), Times.Exactly(4));
+        }
+
+        [Test]
+        public async Task UpdateAsync_WithoutRequiredOwner_ReturnsValidationError()
+        {
+            var project = this.CreateProject();
+            project.OwningOrganization = Guid.Empty;
+            this.storedThings.Add(project);
+
+            var updated = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(updated.Errors, Has.Count.EqualTo(1));
+                Assert.That(updated.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(updated.FirstError.Code, Is.EqualTo("thing.owner.missing"));
+                Assert.That(updated.FirstError.Description, Is.EqualTo($"The {ClassKind} {project.Id} requires an owner and references none"));
+                Assert.That(this.CountLogged(LogLevel.Warning, "Update of FunctionalProject failed: thing.owner.missing"), Is.EqualTo(1));
+            }
+
+            this.projectService.Verify(service => service.StoreUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()), Times.Never);
+            this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Once);
+            this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

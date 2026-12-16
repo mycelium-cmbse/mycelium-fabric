@@ -30,6 +30,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         public const string UniqueViolatedCode = "dataStore.unique.violated";
 
         /// <summary>
+        /// The code of the error of a write or a commit that stores a state a check of the data store refuses.
+        /// </summary>
+        public const string CheckViolatedCode = "dataStore.check.violated";
+
+        /// <summary>
         /// The code of the error of a write issued in a read-only transaction.
         /// </summary>
         public const string ReadOnlyViolatedCode = "dataStore.readOnly.violated";
@@ -85,6 +90,32 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         {
             return Error.Conflict(UniqueViolatedCode,
                 $"The commit{DescribeConstraint(constraintName)} stores a value that the data store requires to be unique and already holds");
+        }
+
+        /// <summary>
+        /// Gives the <see cref="ErrorType.Conflict"/> error of a write that stores a state a check of the data store refuses: a check constraint
+        /// or a validation trigger of the schema.
+        /// </summary>
+        /// <param name="classKind">The class kind of the object written.</param>
+        /// <param name="id">The identifier of the object written.</param>
+        /// <returns>The error, with the code <see cref="CheckViolatedCode"/>.</returns>
+        public static Error CheckViolated(string classKind, Guid id)
+        {
+            return Error.Conflict(CheckViolatedCode, $"The write of {classKind} {id} stores a state that a check of the data store refuses");
+        }
+
+        /// <summary>
+        /// Gives the <see cref="ErrorType.Conflict"/> error of a commit that stores a state a check of the data store refuses: a check constraint
+        /// or a validation trigger of the schema.
+        /// </summary>
+        /// <param name="constraintName">
+        /// The name of the violated constraint; when null or blank, as for a validation trigger, which raises no constraint name, the description
+        /// names no constraint.
+        /// </param>
+        /// <returns>The error, with the code <see cref="CheckViolatedCode"/>.</returns>
+        public static Error CheckViolated(string constraintName)
+        {
+            return Error.Conflict(CheckViolatedCode, $"The commit{DescribeConstraint(constraintName)} stores a state that a check of the data store refuses");
         }
 
         /// <summary>

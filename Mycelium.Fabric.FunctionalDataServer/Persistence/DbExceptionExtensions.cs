@@ -33,6 +33,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         private const string UniqueViolation = "23505";
 
         /// <summary>
+        /// The SQL state of a check violation, which the check constraints and the validation triggers of the schema raise.
+        /// </summary>
+        private const string CheckViolation = "23514";
+
+        /// <summary>
         /// The SQL state of an exclusion violation, which the exclusion constraints that enforce uniqueness raise.
         /// </summary>
         private const string ExclusionViolation = "23P01";
@@ -51,8 +56,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             /// <param name="classKind">The class kind of the object written.</param>
             /// <param name="id">The identifier of the object written.</param>
             /// <param name="error">
-            /// The <see cref="DataStoreErrors.ReferenceViolated(string, Guid)"/>, <see cref="DataStoreErrors.UniqueViolated(string, Guid)"/> or
-            /// <see cref="DataStoreErrors.ReadOnlyViolated"/> error the failure maps to; the default <see cref="Error"/> when it maps to none.
+            /// The <see cref="DataStoreErrors.ReferenceViolated(string, Guid)"/>, <see cref="DataStoreErrors.UniqueViolated(string, Guid)"/>,
+            /// <see cref="DataStoreErrors.CheckViolated(string, Guid)"/> or <see cref="DataStoreErrors.ReadOnlyViolated"/> error the failure maps to;
+            /// the default <see cref="Error"/> when it maps to none.
             /// </param>
             /// <returns><see langword="true"/> when the SQL state of the failure maps to a data-store error.</returns>
             /// <exception cref="ArgumentNullException">The exception is null.</exception>
@@ -64,6 +70,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 {
                     ForeignKeyViolation => DataStoreErrors.ReferenceViolated(classKind, id),
                     UniqueViolation or ExclusionViolation => DataStoreErrors.UniqueViolated(classKind, id),
+                    CheckViolation => DataStoreErrors.CheckViolated(classKind, id),
                     ReadOnlySqlTransaction => DataStoreErrors.ReadOnlyViolated(classKind, id),
                     _ => null
                 };
@@ -78,8 +85,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             /// <see cref="PostgresException"/> reports it.
             /// </summary>
             /// <param name="error">
-            /// The <see cref="DataStoreErrors.ReferenceViolated(string)"/> or <see cref="DataStoreErrors.UniqueViolated(string)"/> error the failure
-            /// maps to; the default <see cref="Error"/> when it maps to none.
+            /// The <see cref="DataStoreErrors.ReferenceViolated(string)"/>, <see cref="DataStoreErrors.UniqueViolated(string)"/> or
+            /// <see cref="DataStoreErrors.CheckViolated(string)"/> error the failure maps to; the default <see cref="Error"/> when it maps to none.
             /// </param>
             /// <returns>
             /// <see langword="true"/> when the SQL state of the failure maps to a data-store error; <see langword="false"/> for any other state,
@@ -96,6 +103,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 {
                     ForeignKeyViolation => DataStoreErrors.ReferenceViolated(constraintName),
                     UniqueViolation or ExclusionViolation => DataStoreErrors.UniqueViolated(constraintName),
+                    CheckViolation => DataStoreErrors.CheckViolated(constraintName),
                     _ => null
                 };
 

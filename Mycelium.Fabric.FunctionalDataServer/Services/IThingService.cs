@@ -31,7 +31,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         string ClassKind { get; }
 
         /// <summary>
-        /// Gets a value indicating whether a new object of the class must have an owner.
+        /// Gets a value indicating whether an object of the class must have an owner, on create and on update.
         /// </summary>
         bool RequiresOwner { get; }
 
