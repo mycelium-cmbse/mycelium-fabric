@@ -107,18 +107,29 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                     Assert.That(daoProvider.Resolve(classKind), Is.SameAs(scope.ServiceProvider.GetRequiredService(daoInterface)), classKind);
                     Assert.That(repositoryProvider.TryResolve(classKind, out var repository), Is.False, classKind);
                     Assert.That(repository, Is.Null, classKind);
+                    Assert.That(repositoryProvider.TryQueryConcreteClassKinds(classKind, out var concreteClassKinds), Is.False, classKind);
+                    Assert.That(concreteClassKinds, Is.Null, classKind);
                 }
             }
 
             foreach (var typeRepositoryInterface in typeRepositoryInterfaces)
             {
-                var classKind = typeRepositoryInterface.GetGenericArguments()[0].Name[1..];
+                var abstractInterface = typeRepositoryInterface.GetGenericArguments()[0];
+                var classKind = abstractInterface.Name[1..];
+
+                List<string> expectedConcreteClassKinds =
+                [
+                    .. ExpectedDaos.Keys.Select(daoInterface => daoInterface.GetGenericArguments()[0]).Where(abstractInterface.IsAssignableFrom)
+                        .Select(concreteInterface => concreteInterface.Name[1..]).Order(StringComparer.Ordinal)
+                ];
 
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(repositoryProvider.TryResolve(classKind, out var repository), Is.True, classKind);
                     Assert.That(repository, Is.SameAs(scope.ServiceProvider.GetRequiredService(typeRepositoryInterface)), classKind);
                     Assert.That(repositoryProvider.Resolve(classKind), Is.SameAs(repository), classKind);
+                    Assert.That(repositoryProvider.TryQueryConcreteClassKinds(classKind, out var concreteClassKinds), Is.True, classKind);
+                    Assert.That(concreteClassKinds, Is.EqualTo(expectedConcreteClassKinds), classKind);
                 }
             }
 
@@ -126,6 +137,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
             {
                 Assert.That(() => daoProvider.Resolve("UnknownClass"), Throws.ArgumentException);
                 Assert.That(() => repositoryProvider.Resolve("User"), Throws.ArgumentException);
+                Assert.That(() => repositoryProvider.TryQueryConcreteClassKinds(null, out _), Throws.ArgumentNullException);
             }
         }
 

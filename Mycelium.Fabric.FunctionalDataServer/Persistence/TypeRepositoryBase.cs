@@ -53,15 +53,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Gets the class kinds of the data access objects, the concrete subclasses of the abstract class of this repository, to which the
-        /// class-kind query is limited.
-        /// </summary>
-        public IReadOnlyCollection<string> ClassKinds { get; }
-
-        /// <summary>
         /// Gets the data access object of each concrete subclass, by its class kind compared ordinally.
         /// </summary>
         private Dictionary<string, IBaseDao> DaosByClassKind { get; }
+
+        /// <summary>
+        /// Gets the class kinds of the data access objects, to which the class-kind query is limited.
+        /// </summary>
+        private string[] ClassKinds { get; }
 
         /// <summary>
         /// Reads the stored objects of the abstract class of this repository among the specified identifiers.
@@ -81,7 +80,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             ArgumentNullException.ThrowIfNull(transaction);
             ArgumentNullException.ThrowIfNull(ids);
 
-            if (ids.Count == 0 || this.ClassKinds.Count == 0)
+            if (ids.Count == 0 || this.ClassKinds.Length == 0)
             {
                 return [];
             }

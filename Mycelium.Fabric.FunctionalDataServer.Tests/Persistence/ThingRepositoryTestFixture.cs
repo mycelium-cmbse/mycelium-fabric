@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
 
     using Moq;
@@ -127,12 +128,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
         [Test]
         public void VerifyQueryConcreteClassKinds()
         {
-            var messageRepository = new Mock<IBaseRepository>(MockBehavior.Strict);
-            messageRepository.Setup(repository => repository.ClassKinds).Returns(MessageClassKinds);
-            var resolvedRepository = messageRepository.Object;
-            IBaseRepository noRepository = null;
-            this.repositoryProvider.Setup(provider => provider.TryResolve("Message", out resolvedRepository)).Returns(true);
-            this.repositoryProvider.Setup(provider => provider.TryResolve("User", out noRepository)).Returns(false);
+            IReadOnlyCollection<string> messageClassKinds = MessageClassKinds;
+            IReadOnlyCollection<string> noClassKinds = null;
+            this.repositoryProvider.Setup(provider => provider.TryQueryConcreteClassKinds("Message", out messageClassKinds)).Returns(true);
+            this.repositoryProvider.Setup(provider => provider.TryQueryConcreteClassKinds("User", out noClassKinds)).Returns(false);
 
             using (Assert.EnterMultipleScope())
             {
@@ -141,7 +140,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence
                 Assert.That(() => this.repository.QueryConcreteClassKinds(null), Throws.ArgumentNullException);
             }
 
-            this.repositoryProvider.Verify(provider => provider.TryResolve(It.IsAny<string>(), out It.Ref<IBaseRepository>.IsAny), Times.Exactly(2));
+            this.repositoryProvider.Verify(provider => provider.TryQueryConcreteClassKinds(It.IsAny<string>(), out It.Ref<IReadOnlyCollection<string>>.IsAny),
+                Times.Exactly(2));
+
+            this.repositoryProvider.Verify(provider => provider.TryResolve(It.IsAny<string>(), out It.Ref<IBaseRepository>.IsAny), Times.Never);
+            this.repositoryProvider.Verify(provider => provider.Resolve(It.IsAny<string>()), Times.Never);
         }
     }
 }

@@ -24,7 +24,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
     /// <summary>
     /// Provides the repository of an abstract class from its class kind, the modeled class name, so that the objects of its concrete
-    /// subclasses are read through one repository. A concrete class has no repository and is read through its own data access object.
+    /// subclasses are read through one repository, and the class kinds of those concrete subclasses. A concrete class has no repository and
+    /// is read through its own data access object.
     /// </summary>
     [GeneratedCode("Mycelium.SDK", "latest")]
     public sealed class RepositoryProvider : IRepositoryProvider
@@ -39,6 +40,59 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
                 ["Invitation"] = serviceProvider => serviceProvider.GetRequiredService<ITypeRepository<IInvitation>>(),
                 ["Message"] = serviceProvider => serviceProvider.GetRequiredService<ITypeRepository<IMessage>>(),
                 ["Thing"] = serviceProvider => serviceProvider.GetRequiredService<ITypeRepository<IThing>>(),
+            };
+
+        /// <summary>
+        /// Maps the class kind of each abstract class, compared ordinally, to the class kinds of the concrete classes of its subtree, in the
+        /// order of the constructor of its repository.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConcreteClassKindsMap =
+            new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
+            {
+                ["AuditableThing"] =
+                [
+                    "BranchProtectionRule",
+                    "Comment",
+                    "FunctionalProject",
+                    "FunctionalProjectPolicy",
+                    "Organization",
+                    "OrganizationInvitation",
+                    "OrganizationMember",
+                    "OrganizationPolicy",
+                    "Ownership",
+                    "ProjectInvitation",
+                    "ProjectMember",
+                    "Reply",
+                    "Review",
+                    "User",
+                ],
+                ["Invitation"] =
+                [
+                    "OrganizationInvitation",
+                    "ProjectInvitation",
+                ],
+                ["Message"] =
+                [
+                    "Comment",
+                    "Reply",
+                ],
+                ["Thing"] =
+                [
+                    "BranchProtectionRule",
+                    "Comment",
+                    "FunctionalProject",
+                    "FunctionalProjectPolicy",
+                    "Organization",
+                    "OrganizationInvitation",
+                    "OrganizationMember",
+                    "OrganizationPolicy",
+                    "Ownership",
+                    "ProjectInvitation",
+                    "ProjectMember",
+                    "Reply",
+                    "Review",
+                    "User",
+                ],
             };
 
         /// <summary>
@@ -112,6 +166,30 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             repository = null;
 
             return false;
+        }
+
+        /// <summary>
+        /// Queries the class kinds of the concrete classes of the subtree of a class kind when it names an abstract class, so that a caller
+        /// learns them without resolving a repository.
+        /// </summary>
+        /// <param name="classKind">
+        /// The class kind: the modeled name of a class, abstract or concrete.
+        /// </param>
+        /// <param name="concreteClassKinds">
+        /// The class kinds of the concrete classes of the subtree of <paramref name="classKind" />, in the order of the constructor of its
+        /// repository, when it names an abstract class; otherwise <see langword="null" />.
+        /// </param>
+        /// <returns>
+        /// <see langword="true" /> when <paramref name="classKind" /> names an abstract class; otherwise <see langword="false" />.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="classKind" /> is <see langword="null" />.
+        /// </exception>
+        public bool TryQueryConcreteClassKinds(string classKind, out IReadOnlyCollection<string> concreteClassKinds)
+        {
+            ArgumentNullException.ThrowIfNull(classKind);
+
+            return ConcreteClassKindsMap.TryGetValue(classKind, out concreteClassKinds);
         }
     }
 }

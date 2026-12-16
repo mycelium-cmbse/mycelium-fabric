@@ -92,8 +92,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         Task<IReadOnlyList<IThing>> ReadByTypeAsync(IDataStoreTransaction transaction, string classKind, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query: those of the concrete subclasses of an
-        /// abstract class, or the class kind itself.
+        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query and without resolving a repository: those
+        /// of the concrete subclasses of an abstract class, as the generated repository provider holds them, or the class kind itself.
         /// </summary>
         /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
         /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>

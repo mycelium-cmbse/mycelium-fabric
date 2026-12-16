@@ -23,11 +23,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     public interface IBaseRepository
     {
         /// <summary>
-        /// Gets the class kinds of the concrete subclasses of the abstract class of this repository, whose objects it reads.
-        /// </summary>
-        IReadOnlyCollection<string> ClassKinds { get; }
-
-        /// <summary>
         /// Reads the stored objects of the abstract class of this repository among the specified identifiers.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the queries.</param>

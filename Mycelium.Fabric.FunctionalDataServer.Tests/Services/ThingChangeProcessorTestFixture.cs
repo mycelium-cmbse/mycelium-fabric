@@ -340,6 +340,62 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         }
 
         [Test]
+        public async Task CreateAsync_WithStoredParts_ChecksTheirOwnerReferences()
+        {
+            var project = this.CreateProject();
+            var otherOwnerId = Guid.NewGuid();
+            var storedPolicy = new FunctionalProjectPolicy { Id = Guid.NewGuid(), OwningProject = otherOwnerId };
+            project.Policy = storedPolicy.Id;
+            this.storedThings.Add(storedPolicy);
+
+            var mismatch = await this.processor.CreateAsync(ClassKind, [project], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(mismatch.Errors, Has.Count.EqualTo(1));
+                Assert.That(mismatch.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(mismatch.FirstError.Code, Is.EqualTo("thing.owner.mismatch"));
+
+                Assert.That(mismatch.FirstError.Description,
+                    Is.EqualTo($"The {PolicyClassKind} {storedPolicy.Id} references the owner {otherOwnerId} but is listed as a part by the "
+                               + $"{ClassKind} {project.Id}"));
+            }
+
+            // The stored part is the one read for its key: its owner check reads nothing more, and a stored owner is not checked as a part.
+            this.thingRepository.Verify(repository => repository.ReadByTypeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+
+            this.thingRepository.Verify(repository => repository.ReadByTypeAsync(this.transaction.Object, PolicyClassKind,
+                It.Is<IReadOnlyList<Guid>>(ids => ids.SequenceEqual(new[] { storedPolicy.Id })), It.IsAny<CancellationToken>()), Times.Once);
+
+            this.policyService.Verify(service => service.CollectOwnerIds(storedPolicy, It.IsAny<Dictionary<string, HashSet<Guid>>>()), Times.Once);
+
+            this.policyService.Verify(service => service.CollectOwnerIds(It.Is<IThing>(thing => thing is Organization),
+                It.IsAny<Dictionary<string, HashSet<Guid>>>()), Times.Never);
+
+            this.projectService.Verify(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            storedPolicy.OwningProject = project.Id;
+            var owned = await this.processor.CreateAsync(ClassKind, [project], CancellationToken.None);
+            storedPolicy.OwningProject = Guid.Empty;
+            var unowned = await this.processor.CreateAsync(ClassKind, [project], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(owned.Value, Is.EqualTo(new IThing[] { project }));
+                Assert.That(unowned.Value, Is.EqualTo(new IThing[] { project }));
+                Assert.That(this.CountLogged(LogLevel.Warning, "Create of FunctionalProject failed: thing.owner.mismatch"), Is.EqualTo(1));
+            }
+
+            this.thingRepository.Verify(repository => repository.ReadByTypeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Exactly(6));
+
+            this.projectService.Verify(service => service.StoreCreateAsync(project, this.transaction.Object, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Once);
+            this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [Test]
         public async Task CreateAsync_WithCommitError_ReturnsCommitErrors()
         {
             var commitError = DataStoreErrors.UniqueViolated("organization_name_key");
@@ -459,6 +515,55 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.databaseHandler.Verify(handler => handler.BeginTransactionAsync(TransactionMode.ReadWrite, It.IsAny<CancellationToken>()), Times.Exactly(5));
             this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Exactly(4));
             this.projectService.Verify(service => service.AssignManagedValuesOnUpdate(project, this.actingUserId), Times.Exactly(4));
+        }
+
+        [Test]
+        public async Task UpdateAsync_WithStoredParts_ChecksTheirOwnerReferences()
+        {
+            var project = this.CreateProject();
+            var otherOwnerId = Guid.NewGuid();
+            var storedPolicy = new FunctionalProjectPolicy { Id = Guid.NewGuid(), OwningProject = otherOwnerId };
+            project.Policy = storedPolicy.Id;
+            this.storedThings.AddRange([project, storedPolicy]);
+
+            var mismatch = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(mismatch.Errors, Has.Count.EqualTo(1));
+                Assert.That(mismatch.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(mismatch.FirstError.Code, Is.EqualTo("thing.owner.mismatch"));
+
+                Assert.That(mismatch.FirstError.Description,
+                    Is.EqualTo($"The {PolicyClassKind} {storedPolicy.Id} references the owner {otherOwnerId} but is listed as a part by the "
+                               + $"{ClassKind} {project.Id}"));
+            }
+
+            // The stored part is the one read for its key: its owner check reads nothing more.
+            this.thingRepository.Verify(repository => repository.ReadByTypeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+
+            this.policyService.Verify(service => service.CollectOwnerIds(storedPolicy, It.IsAny<Dictionary<string, HashSet<Guid>>>()), Times.Once);
+            this.projectService.Verify(service => service.StoreUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            storedPolicy.OwningProject = project.Id;
+            var owned = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
+            storedPolicy.OwningProject = Guid.Empty;
+            var unowned = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(owned.Value, Is.EqualTo(new IThing[] { project }));
+                Assert.That(unowned.Value, Is.EqualTo(new IThing[] { project }));
+                Assert.That(this.CountLogged(LogLevel.Warning, "Update of FunctionalProject failed: thing.owner.mismatch"), Is.EqualTo(1));
+            }
+
+            this.thingRepository.Verify(repository => repository.ReadByTypeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Exactly(6));
+
+            this.projectService.Verify(service => service.StoreUpdateAsync(project, this.transaction.Object, It.IsAny<CancellationToken>()), Times.Exactly(2));
+            this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Once);
+            this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
         [Test]

@@ -10,9 +10,11 @@
 namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
-    /// Provides the type repository of an abstract model class from its class kind, the modeled class name.
+    /// Provides the type repository of an abstract model class, and the class kinds of its concrete subclasses, from its class kind, the modeled
+    /// class name.
     /// </summary>
     public interface IRepositoryProvider
     {
@@ -34,5 +36,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <returns><see langword="true"/> when a repository reads <paramref name="classKind"/>; otherwise <see langword="false"/>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
         bool TryResolve(string classKind, out IBaseRepository repository);
+
+        /// <summary>
+        /// Queries the class kinds of the concrete subclasses of a class kind when it names an abstract class, from the model as generated, without
+        /// resolving a repository.
+        /// </summary>
+        /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
+        /// <param name="concreteClassKinds">
+        /// The class kinds of the concrete subclasses of <paramref name="classKind"/> when it names an abstract class; otherwise <see langword="null"/>.
+        /// </param>
+        /// <returns><see langword="true"/> when <paramref name="classKind"/> names an abstract class; otherwise <see langword="false"/>.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
+        bool TryQueryConcreteClassKinds(string classKind, out IReadOnlyCollection<string> concreteClassKinds);
     }
 }

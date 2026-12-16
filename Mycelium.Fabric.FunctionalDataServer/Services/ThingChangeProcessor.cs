@@ -231,6 +231,24 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
+        /// Checks that each part an object lists references that object as its owner, when it references an owner: ownership is stored on the
+        /// part's side, so the part's own reference decides its owner.
+        /// </summary>
+        /// <param name="listing">The containment entry of the object of the request that lists the parts.</param>
+        /// <param name="parts">The containment entries of the parts <paramref name="listing"/> lists, of the request or stored.</param>
+        /// <returns>
+        /// One <c>thing.owner.mismatch</c> error per part whose owner reference names another object than <paramref name="listing"/>, in the order of
+        /// <paramref name="parts"/>.
+        /// </returns>
+        private static IEnumerable<Error> CheckPartOwners(ContainmentEntry listing, IEnumerable<ContainmentEntry> parts)
+        {
+            return parts.Where(part => part.OwnerIds.Count > 0 && !part.OwnerIds.Contains(listing.Thing.Id))
+                .Select(part => Error.Validation("thing.owner.mismatch",
+                    $"The {part.Service.ClassKind} {part.Thing.Id} references the owner {string.Join(", ", part.OwnerIds)} but is listed as a part by "
+                    + $"the {listing.Service.ClassKind} {listing.Thing.Id}"));
+        }
+
+        /// <summary>
         /// Adds to the objects read the parts and the referenced objects that the query parameter requests, each object once.
         /// </summary>
         /// <param name="requested">The objects the read returned.</param>
@@ -492,16 +510,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
         /// <summary>
         /// Checks the containment of the objects of a request: every owner and part they name exists in the request, as an object of the declared
-        /// class or of one of its subclasses, or in the data store; a new object that requires an owner references one; and an object of the
-        /// request listed as a part by another object of the request references that object as its owner, when it references an owner.
+        /// class or of one of its subclasses, or in the data store; a new object that requires an owner references one; and a part an object of
+        /// the request lists, of the request or only stored, references that object as its owner, when it references an owner.
         /// </summary>
         /// <param name="things">The objects of the request.</param>
         /// <param name="isCreate"><see langword="true"/> when the objects are new, so that the owner requirement applies.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// One error per new object without its required owner, per part whose owner reference names another object than the object that lists it,
-        /// and per unknown identifier; an empty list when containment holds.
+        /// One error per new object without its required owner, then per part of the request whose owner reference names another object than the
+        /// object that lists it, then, for each declared class kind read from the data store, per unknown identifier and per stored part whose
+        /// owner reference names another object than the object that lists it; an empty list when containment holds.
         /// </returns>
         private async Task<List<Error>> CheckContainmentAsync(IReadOnlyList<IThing> things, bool isCreate, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
@@ -530,6 +549,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
                 errors.AddRange(remainingIds.Where(id => !storedIds.Contains(id))
                     .Select(id => Error.Validation("thing.reference.unknown", $"No {classKind} with identifier {id} exists in the request or in the data store")));
+
+                errors.AddRange(this.CheckStoredOwnerReferences(entries, classKind, stored));
             }
 
             return errors;
@@ -561,6 +582,22 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
+        /// Collects, through the service of its class, the owners that a stored part references, so that they are compared with the object that
+        /// lists it. Its own parts are not collected.
+        /// </summary>
+        /// <param name="storedPart">The stored object listed as a part by an object of the request.</param>
+        /// <returns>The <see cref="ContainmentEntry"/> of <paramref name="storedPart"/>, with no part identifiers.</returns>
+        private ContainmentEntry CollectStoredPart(IThing storedPart)
+        {
+            var service = this.ResolveService(storedPart);
+            var ownerIdsByClassKind = CreateIdsByClassKind();
+
+            service.CollectOwnerIds(storedPart, ownerIdsByClassKind);
+
+            return new ContainmentEntry(storedPart, service, [.. ownerIdsByClassKind.Values.SelectMany(ids => ids)], CreateIdsByClassKind());
+        }
+
+        /// <summary>
         /// Checks that an object of the request listed as a part by another object of the request references that object as its owner, when it
         /// references an owner. A part counts only when it is an object of the declared class of the listing property or of one of its subclasses.
         /// </summary>
@@ -576,21 +613,36 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private IEnumerable<Error> CheckOwnerReferences(IReadOnlyList<ContainmentEntry> entries, ILookup<Guid, ContainmentEntry> entriesById,
             Dictionary<string, IReadOnlyCollection<string>> concreteClassKindsByDeclaredClassKind)
         {
-            foreach (var listing in entries)
-            {
-                foreach (var (declaredClassKind, partIds) in listing.PartIdsByClassKind)
-                {
-                    foreach (var part in partIds.SelectMany(partId => entriesById[partId])
-                                 .Where(part => this.IsOfClassKind(part, declaredClassKind, concreteClassKindsByDeclaredClassKind)
-                                                && part.OwnerIds.Count > 0
-                                                && !part.OwnerIds.Contains(listing.Thing.Id)))
-                    {
-                        yield return Error.Validation("thing.owner.mismatch",
-                            $"The {part.Service.ClassKind} {part.Thing.Id} references the owner {string.Join(", ", part.OwnerIds)} but is listed as a part by "
-                            + $"the {listing.Service.ClassKind} {listing.Thing.Id}");
-                    }
-                }
-            }
+            return entries.SelectMany(listing => CheckPartOwners(listing, listing.PartIdsByClassKind
+                .SelectMany(classKindIds => classKindIds.Value.SelectMany(partId => entriesById[partId])
+                    .Where(part => this.IsOfClassKind(part, classKindIds.Key, concreteClassKindsByDeclaredClassKind)))));
+        }
+
+        /// <summary>
+        /// Checks that a stored object, which an object of the request lists as a part under a declared class kind and which is not an object of
+        /// the request, references that object as its owner, when it references an owner. The stored objects are those already read for the
+        /// declared class kind, so nothing more is read.
+        /// </summary>
+        /// <param name="entries">The containment entries of the objects of the request, in request order.</param>
+        /// <param name="declaredClassKind">The declared class kind under which the stored objects were read.</param>
+        /// <param name="stored">The stored objects read for <paramref name="declaredClassKind"/>.</param>
+        /// <returns>
+        /// One <c>thing.owner.mismatch</c> error per stored part whose owner reference names another object than the object that lists it, ordered by
+        /// the listing object, then by the collected part identifiers.
+        /// </returns>
+        private IEnumerable<Error> CheckStoredOwnerReferences(IReadOnlyList<ContainmentEntry> entries, string declaredClassKind, IReadOnlyList<IThing> stored)
+        {
+            List<(ContainmentEntry Listing, HashSet<Guid> PartIds)> listings =
+            [
+                .. entries.Select(listing => (Listing: listing, PartIds: listing.PartIdsByClassKind.GetValueOrDefault(declaredClassKind)))
+                    .Where(listingParts => listingParts.PartIds != null)
+            ];
+
+            var storedPartsById = stored.Where(thing => listings.Exists(listingParts => listingParts.PartIds.Contains(thing.Id)))
+                .Select(this.CollectStoredPart)
+                .ToLookup(part => part.Thing.Id);
+
+            return listings.SelectMany(listingParts => CheckPartOwners(listingParts.Listing, listingParts.PartIds.SelectMany(partId => storedPartsById[partId])));
         }
 
         /// <summary>
@@ -765,12 +817,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// The containment of one object of a request, as the service of its class collects it.
+        /// The containment of one object of a request, or of a stored part one lists, as the service of its class collects it.
         /// </summary>
-        /// <param name="Thing">The object of the request.</param>
+        /// <param name="Thing">The object of the request, or the stored part.</param>
         /// <param name="Service">The <see cref="IThingService"/> of the class of <paramref name="Thing"/>.</param>
         /// <param name="OwnerIds">The identifiers of the owners <paramref name="Thing"/> references, of whatever class kind.</param>
-        /// <param name="PartIdsByClassKind">The identifiers of the parts <paramref name="Thing"/> lists, by the class kind of their declared type.</param>
+        /// <param name="PartIdsByClassKind">
+        /// The identifiers of the parts <paramref name="Thing"/> lists, by the class kind of their declared type; empty for a stored part.
+        /// </param>
         private readonly record struct ContainmentEntry(IThing Thing, IThingService Service, HashSet<Guid> OwnerIds,
             Dictionary<string, HashSet<Guid>> PartIdsByClassKind);
     }

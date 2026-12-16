@@ -168,8 +168,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query: the <see cref="IBaseRepository.ClassKinds"/>
-        /// of its type repository when the class is abstract, and otherwise the class kind itself.
+        /// Gives the class kinds whose objects the class that a class kind names can hold, without a query and without resolving a repository: those
+        /// that <see cref="IRepositoryProvider.TryQueryConcreteClassKinds"/> holds when the class is abstract, and otherwise the class kind itself.
         /// </summary>
         /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
         /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>
@@ -178,7 +178,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         {
             ArgumentNullException.ThrowIfNull(classKind);
 
-            return this.RepositoryProvider.TryResolve(classKind, out var repository) ? repository.ClassKinds : [classKind];
+            return this.RepositoryProvider.TryQueryConcreteClassKinds(classKind, out var concreteClassKinds) ? concreteClassKinds : [classKind];
         }
     }
 }

@@ -142,17 +142,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
         /// <summary>
         /// Gets the statement that replaces the JSON document of one stored object of this class, without its reference members.
-        /// The database assigns the transaction time to the managed date and time values assigned on update, and the stored values of those
-        /// assigned on creation only are kept.
-        /// The statement returns the stored managed values, the references assigned on creation only included, for
-        /// <see cref="ApplyStoredManagedValuesOnUpdate" />.
+        /// The database sets each managed date and time value: the transaction time when it is assigned on update, its stored value otherwise.
+        /// The statement returns the stored managed values for <see cref="ApplyStoredManagedValuesOnUpdate" />.
         /// </summary>
         protected override string UpdateDataSql => """
             UPDATE fabric.thing
             SET data = @data - ARRAY['createdBy', 'updatedBy', 'quotes', 'owningComment']
                 || jsonb_build_object('createdOn', data -> 'createdOn', 'updatedOn', fabric.now_utc())
             WHERE id = @id AND class_kind = @class_kind
-            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz, (SELECT auditable_thing.created_by FROM fabric.auditable_thing WHERE auditable_thing.id = thing.id);
+            RETURNING (data ->> 'createdOn')::timestamptz, (data ->> 'updatedOn')::timestamptz, (SELECT owner.created_by FROM fabric.auditable_thing AS owner WHERE owner.id = thing.id);
             """;
 
         /// <summary>
@@ -180,9 +178,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Applies to an updated object the managed values stored by the update, as returned by <see cref="UpdateDataSql" />: the transaction
-        /// time of the date and time values assigned on update, and the kept value of the date and time values and of the references assigned
-        /// on creation only.
+        /// Applies to an updated object the stored managed values, as returned by <see cref="UpdateDataSql" />.
         /// </summary>
         /// <param name="dto">
         /// The object passed in for update, which receives the stored values.
