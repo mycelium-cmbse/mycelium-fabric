@@ -20,7 +20,7 @@ const APP_FOLDER = path.join(__dirname, "..", "..", "..", "Mycelium.Fabric.Mcp",
 const HOST_ORIGIN = "https://host.example";
 
 // The tools that the view may call: it reads the model, and never changes it.
-const READ_TOOLS = new Set(["check_requirements", "validate_model", "get_element_details"]);
+const READ_TOOLS = new Set(["check_requirements", "validate_model", "get_element_details", "find_elements_by_name"]);
 
 const NO_CONSTRAINT = "The requirement has no required constraint: add one with apply_changes (constraint of the RequirementUsage).";
 const NO_PART = "No part satisfies the requirement: add one with apply_changes (SatisfyRequirementUsage).";
@@ -146,7 +146,11 @@ function kestrel() {
         elementCount: 4532,
         details: {
             bdb93bec: { id: "bdb93bec", name: "massBudget", type: "RequirementUsage", qualifiedName: "Kestrel::Requirements::SystemRequirements::massBudget" }
-        }
+        },
+        elements: [
+            { id: "9a1c4e07", name: "kestrel1", type: "PartUsage", qualifiedName: architecture },
+            { id: "5d27b0aa", name: "kestrel1", type: "PartUsage", qualifiedName: "Kestrel::Spares::kestrel1" }
+        ]
     };
 }
 
@@ -215,6 +219,10 @@ function fabric(model) {
         if (name === "check_requirements") return textResult(checkPage(model, args));
         if (name === "validate_model") return textResult(validationPage(model, args));
         if (name === "get_element_details") return textResult(model.details[args.elementId]);
+        if (name === "find_elements_by_name") {
+            const elements = (model.elements ?? []).filter(element => element.name.toLowerCase().includes(args.text.toLowerCase()));
+            return textResult({ totalFound: elements.length, elements, nextOffset: null });
+        }
         throw new Error("The view called " + name);
     };
 }
@@ -725,6 +733,68 @@ describe("model health view", () => {
 
             assert.deepEqual(shown(), ["requirement:bdb93bec:Kestrel::Architecture::kestrelMission::kestrel1", "rule:broken-reference", "rule:requirement-without-constraint", "rule:unused-definition"]);
             assert.equal(toolCalls(page).filter(call => call.name === "get_element_details").length, 2);
+        });
+    });
+
+    describe("revealing an element in a host that selects it", () => {
+        /**
+         * Initializes the view in a host that offers mycelium/reveal-element, then gives it the checks of KESTREL-1.
+         */
+        async function openInBloom() {
+            await answer(page, messages(page)[0], { hostContext: { theme: "light" }, hostCapabilities: { experimental: { "mycelium/reveal-element": {} } } });
+            page.receive({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: textResult(checkPage(kestrel())) });
+            await serve(page, fabric(kestrel()));
+        }
+
+        it("selects the part that satisfies a requirement, found by its qualified name once, and the element of a rule with one issue", async () => {
+            await openInBloom();
+            assert.equal(byId(page, "foot_note").textContent.startsWith("Reveal selects the element in the model browser"), true);
+            const massBudget = item(page, "requirement:bdb93bec:Kestrel::Architecture::kestrelMission::kestrel1");
+
+            buttonOf(massBudget, "Reveal").dispatch("click");
+            await serve(page, fabric(kestrel()));
+            assert.deepEqual(toolCalls(page).at(-1), { name: "find_elements_by_name", arguments: { text: "kestrel1", limit: 20 } });
+            const reveal = requests(page, "mycelium/reveal-element").at(-1);
+            assert.deepEqual(reveal.params, { elementId: "9a1c4e07" });
+            await answer(page, reveal, { revealed: true });
+
+            assert.equal(massBudget.querySelector(".mh-note").textContent, "Selected kestrel1 in the model browser.");
+            assert.equal(massBudget.querySelector(".mh-detail").hidden, true);
+
+            const calls = toolCalls(page).length;
+            buttonOf(massBudget, "Reveal").dispatch("click");
+            await flush();
+            assert.equal(toolCalls(page).length, calls);
+            assert.deepEqual(requests(page, "mycelium/reveal-element").at(-1).params, { elementId: "9a1c4e07" });
+
+            const broken = item(page, "rule:broken-reference");
+            buttonOf(broken, "Reveal").dispatch("click");
+            await flush();
+            const brokenReveal = requests(page, "mycelium/reveal-element").at(-1);
+            assert.deepEqual(brokenReveal.params, { elementId: "0b1e7f22" });
+            await answer(page, brokenReveal, { revealed: true });
+            assert.equal(broken.querySelector(".mh-note").textContent, "Selected SatisfyRequirementUsage in SystemRequirements in the model browser.");
+        });
+
+        it("shows the details in the view when the host cannot select the element, and lists the issues of a rule that finds several", async () => {
+            await openInBloom();
+            const downlink = item(page, "requirement:f587d208:Kestrel::Architecture::kestrelMission::kestrel1::communicationSubsystem::xBandTransmitter");
+
+            buttonOf(downlink, "Reveal").dispatch("click");
+            await serve(page, fabric(kestrel()), message => message.params.name === "find_elements_by_name");
+            const reveal = requests(page, "mycelium/reveal-element").at(-1);
+            assert.deepEqual(reveal.params, { elementId: "f587d208" });
+            await answer(page, reveal, { revealed: false });
+
+            assert.equal(downlink.querySelector(".mh-note").textContent, "The host could not select the element: its details are below.");
+            assert.equal(downlink.querySelector(".mh-detail").hidden, false);
+            await serve(page, fabric(kestrel()));
+
+            const count = requests(page, "mycelium/reveal-element").length;
+            const unused = item(page, "rule:unused-definition");
+            buttonOf(unused, "Reveal").dispatch("click");
+            assert.equal(details(unused).length, 20);
+            assert.equal(requests(page, "mycelium/reveal-element").length, count);
         });
     });
 
