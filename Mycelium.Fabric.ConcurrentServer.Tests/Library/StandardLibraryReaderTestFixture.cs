@@ -33,7 +33,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Library
 
         private static readonly Guid AnythingId = Guid.Parse("00000000-0000-4000-8000-000000000105");
 
-        private static readonly string ReleasesDirectory = Path.Combine(AppContext.BaseDirectory, "Library", "Releases");
+        private static readonly string ReleasesDirectory = Path.Combine(AppContext.BaseDirectory, "Library", "Xmi");
 
         private StandardLibraryCatalog catalog;
 
