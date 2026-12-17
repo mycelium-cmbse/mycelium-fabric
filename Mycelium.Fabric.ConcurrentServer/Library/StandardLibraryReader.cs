@@ -49,6 +49,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Library
         private static readonly string[] LibraryFilePatterns = ["*.kermlx", "*.sysmlx"];
 
         /// <summary>
+         /// The characters that separate the folders of a path.
+        /// </summary>
+        private static readonly char[] PathSeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="StandardLibraryReader"/> class.
         /// </summary>
         /// <param name="libraryLoader">The <see cref="IModelLibraryLoader"/> that reads the XMI files and resolves the references between them.</param>
@@ -210,7 +215,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Library
         private StandardLibraryProject ProjectOf(string releaseDirectory, string libraryFile)
         {
             var relativePath = Path.GetRelativePath(releaseDirectory, libraryFile);
-            var folders = relativePath.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar])[..^1];
+            var folders = relativePath.Split(PathSeparators)[..^1];
             var libraryName = folders is [DomainLibrariesFolder, var domainLibrary, ..] ? domainLibrary : folders.FirstOrDefault();
 
             return this.Catalog.Projects.FirstOrDefault(project => project.Name == libraryName)
