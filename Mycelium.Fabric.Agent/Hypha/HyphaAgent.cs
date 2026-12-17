@@ -32,7 +32,7 @@ namespace Mycelium.Fabric.Agent.Hypha
     /// for <see cref="HyphaOptions.ConversationIdleTimeout"/>, and has the LLM summarize the older messages of a conversation
     /// once it fills what <see cref="HyphaOptions.ReservedTokens"/> leaves of the context window. The instructions and the tools
     /// come first and stay the same from one answer to the next, so that the LLM server reads them once and keeps them in its
-    /// cache: the context of an answer goes with the message of the user.
+    /// cache: the context of an answer, and the instructions for a client that shows the apps, go with the message of the user.
     /// </summary>
     public sealed class HyphaAgent : IHyphaAgent, IDisposable
     {
@@ -125,7 +125,8 @@ namespace Mycelium.Fabric.Agent.Hypha
         /// <param name="cancellationToken">Cancels the answer, as when the user closes the stream or sends a message at once.</param>
         /// <returns>
         /// The parts of the answer as the LLM writes them, with the calls of tools and their results; for a client that shows
-        /// the apps, the part that holds the result of a tool with an MCP App also holds its <see cref="McpAppContent"/>.
+        /// the apps, the part that holds the result of a tool with an MCP App also holds its <see cref="McpAppContent"/>, and
+        /// ends the answer (see <see cref="AppAnswerTool"/>).
         /// </returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="threadId"/> is <c>null</c> or blank.</exception>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
@@ -196,6 +197,17 @@ namespace Mycelium.Fabric.Agent.Hypha
         }
 
         /// <summary>
+        /// Puts a note in front of a message of the user, for the LLM: the note goes with this message only.
+        /// </summary>
+        /// <param name="message">The message of the user.</param>
+        /// <param name="note">The note, or <c>null</c> when none.</param>
+        /// <returns>The message with the note, or the message itself when there is no note.</returns>
+        private static ChatMessage WithNote(ChatMessage message, string note)
+        {
+            return string.IsNullOrWhiteSpace(note) ? message : new ChatMessage(ChatRole.User, [new TextContent($"{note}\n\n"), .. message.Contents]);
+        }
+
+        /// <summary>
         /// Answers a message of a conversation whose arguments <see cref="RunAsync"/> has checked.
         /// </summary>
         /// <param name="threadId">The identifier of the conversation, one per user and project.</param>
@@ -209,7 +221,7 @@ namespace Mycelium.Fabric.Agent.Hypha
         {
             var conversation = this.GetConversation(threadId);
             await conversation.Turn.WaitAsync(cancellationToken);
-            var request = string.IsNullOrWhiteSpace(context) ? message : new ChatMessage(ChatRole.User, [new TextContent($"{context}\n\n"), .. message.Contents]);
+            var request = WithNote(message, context);
             var answer = new List<ChatResponseUpdate>();
             var runningCalls = new HashSet<string>();
             var isComplete = false;
@@ -220,7 +232,12 @@ namespace Mycelium.Fabric.Agent.Hypha
 
                 await using var tools = await this.Toolbox.OpenAsync(appCapability, cancellationToken);
                 using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = tools.Tools });
+
+                // For a client that shows the apps, a view that shows a result ends the answer: the user goes on from the view. The
+                // LLM learns it with the message, from the tools of the session that have an app, the same that end the answer.
+                var answerTools = appCapability is null ? tools.Tools : AppAnswerTool.ForAnswer(tools.Tools, tools.AppResourceUris);
+                request = appCapability is null ? request : WithNote(request, HyphaInstructions.ForApps(tools.AppResourceUris.Keys));
+                var runOptions = new ChatClientAgentRunOptions(new ChatOptions { Tools = answerTools });
                 await using var updates = this.Agent.RunStreamingAsync(request, conversation.Session, runOptions, silence.Token).GetAsyncEnumerator(silence.Token);
 
                 while (await this.MoveNextAsync(updates, silence, answer.LastOrDefault(), runningCalls.Count > 0, cancellationToken))
@@ -237,6 +254,15 @@ namespace Mycelium.Fabric.Agent.Hypha
 
                     // Only a client that shows the apps gets them.
                     yield return AddApps(update, answer, tools.AppResourceUris, appCapability is not null);
+                }
+
+                var missingResults = this.GiveMissingResults(conversation.Session, answer);
+
+                if (missingResults is not null)
+                {
+                    answer.Add(missingResults);
+
+                    yield return missingResults;
                 }
 
                 isComplete = true;
@@ -303,6 +329,34 @@ namespace Mycelium.Fabric.Agent.Hypha
             {
                 throw new TimeoutException($"The LLM sent nothing for {timeout.TotalSeconds} s.", exception);
             }
+        }
+
+        /// <summary>
+        /// Gives their result to the calls of a whole answer that have none, in the history that the LLM reads, which the agent has
+        /// stored. A view ends the answer after the last call of its round that runs a tool (see <see cref="AppAnswerTool"/>): the
+        /// calls of tools that do not exist, after it in the round, then miss the result that the agent framework gives them, and
+        /// the API of the LLM demands a result for each call.
+        /// </summary>
+        /// <param name="session">The session of the conversation.</param>
+        /// <param name="answer">The parts of the answer.</param>
+        /// <returns>The part of the answer that holds the results, or <c>null</c> when each call has its result.</returns>
+        private ChatResponseUpdate GiveMissingResults(AgentSession session, IEnumerable<ChatResponseUpdate> answer)
+        {
+            var contents = answer.SelectMany(update => update.Contents).ToList();
+            var resultIds = contents.OfType<FunctionResultContent>().Select(result => result.CallId).ToHashSet();
+            var callsWithoutResult = contents.OfType<FunctionCallContent>().Where(call => !resultIds.Contains(call.CallId));
+
+            // The result that the agent framework gives to the call of a tool that does not exist.
+            List<AIContent> results = [.. callsWithoutResult.Select(call => new FunctionResultContent(call.CallId, $"Error: Requested function \"{call.Name}\" not found."))];
+
+            if (results.Count == 0)
+            {
+                return null;
+            }
+
+            this.History.SetMessages(session, [.. this.History.GetMessages(session), new ChatMessage(ChatRole.Tool, results)]);
+
+            return new ChatResponseUpdate(ChatRole.Tool, results) { MessageId = Guid.CreateVersion7().ToString() };
         }
 
         /// <summary>

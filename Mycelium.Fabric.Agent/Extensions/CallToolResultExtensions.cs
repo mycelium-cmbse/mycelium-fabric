@@ -18,6 +18,8 @@ namespace Mycelium.Fabric.Agent.Extensions
     using ModelContextProtocol;
     using ModelContextProtocol.Protocol;
 
+    using Mycelium.Fabric.Mcp.Tools;
+
     /// <summary>
     /// Extension methods that give the LLM what it needs of the result of a tool of the Fabric MCP server.
     /// </summary>
@@ -45,6 +47,28 @@ namespace Mycelium.Fabric.Agent.Extensions
                 }
 
                 return new TextContent(text) { RawRepresentation = result };
+            }
+
+            /// <summary>
+            /// Tells whether the result is a batch that Fabric has refused. Its view shows the problems of the batch, but nothing
+            /// has been applied and the user has nothing to decide: the LLM still has to correct the batch and send it again.
+            /// </summary>
+            /// <returns>
+            /// <c>true</c> when the structured content of the result is a <see cref="BatchReview"/> whose status is
+            /// <see cref="BatchReviewStatus.Refused"/>.
+            /// </returns>
+            /// <exception cref="ArgumentNullException">Thrown when the result is <c>null</c>.</exception>
+            public bool IsRefusedBatch()
+            {
+                ArgumentNullException.ThrowIfNull(result);
+
+                // The name of the status in JSON, as the server writes the review for the view.
+                var statusName = McpJsonUtilities.DefaultOptions.PropertyNamingPolicy?.ConvertName(nameof(BatchReview.Status)) ?? nameof(BatchReview.Status);
+
+                return result.StructuredContent is { ValueKind: JsonValueKind.Object } review
+                    && review.TryGetProperty(statusName, out var status)
+                    && status.ValueKind == JsonValueKind.String
+                    && status.GetString() == nameof(BatchReviewStatus.Refused);
             }
         }
     }

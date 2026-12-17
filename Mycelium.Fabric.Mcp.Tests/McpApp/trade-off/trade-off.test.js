@@ -225,7 +225,7 @@ async function answerStudy(page, newStudy) {
  */
 function options(page) {
     return byId(page, "options").querySelectorAll(".tr-option").map(card => [
-        card.querySelector(".tr-rank").textContent + (card.classList.contains("on") ? "*" : "") + " (" + card.querySelector(".tr-rank").className + ")",
+        card.querySelector(".tr-rank").textContent + (card.getAttribute("aria-pressed") === "true" ? "*" : "") + " (" + card.querySelector(".tr-rank").className + ")",
         card.querySelector(".tr-name").textContent,
         card.querySelector(".tr-totals").textContent,
         card.querySelector(".tr-checks").textContent
@@ -585,6 +585,39 @@ describe("trade-off view", () => {
             assert.equal(chart.querySelector(".tr-limit-label").textContent, "REQ-MASS · 120 kg");
         });
 
+        it("fills the room of the centre card in the wide layout, and draws the chart again only when the room changes", async () => {
+            await open(study());
+            const chart = byId(page, "chart");
+            globalThis.window.matchMedia = query => ({ matches: query === "(min-width: 900px)" });
+            Object.assign(chart, { clientWidth: 820, clientHeight: 610 });
+
+            page.resize();
+            const drawn = chart.querySelector("svg");
+            const middle = drawn.querySelector(".tr-axis").getAttribute("x");
+            page.resize();
+            const kept = chart.querySelector("svg") === drawn;
+            chart.clientWidth = 1020;
+            page.resize();
+
+            assert.deepEqual([drawn.getAttribute("viewBox"), middle, kept], ["0 0 820 610", "430", true]);
+            assert.equal(chart.querySelector("svg").getAttribute("viewBox"), "0 0 1020 610");
+        });
+
+        it("keeps the proportions of the chart in a narrow page, and its default size while the view has no room", async () => {
+            await open(study());
+            const chart = byId(page, "chart");
+            globalThis.window.matchMedia = () => ({ matches: false });
+            const sizes = [];
+
+            for (const width of [700, 420, 0]) {
+                chart.clientWidth = width;
+                page.resize();
+                sizes.push(chart.querySelector("svg").getAttribute("viewBox"));
+            }
+
+            assert.deepEqual(sizes, ["0 0 700 360", "0 0 420 240", "0 0 560 320"]);
+        });
+
         it("draws a single total as bars, today then each best option, with the limit across them and its legend", async () => {
             await open(study({ attributes: [{ name: "mass", unit: "kg" }], axes: ["mass"], objectives: [{ attribute: "mass", direction: "Minimize" }] }));
 
@@ -672,7 +705,7 @@ describe("trade-off view", () => {
 
             byId(page, "chart").querySelectorAll("td").find(cell => cell.dataset.option === 3).dispatch("click");
 
-            assert.deepEqual(byId(page, "options").querySelectorAll(".tr-option.on").map(card => card.dataset.option), [3]);
+            assert.deepEqual(byId(page, "options").querySelectorAll('.tr-option[aria-pressed="true"]').map(card => card.dataset.option), [3]);
             assert.deepEqual(byId(page, "chart").querySelectorAll("th.on").map(cell => cell.dataset.option), [3]);
         });
     });
@@ -970,6 +1003,40 @@ describe("trade-off view", () => {
             ]);
             assert.equal(options(page)[2].startsWith("3*"), true);
             assert.equal(points(page).at(-1).startsWith("pt pt-best pt-rank3 | 3"), true);
+        });
+
+        it("tells which option is chosen without colour: a pressed button with a check mark", async () => {
+            await open(study());
+            const cards = byId(page, "options").querySelectorAll(".tr-option");
+
+            assert.deepEqual(cards.map(card => [card.role, card.tabIndex, card.getAttribute("aria-pressed"), card.querySelectorAll("svg").length]), [
+                ["button", 0, "true", 1],
+                ["button", 0, "false", 0],
+                ["button", 0, "false", 0]
+            ]);
+        });
+
+        it("selects the option that has the focus with Enter or Space, and keeps the focus on it", async () => {
+            await open(study());
+
+            const space = byId(page, "options").querySelectorAll(".tr-option")[1].querySelector(".tr-name").dispatch("keydown", { key: " " });
+            const afterSpace = [byId(page, "pick").children[0].textContent, page.document.activeElement === byId(page, "options").querySelectorAll(".tr-option")[1]];
+            const enter = byId(page, "options").querySelectorAll(".tr-option")[2].dispatch("keydown", { key: "Enter" });
+
+            assert.deepEqual([space.defaultPrevented, enter.defaultPrevented], [true, true]);
+            assert.deepEqual(afterSpace, ["Option 2, chosen by you: camera: A · xBandTransmitter: current", true]);
+            assert.equal(options(page)[2].startsWith("3*"), true);
+            assert.equal(page.document.activeElement, byId(page, "options").querySelectorAll(".tr-option")[2]);
+        });
+
+        it("ignores the other keys, and the keys outside an option", async () => {
+            await open(study());
+
+            const tab = byId(page, "options").querySelectorAll(".tr-option")[1].dispatch("keydown", { key: "Tab" });
+            const outside = byId(page, "options").dispatch("keydown", { key: "Enter" });
+
+            assert.deepEqual([tab.defaultPrevented, outside.defaultPrevented], [false, false]);
+            assert.equal(options(page)[0].startsWith("1*"), true);
         });
 
         it("ignores a click outside the options", async () => {
