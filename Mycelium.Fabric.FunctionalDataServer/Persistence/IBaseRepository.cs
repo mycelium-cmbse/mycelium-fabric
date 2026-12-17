@@ -17,20 +17,21 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using Mycelium.SDK.DTO;
 
     /// <summary>
-    /// The non-generic base of the type repositories: it identifies them as one family for registration and reads the stored objects of an
-    /// abstract class as <see cref="IThing"/>, whatever their concrete classes.
+    /// The non-generic base of the type repositories: it identifies them as one family for registration and reads the stored objects of a class
+    /// that has subclasses, an abstract class or a concrete parent, as <see cref="IThing"/>, whatever the concrete classes of its subtree they
+    /// belong to.
     /// </summary>
     public interface IBaseRepository
     {
         /// <summary>
-        /// Reads the stored objects of the abstract class of this repository among the specified identifiers.
+        /// Reads the stored objects of the class of this repository, of whatever concrete class of its subtree, among the specified identifiers.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the queries.</param>
         /// <param name="ids">The identifiers of the objects to read.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
         /// <returns>
-        /// The stored objects found, in no guaranteed order; identifiers with no object of a concrete subclass are skipped, and an empty list of
-        /// identifiers gives an empty list without a query.
+        /// The stored objects found, in no guaranteed order; identifiers with no object of a concrete class of the subtree are skipped, and an empty
+        /// list of identifiers gives an empty list without a query.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="ids"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>

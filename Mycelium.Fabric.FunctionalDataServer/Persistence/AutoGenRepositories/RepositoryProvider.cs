@@ -23,15 +23,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using Mycelium.SDK.DTO;
 
     /// <summary>
-    /// Provides the repository of an abstract class from its class kind, the modeled class name, so that the objects of its concrete
-    /// subclasses are read through one repository, and the class kinds of those concrete subclasses. A concrete class has no repository and
-    /// is read through its own data access object.
+    /// Provides the repository of a class that has subclasses from its class kind, the modeled class name, so that the objects of the
+    /// concrete classes of its subtree are read through one repository, and the class kinds of those concrete classes. A concrete class
+    /// without subclasses has no repository and is read through its own data access object.
     /// </summary>
     [GeneratedCode("Mycelium.SDK", "latest")]
     public sealed class RepositoryProvider : IRepositoryProvider
     {
         /// <summary>
-        /// Maps the class kind of each abstract class, compared ordinally, to the resolution of its repository through dependency injection.
+        /// Maps the class kind of each class that has subclasses, compared ordinally, to the resolution of its repository through dependency
+        /// injection.
         /// </summary>
         private static readonly IReadOnlyDictionary<string, Func<IServiceProvider, IBaseRepository>> RepositoryMap =
             new Dictionary<string, Func<IServiceProvider, IBaseRepository>>(StringComparer.Ordinal)
@@ -43,8 +44,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             };
 
         /// <summary>
-        /// Maps the class kind of each abstract class, compared ordinally, to the class kinds of the concrete classes of its subtree, in the
-        /// order of the constructor of its repository.
+        /// Maps the class kind of each class that has subclasses, compared ordinally, to the class kinds of the concrete classes of its
+        /// subtree, in the order of the constructor of its repository.
         /// </summary>
         private static readonly IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConcreteClassKindsMap =
             new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
@@ -115,10 +116,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         private IServiceProvider ServiceProvider { get; }
 
         /// <summary>
-        /// Resolves the repository that reads the objects of the concrete subclasses of an abstract class kind.
+        /// Resolves the repository that reads the objects of the concrete classes of the subtree of a class kind that has subclasses.
         /// </summary>
         /// <param name="classKind">
-        /// The class kind: the modeled name of an abstract class.
+        /// The class kind: the modeled name of a class that has subclasses.
         /// </param>
         /// <returns>
         /// The repository of <paramref name="classKind" />.
@@ -127,7 +128,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// Thrown when <paramref name="classKind" /> is <see langword="null" />.
         /// </exception>
         /// <exception cref="ArgumentException">
-        /// Thrown when <paramref name="classKind" /> is not the name of a modeled abstract class.
+        /// Thrown when <paramref name="classKind" /> is not the name of a modeled class that has subclasses.
         /// </exception>
         public IBaseRepository Resolve(string classKind)
         {
@@ -137,17 +138,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Resolves the repository of a class kind when it names an abstract class, so that a caller holding a class kind that may be
-        /// abstract or concrete chooses between the repository and the data access object without catching an exception.
+        /// Resolves the repository of a class kind when it names a class that has subclasses, so that a caller holding a class kind that may
+        /// or may not have subclasses chooses between the repository and the data access object without catching an exception.
         /// </summary>
         /// <param name="classKind">
         /// The class kind: the modeled name of a class, abstract or concrete.
         /// </param>
         /// <param name="repository">
-        /// The repository of <paramref name="classKind" /> when it names an abstract class; otherwise <see langword="null" />.
+        /// The repository of <paramref name="classKind" /> when it names a class that has subclasses; otherwise <see langword="null" />.
         /// </param>
         /// <returns>
-        /// <see langword="true" /> when <paramref name="classKind" /> names an abstract class; otherwise <see langword="false" />.
+        /// <see langword="true" /> when <paramref name="classKind" /> names a class that has subclasses; otherwise <see langword="false" />.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="classKind" /> is <see langword="null" />.
@@ -169,18 +170,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
-        /// Queries the class kinds of the concrete classes of the subtree of a class kind when it names an abstract class, so that a caller
-        /// learns them without resolving a repository.
+        /// Queries the class kinds of the concrete classes of the subtree of a class kind when it names a class that has subclasses, so that
+        /// a caller learns them without resolving a repository.
         /// </summary>
         /// <param name="classKind">
         /// The class kind: the modeled name of a class, abstract or concrete.
         /// </param>
         /// <param name="concreteClassKinds">
         /// The class kinds of the concrete classes of the subtree of <paramref name="classKind" />, in the order of the constructor of its
-        /// repository, when it names an abstract class; otherwise <see langword="null" />.
+        /// repository, when it names a class that has subclasses; otherwise <see langword="null" />.
         /// </param>
         /// <returns>
-        /// <see langword="true" /> when <paramref name="classKind" /> names an abstract class; otherwise <see langword="false" />.
+        /// <see langword="true" /> when <paramref name="classKind" /> names a class that has subclasses; otherwise <see langword="false" />.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="classKind" /> is <see langword="null" />.

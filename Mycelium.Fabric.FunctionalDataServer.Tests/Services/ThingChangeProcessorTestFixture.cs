@@ -38,6 +38,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
         private static readonly string[] ContainmentErrorCodes = ["thing.owner.missing", "thing.reference.unknown"];
 
+        private static readonly string[] CreateSteps =
+        [
+            $"StoreCreateAsync {ClassKind}", $"StoreCreateAsync {PolicyClassKind}", $"ApplyOppositeCollectionsAsync {ClassKind}",
+            $"ApplyOppositeCollectionsAsync {PolicyClassKind}", "CommitAsync"
+        ];
+
+        private static readonly string[] UpdateSteps = [$"StoreUpdateAsync {ClassKind}", $"ApplyOppositeCollectionsAsync {ClassKind}", "CommitAsync"];
+
         private readonly Guid actingUserId = Guid.NewGuid();
         private readonly Guid organizationId = Guid.NewGuid();
         private Mock<IThingRepository> thingRepository;
@@ -50,15 +58,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         private Mock<IManagedValueProvider> managedValueProvider;
         private FakeLogger<ThingChangeProcessor> logger;
         private List<IThing> storedThings;
+        private List<string> steps;
         private ThingChangeProcessor processor;
 
         [SetUp]
         public void SetUp()
         {
+            this.steps = [];
             this.transaction = new Mock<IDataStoreTransaction>();
             this.transactionScope = new Mock<ITransactionScope>(MockBehavior.Strict);
             this.transactionScope.Setup(scope => scope.Transaction).Returns(this.transaction.Object);
-            this.transactionScope.Setup(scope => scope.CommitAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success);
+
+            this.transactionScope.Setup(scope => scope.CommitAsync(It.IsAny<CancellationToken>())).Callback(() => this.steps.Add("CommitAsync"))
+                .ReturnsAsync(Result.Success);
+
             this.transactionScope.Setup(scope => scope.RollbackAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             this.transactionScope.Setup(scope => scope.DisposeAsync()).Returns(ValueTask.CompletedTask);
             this.databaseHandler = new Mock<IDatabaseHandler>();
@@ -211,7 +224,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                 Assert.That(project.Policy, Is.EqualTo(policy.Id));
                 Assert.That(policy.OwningProject, Is.EqualTo(project.Id));
                 Assert.That(this.CountLogged(LogLevel.Information, "Create of FunctionalProject completed with 2 objects"), Is.EqualTo(1));
+                Assert.That(this.steps, Is.EqualTo(CreateSteps));
             }
+
+            // The collections stored through their opposite are put back once per class, with the objects of that class.
+            this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.Is<IReadOnlyList<IThing>>(things => things.SequenceEqual(new IThing[] { project })),
+                this.transaction.Object, It.IsAny<CancellationToken>()), Times.Once);
+
+            this.policyService.Verify(service => service.ApplyOppositeCollectionsAsync(It.Is<IReadOnlyList<IThing>>(things => things.SequenceEqual(new IThing[] { policy })),
+                this.transaction.Object, It.IsAny<CancellationToken>()), Times.Once);
 
             this.projectService.Verify(service => service.AssignManagedValuesOnCreate(project, this.actingUserId), Times.Once);
             this.policyService.Verify(service => service.AssignManagedValuesOnCreate(policy, this.actingUserId), Times.Once);
@@ -261,6 +282,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             }
 
             this.projectService.Verify(service => service.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()), Times.Once);
+
+            // The failed creates put back no collection.
+            this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<IDataStoreTransaction>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+
             this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Exactly(3));
         }
 
@@ -430,6 +456,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                 Assert.That(this.CountLogged(LogLevel.Warning, "Create of FunctionalProject failed"), Is.EqualTo(0));
             }
 
+            this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<IDataStoreTransaction>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+
             this.transactionScope.Verify(scope => scope.RollbackAsync(It.IsAny<CancellationToken>()), Times.Once);
             this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
@@ -539,7 +568,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             {
                 Assert.That(updated.Value, Is.EqualTo(new IThing[] { project }));
                 Assert.That(this.CountLogged(LogLevel.Information, "Update of FunctionalProject completed with 1 objects"), Is.EqualTo(1));
+                Assert.That(this.steps, Is.EqualTo(UpdateSteps));
             }
+
+            this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.Is<IReadOnlyList<IThing>>(things => things.SequenceEqual(new IThing[] { project })),
+                this.transaction.Object, It.IsAny<CancellationToken>()), Times.Once);
 
             this.projectService.Verify(service => service.AssignManagedValuesOnUpdate(project, this.actingUserId), Times.Exactly(3));
             this.projectService.Verify(service => service.PrepareUpdateAsync(project, this.transaction.Object, It.IsAny<CancellationToken>()), Times.Exactly(3));
@@ -551,6 +584,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             var vanished = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
 
             Assert.That(vanished.FirstError.Code, Is.EqualTo(DataStoreErrors.NotFoundCode));
+
+            // A write error ends the update before the collections are put back.
+            this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<IDataStoreTransaction>(),
+                It.IsAny<CancellationToken>()), Times.Once);
 
             this.managedValueProvider.Setup(provider => provider.QueryActingUserId()).Throws<InvalidOperationException>();
             var unauthorized = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
@@ -692,36 +729,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.transactionScope.Verify(scope => scope.CommitAsync(It.IsAny<CancellationToken>()), Times.Once);
         }
 
-        private static Mock<IThingService> CreateServiceMock(string classKind)
-        {
-            var service = new Mock<IThingService>(MockBehavior.Strict);
-
-            service.Setup(thingService => thingService.ClassKind).Returns(classKind);
-            service.Setup(thingService => thingService.RequiresOwner).Returns(true);
-            service.Setup(thingService => thingService.AssignManagedValuesOnCreate(It.IsAny<IThing>(), It.IsAny<Guid>()));
-            service.Setup(thingService => thingService.AssignManagedValuesOnUpdate(It.IsAny<IThing>(), It.IsAny<Guid>()));
-
-            service.Setup(thingService => thingService.PrepareCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Result.Success);
-
-            service.Setup(thingService => thingService.PrepareUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Result.Success);
-
-            service.Setup(thingService => thingService.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IThing thing, IDataStoreTransaction _, CancellationToken _) => ErrorOrFactory.From(thing));
-
-            service.Setup(thingService => thingService.StoreUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IThing thing, IDataStoreTransaction _, CancellationToken _) => ErrorOrFactory.From(thing));
-
-            service.Setup(thingService => thingService.CheckReadAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Result.Success);
-
-            service.Setup(thingService => thingService.DeleteThingAsync(It.IsAny<Guid>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Result.Deleted);
-
-            return service;
-        }
-
         private static void AddIdWhenSet(Dictionary<string, HashSet<Guid>> idsByClassKind, string classKind, Guid id)
         {
             if (id != Guid.Empty)
@@ -746,6 +753,43 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         private static Task<ErrorOr<IReadOnlyList<IThing>>> ReadResult(IReadOnlyList<IThing> things)
         {
             return Task.FromResult(ErrorOrFactory.From(things));
+        }
+
+        private Mock<IThingService> CreateServiceMock(string classKind)
+        {
+            var service = new Mock<IThingService>(MockBehavior.Strict);
+
+            service.Setup(thingService => thingService.ClassKind).Returns(classKind);
+            service.Setup(thingService => thingService.RequiresOwner).Returns(true);
+            service.Setup(thingService => thingService.AssignManagedValuesOnCreate(It.IsAny<IThing>(), It.IsAny<Guid>()));
+            service.Setup(thingService => thingService.AssignManagedValuesOnUpdate(It.IsAny<IThing>(), It.IsAny<Guid>()));
+
+            service.Setup(thingService => thingService.PrepareCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            service.Setup(thingService => thingService.PrepareUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            service.Setup(thingService => thingService.StoreCreateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.steps.Add($"StoreCreateAsync {classKind}"))
+                .ReturnsAsync((IThing thing, IDataStoreTransaction _, CancellationToken _) => ErrorOrFactory.From(thing));
+
+            service.Setup(thingService => thingService.StoreUpdateAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.steps.Add($"StoreUpdateAsync {classKind}"))
+                .ReturnsAsync((IThing thing, IDataStoreTransaction _, CancellationToken _) => ErrorOrFactory.From(thing));
+
+            service.Setup(thingService => thingService.ApplyOppositeCollectionsAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<IDataStoreTransaction>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback(() => this.steps.Add($"ApplyOppositeCollectionsAsync {classKind}"))
+                .Returns(Task.CompletedTask);
+
+            service.Setup(thingService => thingService.CheckReadAsync(It.IsAny<IThing>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            service.Setup(thingService => thingService.DeleteThingAsync(It.IsAny<Guid>(), It.IsAny<IDataStoreTransaction>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Deleted);
+
+            return service;
         }
 
         private FunctionalProject CreateProject()

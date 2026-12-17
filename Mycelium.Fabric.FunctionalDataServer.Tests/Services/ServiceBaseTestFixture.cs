@@ -11,6 +11,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -229,6 +230,36 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             }
 
             this.dao.Verify(dao => dao.UpdateAsync(this.transaction.Object, project, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [Test]
+        public async Task VerifyApplyOppositeCollectionsAsync()
+        {
+            IThingService thingService = this.service;
+            var project = this.CreateProject();
+            var secondProject = this.CreateProject();
+            using var cancellationTokenSource = new CancellationTokenSource();
+
+            this.dao.Setup(dao => dao.ApplyOppositeCollectionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<IReadOnlyList<IFunctionalProject>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+
+            await thingService.ApplyOppositeCollectionsAsync([project, secondProject], this.transaction.Object, cancellationTokenSource.Token);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => thingService.ApplyOppositeCollectionsAsync([project, new User { Id = Guid.NewGuid() }], this.transaction.Object,
+                    CancellationToken.None), Throws.ArgumentException.With.Message.Contains(ClassKind));
+
+                Assert.That(() => thingService.ApplyOppositeCollectionsAsync(null, this.transaction.Object, CancellationToken.None), Throws.ArgumentNullException);
+            }
+
+            this.dao.Verify(dao => dao.ApplyOppositeCollectionsAsync(this.transaction.Object,
+                It.Is<IReadOnlyList<IFunctionalProject>>(projects => projects.SequenceEqual(new IFunctionalProject[] { project, secondProject })),
+                cancellationTokenSource.Token), Times.Once);
+
+            this.dao.Verify(dao => dao.ApplyOppositeCollectionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<IReadOnlyList<IFunctionalProject>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]

@@ -138,5 +138,23 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <exception cref="NpgsqlException">The database fails the statement in a way that maps to no data-store error.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
         Task<ErrorOr<bool>> DeleteAsync(IDataStoreTransaction transaction, Guid id, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Replaces, in each specified object, every collection stored through its opposite reference with the list the data store holds, read
+        /// in one query for all of them. Such a collection is never written from its own side, so the list an object carries can differ from the
+        /// stored one.
+        /// </summary>
+        /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
+        /// <param name="dtos">The objects that receive the stored collections, identified by their <see cref="IThing.Id"/>.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// A task that completes when every object holds the stored collections; no query runs for an empty list or for a class without a
+        /// collection stored through its opposite.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dtos"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
+        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+        Task ApplyOppositeCollectionsAsync(IDataStoreTransaction transaction, IReadOnlyList<TDto> dtos, CancellationToken cancellationToken);
     }
 }

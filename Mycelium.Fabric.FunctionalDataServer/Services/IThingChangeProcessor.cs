@@ -47,7 +47,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
         /// <param name="things">The objects to create.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects created, the created parts included, or the errors of the creation, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects created, the created parts included, which list in their collections stored through their opposite what the data store
+        /// holds; or the errors of the creation, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         Task<ErrorOr<IReadOnlyList<IThing>>> CreateAsync(string classKind, IReadOnlyList<IThing> things, CancellationToken cancellationToken);
 
@@ -57,7 +60,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
         /// <param name="things">The new states of the objects, each identified by its <see cref="IThing.Id"/>.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects updated, or the errors of the update, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects updated, which list in their collections stored through their opposite what the data store holds; or the errors of the
+        /// update, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         Task<ErrorOr<IReadOnlyList<IThing>>> UpdateAsync(string classKind, IReadOnlyList<IThing> things, CancellationToken cancellationToken);
 

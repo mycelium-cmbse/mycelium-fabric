@@ -216,7 +216,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// </summary>
         /// <param name="things">The objects to create.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects created, the created parts included, or the errors of the creation, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects created, the created parts included, which list in their collections stored through their opposite what the data store
+        /// holds; or the errors of the creation, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> CreateAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
@@ -228,7 +231,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// </summary>
         /// <param name="things">The new states of the objects, each identified by its <see cref="IThing.Id"/>.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects updated, or the errors of the update, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects updated, which list in their collections stored through their opposite what the data store holds; or the errors of the
+        /// update, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
@@ -406,6 +412,25 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             var hook = await this.OnAfterUpdateAsync(updated.Value, transaction, cancellationToken);
 
             return hook.IsError ? hook.Errors : updated.Value.ToErrorOr<IThing>();
+        }
+
+        /// <summary>
+        /// Replaces, in each specified object, every collection stored through its opposite reference with the list the data store holds, through
+        /// the data access object of the class.
+        /// </summary>
+        /// <param name="things">The objects written, each of the class of this service.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>A task that completes when every object holds the stored collections.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="things"/> or one of its objects is null.</exception>
+        /// <exception cref="ArgumentException">An object of <paramref name="things"/> is not of the class of this service.</exception>
+        Task IThingService.ApplyOppositeCollectionsAsync(IReadOnlyList<IThing> things, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(things);
+
+            TThing[] typedThings = [.. things.Select(this.Cast)];
+
+            return this.Dao.ApplyOppositeCollectionsAsync(transaction, typedThings, cancellationToken);
         }
 
         /// <summary>

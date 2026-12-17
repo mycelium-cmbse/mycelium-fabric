@@ -22,7 +22,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// <summary>
     /// Reads stored objects without the caller naming their concrete class: by identifier, after reading the class kind from the
     /// <c>fabric.thing</c> root table; by several identifiers, through the type repository of <c>Thing</c>; and by declared type, through the
-    /// type repository of an abstract class or the data access object of a concrete one.
+    /// type repository of a class that has subclasses, an abstract class or a concrete parent, or the data access object of a concrete class
+    /// without subclasses.
     /// </summary>
     [ExcludeFromCodeCoverage]
     public class ThingRepository : IThingRepository
@@ -31,7 +32,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// Initializes a new instance of the <see cref="ThingRepository"/> class.
         /// </summary>
         /// <param name="daoProvider">The provider of the data access object of each concrete class kind.</param>
-        /// <param name="repositoryProvider">The provider of the type repository of each abstract class kind.</param>
+        /// <param name="repositoryProvider">The provider of the type repository of each class kind that has subclasses.</param>
         /// <param name="thingTypeRepository">The type repository of <c>Thing</c>, which reads the objects of every concrete class.</param>
         /// <exception cref="ArgumentNullException">
         /// <paramref name="daoProvider"/>, <paramref name="repositoryProvider"/> or <paramref name="thingTypeRepository"/> is null.
@@ -49,7 +50,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         private IDaoProvider DaoProvider { get; }
 
         /// <summary>
-        /// Gets the provider of the type repository of each abstract class kind.
+        /// Gets the provider of the type repository of each class kind that has subclasses.
         /// </summary>
         private IRepositoryProvider RepositoryProvider { get; }
 
@@ -133,7 +134,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
         /// <summary>
         /// Reads the stored objects of the class that a class kind names, and of its subclasses, among the specified identifiers: through the type
-        /// repository when the class is abstract, and otherwise through the data access object of the class.
+        /// repository when the class has subclasses, and otherwise through the data access object of the class.
         /// </summary>
         /// <param name="transaction">The caller's open transaction, whose connection executes the queries.</param>
         /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
@@ -169,10 +170,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
         /// <summary>
         /// Gives the class kinds whose objects the class that a class kind names can hold, without a query and without resolving a repository: those
-        /// that <see cref="IRepositoryProvider.TryQueryConcreteClassKinds"/> holds when the class is abstract, and otherwise the class kind itself.
+        /// that <see cref="IRepositoryProvider.TryQueryConcreteClassKinds"/> holds when the class has subclasses, and otherwise the class kind
+        /// itself.
         /// </summary>
         /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
-        /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>
+        /// <returns>
+        /// The class kinds of the concrete classes of the subtree when the class has subclasses; otherwise <paramref name="classKind"/> alone.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
         public IReadOnlyCollection<string> QueryConcreteClassKinds(string classKind)
         {

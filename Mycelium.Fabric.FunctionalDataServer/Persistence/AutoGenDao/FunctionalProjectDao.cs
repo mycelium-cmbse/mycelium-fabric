@@ -158,6 +158,22 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             """;
 
         /// <summary>
+        /// Gets the query that reads, for the stored objects of this class among several identifiers, each collection stored through its opposite
+        /// reference, as an array of the identifiers of the objects whose opposite column references the object, ordered by identifier and in the
+        /// order of the read query, and then the identifier of the object as its last column, for <see cref="ApplyOppositeCollections" />.
+        /// </summary>
+        protected override string ReadOppositeCollectionsSql => """
+            SELECT
+                COALESCE((SELECT array_agg(opposite.id ORDER BY opposite.id) FROM fabric.branch_protection_rule AS opposite WHERE opposite.owning_project = thing.id), '{}'::uuid[]),
+                COALESCE((SELECT array_agg(opposite.id ORDER BY opposite.id) FROM fabric.ownership AS opposite WHERE opposite.owning_project = thing.id), '{}'::uuid[]),
+                COALESCE((SELECT array_agg(opposite.id ORDER BY opposite.id) FROM fabric.project_member AS opposite WHERE opposite.owning_project = thing.id), '{}'::uuid[]),
+                COALESCE((SELECT array_agg(opposite.id ORDER BY opposite.id) FROM fabric.review AS opposite WHERE opposite.owning_project = thing.id), '{}'::uuid[]),
+                thing.id
+            FROM fabric.thing
+            WHERE thing.id = ANY(@ids) AND thing.class_kind = @class_kind;
+            """;
+
+        /// <summary>
         /// Queries the statement that reads the stored objects of this class whose «index» property has the searched stored text value, ordered
         /// by identifier. The class kind and the JSON member are written as literals so that PostgreSQL can use the value index of the property.
         /// </summary>
@@ -211,6 +227,25 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
             dto.CreatedOn = reader.GetFieldValue<DateTime>(0);
             dto.UpdatedOn = reader.GetFieldValue<DateTime>(1);
             dto.CreatedBy = reader.GetFieldValue<Guid>(2);
+        }
+
+        /// <summary>
+        /// Applies to a written object each collection stored through its opposite reference, read by position from the columns that precede
+        /// the identifier in the row returned by <see cref="ReadOppositeCollectionsSql" />, so that the object lists what the data store holds
+        /// whatever list it carried.
+        /// </summary>
+        /// <param name="dto">
+        /// The written object, which receives the stored collections.
+        /// </param>
+        /// <param name="reader">
+        /// The reader positioned on the row of <paramref name="dto" /> that the query returned, whose last column is its identifier.
+        /// </param>
+        protected override void ApplyOppositeCollections(IFunctionalProject dto, NpgsqlDataReader reader)
+        {
+            dto.BranchRules = [.. reader.GetFieldValue<Guid[]>(0)];
+            dto.Defines = [.. reader.GetFieldValue<Guid[]>(1)];
+            dto.Involves = [.. reader.GetFieldValue<Guid[]>(2)];
+            dto.Reviews = [.. reader.GetFieldValue<Guid[]>(3)];
         }
 
         /// <summary>

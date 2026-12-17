@@ -77,7 +77,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// </summary>
         /// <param name="things">The objects to create.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The objects created, or the errors of the creation.</returns>
+        /// <returns>
+        /// The objects created, which list in their collections stored through their opposite what the data store holds, or the errors of the
+        /// creation.
+        /// </returns>
         Task<ErrorOr<IReadOnlyList<IThing>>> CreateAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken);
 
         /// <summary>
@@ -85,7 +88,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// </summary>
         /// <param name="things">The new states of the objects, each identified by its <see cref="IThing.Id"/>.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The objects updated, or the errors of the update.</returns>
+        /// <returns>
+        /// The objects updated, which list in their collections stored through their opposite what the data store holds, or the errors of the
+        /// update.
+        /// </returns>
         Task<ErrorOr<IReadOnlyList<IThing>>> UpdateAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken);
 
         /// <summary>

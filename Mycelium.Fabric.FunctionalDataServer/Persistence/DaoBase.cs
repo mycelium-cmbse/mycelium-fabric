@@ -102,6 +102,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         protected abstract string DeleteSql { get; }
 
         /// <summary>
+        /// Gets the query that reads, for the stored objects of the concrete class among the bound identifiers, each collection stored through its
+        /// opposite reference and then the identifier of the object as the last column; this base implementation returns <see langword="null"/>,
+        /// for a class without such a collection.
+        /// </summary>
+        protected virtual string ReadOppositeCollectionsSql => null;
+
+        /// <summary>
         /// Gets the class kind of this data access object, for callers that hold it as an <see cref="IBaseDao"/>.
         /// </summary>
         string IBaseDao.ClassKind => this.ClassKind;
@@ -404,6 +411,52 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         }
 
         /// <summary>
+        /// Replaces, in each specified object, every collection stored through its opposite reference with the list the data store holds, read
+        /// through <see cref="ReadOppositeCollectionsSql"/> in one query for all of them and applied through
+        /// <see cref="ApplyOppositeCollections"/>.
+        /// </summary>
+        /// <param name="transaction">The caller's open transaction, whose connection executes the query.</param>
+        /// <param name="dtos">The objects that receive the stored collections, identified by their <see cref="IThing.Id"/>.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// A task that completes when every object holds the stored collections; no query runs for an empty list or when
+        /// <see cref="ReadOppositeCollectionsSql"/> is <see langword="null"/>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="dtos"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.</exception>
+        /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
+        /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+        public async Task ApplyOppositeCollectionsAsync(IDataStoreTransaction transaction, IReadOnlyList<TDto> dtos, CancellationToken cancellationToken)
+        {
+            var npgsqlTransaction = NpgsqlDataStoreTransaction.Recover(transaction);
+            ArgumentNullException.ThrowIfNull(dtos);
+
+            if (dtos.Count == 0 || this.ReadOppositeCollectionsSql is null)
+            {
+                return;
+            }
+
+            Guid[] ids = [.. dtos.Select(dto => dto.Id)];
+
+            await using var command = CreateCommand(npgsqlTransaction, this.ReadOppositeCollectionsSql);
+
+            this.AddIdentitiesParameter(command, ids);
+            this.AddClassKindParameter(command);
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var id = reader.GetFieldValue<Guid>(reader.FieldCount - 1);
+
+                foreach (var dto in dtos.Where(dto => dto.Id == id))
+                {
+                    this.ApplyOppositeCollections(dto, reader);
+                }
+            }
+        }
+
+        /// <summary>
         /// Queries the statement that reads the stored objects of the concrete class whose index has the bound <c>value</c>, ordered by identifier;
         /// this base implementation returns <see langword="null"/>, for a class with no index.
         /// </summary>
@@ -518,6 +571,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <param name="dto">The object passed in for update, which receives the returned values.</param>
         /// <param name="reader">The reader positioned on the row that the update statement returned.</param>
         protected virtual void ApplyStoredManagedValuesOnUpdate(TDto dto, NpgsqlDataReader reader)
+        {
+        }
+
+        /// <summary>
+        /// Applies to an object each collection stored through its opposite reference, read by position from the columns that precede the
+        /// identifier in the row that <see cref="ReadOppositeCollectionsSql"/> returned; this base implementation applies nothing, for a class
+        /// without such a collection.
+        /// </summary>
+        /// <param name="dto">The object that receives the stored collections.</param>
+        /// <param name="reader">The reader positioned on the row of <paramref name="dto"/>, whose last column is its identifier.</param>
+        protected virtual void ApplyOppositeCollections(TDto dto, NpgsqlDataReader reader)
         {
         }
 

@@ -93,10 +93,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 
         /// <summary>
         /// Gives the class kinds whose objects the class that a class kind names can hold, without a query and without resolving a repository: those
-        /// of the concrete subclasses of an abstract class, as the generated repository provider holds them, or the class kind itself.
+        /// of the concrete classes of the subtree of a class that has subclasses, an abstract class or a concrete parent, as the generated
+        /// repository provider holds them, or the class kind itself.
         /// </summary>
         /// <param name="classKind">The class kind: the modeled name of a class, abstract or concrete.</param>
-        /// <returns>The class kinds of the concrete subclasses when the class is abstract; otherwise <paramref name="classKind"/> alone.</returns>
+        /// <returns>
+        /// The class kinds of the concrete classes of the subtree when the class has subclasses; otherwise <paramref name="classKind"/> alone.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="classKind"/> is null.</exception>
         IReadOnlyCollection<string> QueryConcreteClassKinds(string classKind);
     }

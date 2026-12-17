@@ -26,7 +26,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     /// <summary>
     /// Implements once, for the services of every class, the parts of an operation that cross classes: its transaction, the dispatch of each object
     /// to the <see cref="IThingService"/> of its class, the acting user, the managed values, the required parts, the containment check, the
-    /// includes, the after-read check, the delete dispatch and the operation log. It reaches a class only through the <see cref="IThingService"/>
+    /// collections stored through their opposite that a write returns, the includes, the after-read check, the delete dispatch and the operation
+    /// log. It reaches a class only through the <see cref="IThingService"/>
     /// that <see cref="IThingServiceProvider"/> resolves, and names no model class or property.
     /// </summary>
     public sealed class ThingChangeProcessor : IThingChangeProcessor
@@ -149,7 +150,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
         /// <param name="things">The objects to create.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects created, the created parts included, or the errors of the creation, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects created, the created parts included, which list in their collections stored through their opposite what the data store
+        /// holds; or the errors of the creation, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> CreateAsync(string classKind, IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
@@ -165,7 +169,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="classKind">The class kind of the service whose operation was called, as logged and named in error descriptions.</param>
         /// <param name="things">The new states of the objects, each identified by its <see cref="IThing.Id"/>.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects updated, or the errors of the update, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects updated, which list in their collections stored through their opposite what the data store holds; or the errors of the
+        /// update, in which case nothing is written.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateAsync(string classKind, IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
@@ -322,13 +329,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
         /// <summary>
         /// Creates objects inside the transaction of the operation, in the order the create is defined: required parts, managed values, before
-        /// hooks and validation, containment, existing identifiers, deferred constraints, writes and after hooks.
+        /// hooks and validation, containment, existing identifiers, deferred constraints, writes and after hooks, then the collections stored
+        /// through their opposite.
         /// </summary>
         /// <param name="classKind">The class kind of the service whose operation was called.</param>
         /// <param name="requested">The objects to create.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects created, the created parts included, or the errors of the creation.</returns>
+        /// <returns>
+        /// The objects created, the created parts included, listing in their collections stored through their opposite what the data store holds,
+        /// or the errors of the creation.
+        /// </returns>
         private async Task<ErrorOr<IReadOnlyList<IThing>>> CreateThingsAsync(string classKind, IReadOnlyList<IThing> requested, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
         {
@@ -390,18 +401,22 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 created.Add(result.Value);
             }
 
+            await this.ApplyOppositeCollectionsAsync(created, transaction, cancellationToken);
+
             return created;
         }
 
         /// <summary>
         /// Updates objects inside the transaction of the operation, in the order the update is defined: managed values, before hooks and
-        /// validation, containment, stored identifiers, writes and after hooks.
+        /// validation, containment, stored identifiers, writes and after hooks, then the collections stored through their opposite.
         /// </summary>
         /// <param name="classKind">The class kind of the service whose operation was called.</param>
         /// <param name="things">The new states of the objects.</param>
         /// <param name="transaction">The open transaction of the operation.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
-        /// <returns>The objects updated, or the errors of the update.</returns>
+        /// <returns>
+        /// The objects updated, listing in their collections stored through their opposite what the data store holds, or the errors of the update.
+        /// </returns>
         private async Task<ErrorOr<IReadOnlyList<IThing>>> UpdateThingsAsync(string classKind, IReadOnlyList<IThing> things, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
         {
@@ -461,7 +476,28 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
                 updated.Add(result.Value);
             }
 
+            await this.ApplyOppositeCollectionsAsync(updated, transaction, cancellationToken);
+
             return updated;
+        }
+
+        /// <summary>
+        /// Replaces, in the objects that a create or an update wrote, every collection stored through its opposite reference with the list the data
+        /// store holds, through the service of each class among them, called once per class with the objects of that class in request order. Such
+        /// a collection is never written from its own side, so the list an object of the request carries can omit a stored object or name one whose
+        /// opposite reference names another object or none. It runs after every write of the operation, because those lists depend on the objects
+        /// the same request writes: an object written later in the request can be the one whose opposite reference fills the list.
+        /// </summary>
+        /// <param name="written">The objects the operation wrote, in request order.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>A task that completes when every written object holds the stored collections.</returns>
+        private async Task ApplyOppositeCollectionsAsync(IReadOnlyList<IThing> written, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            foreach (var classThings in written.GroupBy(this.ResolveService))
+            {
+                await classThings.Key.ApplyOppositeCollectionsAsync([.. classThings], transaction, cancellationToken);
+            }
         }
 
         /// <summary>

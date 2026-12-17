@@ -137,6 +137,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         Task<ErrorOr<IThing>> StoreUpdateAsync(IThing thing, IDataStoreTransaction transaction, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Replaces, in each specified object, every collection stored through its opposite reference with the list the data store holds, through
+        /// the data access object of the class.
+        /// </summary>
+        /// <param name="things">The objects written, each of the class of this service.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>A task that completes when every object holds the stored collections.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="things"/> or one of its objects is null.</exception>
+        /// <exception cref="ArgumentException">An object of <paramref name="things"/> is not of the class of this service.</exception>
+        Task ApplyOppositeCollectionsAsync(IReadOnlyList<IThing> things, IDataStoreTransaction transaction, CancellationToken cancellationToken);
+
+        /// <summary>
         /// Runs the before-delete hook, deletes the object through the data access object of the class, then runs the after-delete hook.
         /// </summary>
         /// <param name="id">The identifier of the object to delete, of the class of this service.</param>
