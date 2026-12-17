@@ -27,15 +27,27 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         }
 
         [Test]
-        public void VerifyQueryActingUserId()
+        public void VerifyTryQueryActingUserId()
         {
-            Assert.That(this.provider.QueryActingUserId, Throws.InvalidOperationException);
+            var queried = Guid.NewGuid();
+
+            Assert.That(() => this.provider.TryQueryActingUserId(out queried), Throws.Nothing);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.provider.TryQueryActingUserId(out queried), Is.False);
+                Assert.That(queried, Is.EqualTo(Guid.Empty));
+            }
 
             var actingUserId = Guid.NewGuid();
 
             this.provider.SetActingUserId(actingUserId);
 
-            Assert.That(this.provider.QueryActingUserId(), Is.EqualTo(actingUserId));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(this.provider.TryQueryActingUserId(out queried), Is.True);
+                Assert.That(queried, Is.EqualTo(actingUserId));
+            }
         }
 
         [Test]
@@ -46,8 +58,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             var actingUserId = Guid.NewGuid();
 
-            Assert.That(() => this.provider.SetActingUserId(actingUserId), Throws.Nothing);
-            Assert.That(this.provider.QueryActingUserId(), Is.EqualTo(actingUserId));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => this.provider.SetActingUserId(actingUserId), Throws.Nothing);
+                Assert.That(this.provider.TryQueryActingUserId(out var queried), Is.True);
+                Assert.That(queried, Is.EqualTo(actingUserId));
+            }
         }
     }
 }

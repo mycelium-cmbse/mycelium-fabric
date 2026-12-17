@@ -38,13 +38,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
-        /// Queries the identifier of the acting user of the current unit of work.
+        /// Queries the identifier of the acting user of the current unit of work, without raising an exception when none has been recorded.
         /// </summary>
-        /// <returns>The identifier of the acting user.</returns>
-        /// <exception cref="InvalidOperationException">No acting user has been recorded.</exception>
-        public Guid QueryActingUserId()
+        /// <param name="actingUserId">The identifier of the acting user, or <see cref="Guid.Empty"/> when none has been recorded.</param>
+        /// <returns><see langword="true"/> when an acting user has been recorded; otherwise <see langword="false"/>.</returns>
+        public bool TryQueryActingUserId(out Guid actingUserId)
         {
-            return this.ActingUserId ?? throw new InvalidOperationException("No acting user has been recorded for the current unit of work.");
+            actingUserId = this.ActingUserId ?? Guid.Empty;
+
+            return this.ActingUserId.HasValue;
         }
     }
 }

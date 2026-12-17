@@ -68,6 +68,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         Task<IReadOnlyList<TDto>> ReadByIdsAsync(IDataStoreTransaction transaction, IReadOnlyList<Guid> ids, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Queries whether the exact concrete class has an index with the specified name, compared ordinally; no statement is run. An index is a
+        /// property marked as an index in the model.
+        /// </summary>
+        /// <param name="indexName">The modeled name of the index property.</param>
+        /// <returns><see langword="true"/> when the class has an index named <paramref name="indexName"/>; otherwise <see langword="false"/>.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="indexName"/> is null.</exception>
+        bool HasIndex(string indexName);
+
+        /// <summary>
         /// Reads the stored objects of the exact concrete class whose index has the specified stored text value, ordered by identifier. An index
         /// is a property marked as an index in the model.
         /// </summary>
@@ -78,8 +87,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
         /// <returns>The stored objects found, or an empty list when none matches.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="transaction"/>, <paramref name="indexName"/> or <paramref name="value"/> is null.</exception>
         /// <exception cref="ArgumentException">
-        /// The class has no index named <paramref name="indexName"/>, or <paramref name="transaction"/> is not the Npgsql transaction of the Functional
-        /// Data server.
+        /// The class has no index named <paramref name="indexName"/>, which a caller rules out through <see cref="HasIndex"/>, or
+        /// <paramref name="transaction"/> is not the Npgsql transaction of the Functional Data server.
         /// </exception>
         /// <exception cref="NpgsqlException">The database rejects or fails the query.</exception>
         /// <exception cref="OperationCanceledException">The operation is canceled.</exception>

@@ -198,16 +198,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
             return this.ReadAsync(ReadByIndexOperation, queryParameter, async transaction =>
             {
-                try
-                {
-                    var things = await this.Dao.ReadByIndexAsync(transaction, indexName, value, cancellationToken);
-
-                    return ErrorOrFactory.From<IReadOnlyList<IThing>>(things);
-                }
-                catch (ArgumentException exception) when (exception.ParamName == nameof(indexName))
+                if (!this.Dao.HasIndex(indexName))
                 {
                     return Error.Validation("index.unknown", $"The class {this.ClassKind} has no index named '{indexName}'");
                 }
+
+                var things = await this.Dao.ReadByIndexAsync(transaction, indexName, value, cancellationToken);
+
+                return ErrorOrFactory.From<IReadOnlyList<IThing>>(things);
             }, cancellationToken);
         }
 

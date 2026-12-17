@@ -391,10 +391,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         {
             var project = this.CreateProject();
 
+            this.dao.Setup(dao => dao.HasIndex("name")).Returns(true);
             this.dao.Setup(dao => dao.ReadByIndexAsync(It.IsAny<IDataStoreTransaction>(), "name", "Project", It.IsAny<CancellationToken>())).ReturnsAsync([project]);
-
-            this.dao.Setup(dao => dao.ReadByIndexAsync(It.IsAny<IDataStoreTransaction>(), "unknown", "value", It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new ArgumentException("No such index.", "indexName"));
+            this.dao.Setup(dao => dao.HasIndex("unknown")).Returns(false);
 
             var found = await this.service.ReadByIndexAsync("name", "Project", new QueryParameter(), CancellationToken.None);
             var unknown = await this.service.ReadByIndexAsync("unknown", "value", new QueryParameter(), CancellationToken.None);
@@ -411,6 +410,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             this.thingChangeProcessor.Verify(processor => processor.ReadAsync(ClassKind, "ReadByIndex", It.IsAny<QueryParameter>(),
                 It.IsAny<Func<IDataStoreTransaction, Task<ErrorOr<IReadOnlyList<IThing>>>>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+
+            this.dao.Verify(dao => dao.ReadByIndexAsync(It.IsAny<IDataStoreTransaction>(), "unknown", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

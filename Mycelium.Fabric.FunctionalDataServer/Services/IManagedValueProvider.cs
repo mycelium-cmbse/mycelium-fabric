@@ -17,10 +17,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     public interface IManagedValueProvider
     {
         /// <summary>
-        /// Queries the identifier of the acting user of the current unit of work.
+        /// Queries the identifier of the acting user of the current unit of work, without raising an exception when none has been recorded.
         /// </summary>
-        /// <returns>The identifier of the acting user.</returns>
-        /// <exception cref="InvalidOperationException">No acting user has been recorded.</exception>
-        Guid QueryActingUserId();
+        /// <param name="actingUserId">The identifier of the acting user, or <see cref="Guid.Empty"/> when none has been recorded.</param>
+        /// <returns><see langword="true"/> when an acting user has been recorded; otherwise <see langword="false"/>.</returns>
+        bool TryQueryActingUserId(out Guid actingUserId);
     }
 }

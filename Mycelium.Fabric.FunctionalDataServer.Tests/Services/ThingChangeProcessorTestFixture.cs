@@ -124,7 +124,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.thingServiceProvider.Setup(provider => provider.Resolve(It.Is<IThing>(thing => thing is IFunctionalProject))).Returns(this.projectService.Object);
             this.thingServiceProvider.Setup(provider => provider.Resolve(ClassKind)).Returns(this.projectService.Object);
             this.managedValueProvider = new Mock<IManagedValueProvider>();
-            this.managedValueProvider.Setup(provider => provider.QueryActingUserId()).Returns(this.actingUserId);
+            var recordedActingUserId = this.actingUserId;
+            this.managedValueProvider.Setup(provider => provider.TryQueryActingUserId(out recordedActingUserId)).Returns(true);
             this.logger = new FakeLogger<ThingChangeProcessor>();
 
             this.processor = new ThingChangeProcessor(this.thingRepository.Object, this.thingServiceProvider.Object, this.databaseHandler.Object,
@@ -268,7 +269,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             Assert.That(invalid.FirstError.Code, Is.EqualTo("thing.invalid"));
 
-            this.managedValueProvider.Setup(provider => provider.QueryActingUserId()).Throws<InvalidOperationException>();
+            var noActingUserId = Guid.Empty;
+            this.managedValueProvider.Setup(provider => provider.TryQueryActingUserId(out noActingUserId)).Returns(false);
             var unauthorized = await this.processor.CreateAsync(ClassKind, [this.CreateProject()], CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
@@ -589,7 +591,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.projectService.Verify(service => service.ApplyOppositeCollectionsAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<IDataStoreTransaction>(),
                 It.IsAny<CancellationToken>()), Times.Once);
 
-            this.managedValueProvider.Setup(provider => provider.QueryActingUserId()).Throws<InvalidOperationException>();
+            var noActingUserId = Guid.Empty;
+            this.managedValueProvider.Setup(provider => provider.TryQueryActingUserId(out noActingUserId)).Returns(false);
             var unauthorized = await this.processor.UpdateAsync(ClassKind, [project], CancellationToken.None);
 
             using (Assert.EnterMultipleScope())

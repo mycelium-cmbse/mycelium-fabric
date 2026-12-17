@@ -343,7 +343,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private async Task<ErrorOr<IReadOnlyList<IThing>>> CreateThingsAsync(string classKind, IReadOnlyList<IThing> requested, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
         {
-            if (!this.TryQueryActingUserId(out var actingUserId))
+            if (!this.ManagedValueProvider.TryQueryActingUserId(out var actingUserId))
             {
                 return ActingUserMissing(classKind, CreateOperation);
             }
@@ -420,7 +420,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private async Task<ErrorOr<IReadOnlyList<IThing>>> UpdateThingsAsync(string classKind, IReadOnlyList<IThing> things, IDataStoreTransaction transaction,
             CancellationToken cancellationToken)
         {
-            if (!this.TryQueryActingUserId(out var actingUserId))
+            if (!this.ManagedValueProvider.TryQueryActingUserId(out var actingUserId))
             {
                 return ActingUserMissing(classKind, UpdateOperation);
             }
@@ -716,27 +716,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private IThingService ResolveService(string classKind)
         {
             return this.ThingServiceProvider.Resolve(classKind);
-        }
-
-        /// <summary>
-        /// Queries the acting user of the unit of work.
-        /// </summary>
-        /// <param name="actingUserId">The identifier of the acting user, or <see cref="Guid.Empty"/> when none is recorded.</param>
-        /// <returns><see langword="true"/> when an acting user is recorded.</returns>
-        private bool TryQueryActingUserId(out Guid actingUserId)
-        {
-            try
-            {
-                actingUserId = this.ManagedValueProvider.QueryActingUserId();
-
-                return true;
-            }
-            catch (InvalidOperationException)
-            {
-                actingUserId = Guid.Empty;
-
-                return false;
-            }
         }
 
         /// <summary>
