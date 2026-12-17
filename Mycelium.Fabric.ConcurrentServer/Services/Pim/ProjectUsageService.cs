@@ -20,6 +20,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
@@ -40,13 +41,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="dataRepository">The <see cref="IDataRepository"/> the project usages are read from.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/> that resolves commits and commits the changes.</param>
         /// <param name="projectUsageRepository">The <see cref="IProjectUsageRepository"/> that reads the used commit of another project.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectUsageService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, ICommitRepository commitRepository,
             IDataRepository dataRepository,
             IProjectDataVersioningService versioningService,
-            IProjectUsageRepository projectUsageRepository, ILogger<ProjectUsageService> logger)
-            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, logger)
+            IProjectUsageRepository projectUsageRepository, IPermissionService permissionService, ILogger<ProjectUsageService> logger)
+            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, permissionService, logger)
         {
             this.ProjectUsageRepository = projectUsageRepository ?? throw new ArgumentNullException(nameof(projectUsageRepository));
         }
@@ -79,7 +81,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return Error.Validation("projectUsage.usedProjectCommit.missing", "A project usage names the commit it uses.");
             }
 
-            return await this.WriteInProjectAsync(projectId, async transaction =>
+            return await this.WriteInProjectAsync(projectId, ProjectOperation.ManageUsages, async transaction =>
             {
                 var usedCommit = await this.ProjectUsageRepository.ReadUsedCommitAsync(transaction, projectUsage.UsedProjectCommit, cancellationToken);
 
@@ -143,7 +145,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
         public Task<ErrorOr<Commit>> DeleteProjectUsageAsync(Guid projectId, Guid? branchId, Guid projectUsageId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync(projectId, async transaction =>
+            return this.WriteInProjectAsync(projectId, ProjectOperation.ManageUsages, async transaction =>
             {
                 var head = await this.VersioningService.GetHeadCommitAsync(projectId, branchId, cancellationToken);
 

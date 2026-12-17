@@ -20,6 +20,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
+    using Mycelium.SDK.Library;
 
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
@@ -38,6 +40,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         public const string DefaultBranchName = "main";
 
         /// <summary>
+        /// The description of every standard library project.
+        /// </summary>
+        private const string StandardLibraryDescription = "SysML v2 and KerML standard model library, read-only.";
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ProjectService"/> class.
         /// </summary>
         /// <param name="databaseHandler">The <see cref="IDatabaseHandler"/> that manages the transaction of the request.</param>
@@ -46,11 +53,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="branchRepository">The <see cref="IBranchRepository"/> of the branches.</param>
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> of the commits.</param>
         /// <param name="headRepository">The <see cref="IHeadRepository"/> of the head graph of each branch.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
-            ICommitRepository commitRepository, IHeadRepository headRepository, ILogger<ProjectService> logger)
-            : base(databaseHandler, projectScope, projectRepository, logger)
+            ICommitRepository commitRepository, IHeadRepository headRepository, IPermissionService permissionService, ILogger<ProjectService> logger)
+            : base(databaseHandler, projectScope, projectRepository, permissionService, logger)
         {
             this.BranchRepository = branchRepository ?? throw new ArgumentNullException(nameof(branchRepository));
             this.CommitRepository = commitRepository ?? throw new ArgumentNullException(nameof(commitRepository));
@@ -95,54 +103,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return await this.WriteAsync(async transaction =>
             {
-                var created = DateTime.UtcNow;
-
                 var newProject = new Project
                 {
                     Id = Guid.CreateVersion7(),
                     Name = project.Name,
                     Alias = AliasIncludingName(project.Alias, project.Name),
                     Description = project.Description,
-                    Created = created,
                     DefaultBranch = Guid.CreateVersion7()
                 };
 
-                var initialCommit = new Commit { Id = Guid.CreateVersion7(), OwningProject = newProject.Id, Created = created, Alias = [] };
-
-                var defaultBranch = new Branch
-                {
-                    Id = newProject.DefaultBranch,
-                    Name = DefaultBranchName,
-                    Alias = [DefaultBranchName],
-                    OwningProject = newProject.Id,
-                    Head = initialCommit.Id,
-                    Created = created
-                };
-
-                var createdProject = await this.ProjectRepository.CreateAsync(transaction, newProject, cancellationToken);
-
-                if (createdProject.IsError)
-                {
-                    return createdProject.Errors;
-                }
-
-                var createdCommit = await this.CommitRepository.CreateAsync(transaction, initialCommit, cancellationToken);
-
-                if (createdCommit.IsError)
-                {
-                    return createdCommit.Errors;
-                }
-
-                var createdBranch = await this.BranchRepository.CreateAsync(transaction, defaultBranch, cancellationToken);
-
-                if (createdBranch.IsError)
-                {
-                    return createdBranch.Errors;
-                }
-
-                var createdHead = await this.HeadRepository.CreateHeadAsync(transaction, defaultBranch.Id, null, cancellationToken);
-
-                return createdHead.IsError ? createdHead.Errors : createdProject;
+                return await this.CreateWithDefaultBranchAsync(transaction, newProject, cancellationToken);
             }, cancellationToken);
         }
 
@@ -151,7 +121,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </summary>
         /// <param name="projectId">The identifier of the project.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The deleted project, or the errors that prevented deleting it.</returns>
+        /// <returns>The deleted project, <see cref="ErrorType.Forbidden"/> for a standard library project, or the errors that prevented deleting it.</returns>
         /// <remarks>
         /// Systems Modeling API and Services 1.0 §7.2.1 leaves the treatment of projects used by other projects to the provider; this one
         /// takes its third option, deleting a project only when no commit of another project uses one of its commits. The data store
@@ -161,6 +131,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             return this.WriteAsync(async transaction =>
             {
+                var authorized = await this.PermissionService.AuthorizeAsync(projectId, ProjectOperation.Administer, cancellationToken);
+
+                if (authorized.IsError)
+                {
+                    return authorized.Errors;
+                }
+
                 var project = await this.ProjectRepository.ReadByIdAsync(transaction, projectId, cancellationToken);
 
                 if (project.IsError)
@@ -197,11 +174,65 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Creates the read-only project of a standard library, with the identifiers of its catalog entry, unless it exists already.
+        /// </summary>
+        /// <param name="library">The <see cref="StandardLibraryProject"/> of the library.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The created or existing project, <see cref="ErrorType.Forbidden"/> when the actor in scope may not administer it, or the errors that prevented
+        /// creating it.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="library"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Not a PIM operation: only the standard library provisioning calls it, since <see cref="CreateProjectAsync"/> generates every identifier. The
+        /// identifier is locked first, so that a replica provisioning the same library at the same time waits and then finds the project.
+        /// </remarks>
+        public Task<ErrorOr<Project>> ProvisionStandardLibraryProjectAsync(StandardLibraryProject library, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(library);
+
+            return this.WriteAsync(async transaction =>
+            {
+                var authorized = await this.PermissionService.AuthorizeAsync(library.Id, ProjectOperation.Administer, cancellationToken);
+
+                if (authorized.IsError)
+                {
+                    return authorized.Errors;
+                }
+
+                var locked = await this.ProjectRepository.LockIdentifierAsync(transaction, library.Id, cancellationToken);
+
+                if (locked.IsError)
+                {
+                    return locked.Errors;
+                }
+
+                var existing = await this.ProjectRepository.ReadByIdAsync(transaction, library.Id, cancellationToken);
+
+                if (!existing.IsError || existing.FirstError.Type != ErrorType.NotFound)
+                {
+                    return existing;
+                }
+
+                var libraryProject = new Project
+                {
+                    Id = library.Id,
+                    Name = library.Name,
+                    Alias = [library.Name],
+                    Description = StandardLibraryDescription,
+                    DefaultBranch = library.DefaultBranchId
+                };
+
+                return await this.CreateWithDefaultBranchAsync(transaction, libraryProject, cancellationToken);
+            }, cancellationToken);
+        }
+
+        /// <summary>
         /// Updates the name, description and default branch of a project, keeping the current value of each one left unset.
         /// </summary>
         /// <param name="project">The changes to the project, identified by its identifier.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The updated project, or the errors that prevented updating it.</returns>
+        /// <returns>The updated project, <see cref="ErrorType.Forbidden"/> for a standard library project, or the errors that prevented updating it.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="project"/> is <c>null</c>.</exception>
         /// <remarks>
         /// A default branch that is not a branch of the project is answered as Annex A (PIM-PCB-009) answers <c>setDefaultBranch</c>.
@@ -212,6 +243,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return this.WriteAsync(async transaction =>
             {
+                var authorized = await this.PermissionService.AuthorizeAsync(project.Id, ProjectOperation.Administer, cancellationToken);
+
+                if (authorized.IsError)
+                {
+                    return authorized.Errors;
+                }
+
                 var existing = await this.ProjectRepository.ReadForUpdateAsync(transaction, project.Id, cancellationToken);
 
                 if (existing.IsError)
@@ -246,6 +284,56 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 return await this.ProjectRepository.UpdateAsync(transaction, existing.Value, cancellationToken);
             }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Creates a project together with its default branch, whose head is an empty initial commit.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="newProject">The project, with its identifier and the identifier of its default branch.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The created project, or the errors that prevented creating it.</returns>
+        private async Task<ErrorOr<Project>> CreateWithDefaultBranchAsync(IDataStoreTransaction transaction, Project newProject, CancellationToken cancellationToken)
+        {
+            var created = DateTime.UtcNow;
+            newProject.Created = created;
+
+            var initialCommit = new Commit { Id = Guid.CreateVersion7(), OwningProject = newProject.Id, Created = created, Alias = [] };
+
+            var defaultBranch = new Branch
+            {
+                Id = newProject.DefaultBranch,
+                Name = DefaultBranchName,
+                Alias = [DefaultBranchName],
+                OwningProject = newProject.Id,
+                Head = initialCommit.Id,
+                Created = created
+            };
+
+            var createdProject = await this.ProjectRepository.CreateAsync(transaction, newProject, cancellationToken);
+
+            if (createdProject.IsError)
+            {
+                return createdProject.Errors;
+            }
+
+            var createdCommit = await this.CommitRepository.CreateAsync(transaction, initialCommit, cancellationToken);
+
+            if (createdCommit.IsError)
+            {
+                return createdCommit.Errors;
+            }
+
+            var createdBranch = await this.BranchRepository.CreateAsync(transaction, defaultBranch, cancellationToken);
+
+            if (createdBranch.IsError)
+            {
+                return createdBranch.Errors;
+            }
+
+            var createdHead = await this.HeadRepository.CreateHeadAsync(transaction, defaultBranch.Id, null, cancellationToken);
+
+            return createdHead.IsError ? createdHead.Errors : createdProject;
         }
     }
 }

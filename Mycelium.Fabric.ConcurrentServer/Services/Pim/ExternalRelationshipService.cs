@@ -21,6 +21,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Root.Elements;
@@ -44,12 +45,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> that reads the commit the data is read at.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> the external relationships are read from.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/> that resolves commits and commits the changes.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ExternalRelationshipService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, ICommitRepository commitRepository,
             IDataRepository dataRepository,
-            IProjectDataVersioningService versioningService, ILogger<ExternalRelationshipService> logger)
-            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, logger)
+            IProjectDataVersioningService versioningService, IPermissionService permissionService, ILogger<ExternalRelationshipService> logger)
+            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, permissionService, logger)
         {
         }
 
@@ -77,7 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return Error.Validation("externalRelationship.end.missing", "An external relationship relates an element to external data.");
             }
 
-            return await this.WriteInProjectAsync<Success>(projectId, async transaction =>
+            return await this.WriteInProjectAsync<Success>(projectId, ProjectOperation.ManageExternalRelationships, async transaction =>
             {
                 var head = await this.VersioningService.GetHeadCommitAsync(projectId, branchId, cancellationToken);
 
@@ -135,7 +137,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
         public Task<ErrorOr<Success>> DeleteExternalRelationshipAsync(Guid projectId, Guid? branchId, Guid externalRelationshipId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync<Success>(projectId, async transaction =>
+            return this.WriteInProjectAsync<Success>(projectId, ProjectOperation.ManageExternalRelationships, async transaction =>
             {
                 var head = await this.VersioningService.GetHeadCommitAsync(projectId, branchId, cancellationToken);
 

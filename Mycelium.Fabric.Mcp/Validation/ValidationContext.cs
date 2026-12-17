@@ -179,12 +179,15 @@ namespace Mycelium.Fabric.Mcp.Validation
         }
 
         /// <summary>
-        /// Tells whether a namespace that contains an element has a membership whose member is not in the model, which SysML2.NET
-        /// resolves to a <c>null</c> owned member.
+        /// Tells whether a namespace that contains an element has a membership whose member is not in the model.
         /// </summary>
         /// <param name="element">The element.</param>
         /// <returns><c>true</c> when the owning namespace of the element, or one of its own owning namespaces, misses a member.</returns>
+        /// <remarks>
+        /// SysML2.NET leaves the missing member out of the derived <c>ownedMember</c>, so the membership itself is checked.
+        /// </remarks>
         private static bool HasMemberOutsideModel(IElement element) =>
-            element.owningNamespace is { } owningNamespace && (owningNamespace.ownedMember.Contains(null) || HasMemberOutsideModel(owningNamespace));
+            element.owningNamespace is { } owningNamespace
+            && (owningNamespace.ownedMembership.Any(membership => membership.MemberElement == null) || HasMemberOutsideModel(owningNamespace));
     }
 }

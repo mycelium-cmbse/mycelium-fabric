@@ -75,6 +75,33 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task VerifyLockIdentifierAsync()
+        {
+            var unusedId = Guid.NewGuid();
+
+            await using var holder = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+            await using var waiter = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+            await using var other = await PostgreSqlTestHost.BeginAsync(TransactionMode.ReadWrite);
+
+            var held = await this.repository.LockIdentifierAsync(holder, unusedId, CancellationToken.None);
+            var otherIdentifier = await this.repository.LockIdentifierAsync(other, Guid.NewGuid(), CancellationToken.None);
+            var waiting = this.repository.LockIdentifierAsync(waiter, unusedId, CancellationToken.None);
+            var delay = Task.Delay(TimeSpan.FromMilliseconds(300));
+            var waitedForTheLock = await Task.WhenAny(waiting, delay) == delay;
+
+            await holder.CommitAsync(CancellationToken.None);
+            var released = await waiting;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(held.IsError, Is.False);
+                Assert.That(otherIdentifier.IsError, Is.False);
+                Assert.That(waitedForTheLock, Is.True);
+                Assert.That(released.IsError, Is.False);
+            }
+        }
+
+        [Test]
         public async Task DeleteAsync_WhileAUsageOfTheProjectCommits_AnswersAConflict()
         {
             var (usedProject, usedRoot, _) = await this.context.CreateProjectAsync();

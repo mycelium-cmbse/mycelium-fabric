@@ -84,7 +84,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.service = new ProjectUsageService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 this.serviceMocks.CommitRepository.Object, this.dataRepository.Object,
-                this.versioningService.Object, this.projectUsageRepository.Object, this.logger.Object);
+                this.versioningService.Object, this.projectUsageRepository.Object, this.serviceMocks.PermissionService.Object, this.logger.Object);
         }
 
         [Test]
@@ -273,10 +273,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             var versioning = new ProjectDataVersioningService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
                 branchRepository.Object, new Mock<ITagRepository>().Object, commitRepository.Object, dataVersionRepository.Object,
                 commitGraphRepository.Object, this.dataRepository.Object, headRepository.Object, referenceCatalog.Object,
-                changeExpander.Object, changeValidator.Object, Options.Create(new ProjectDataVersioningOptions()), versioningLogger.Object);
+                changeExpander.Object, changeValidator.Object, Options.Create(new ProjectDataVersioningOptions()),
+                this.serviceMocks.PermissionService.Object, versioningLogger.Object);
 
             var usageService = new ProjectUsageService(databaseHandler, this.serviceMocks.ProjectScope.Object, this.serviceMocks.ProjectRepository.Object,
-                commitRepository.Object, this.dataRepository.Object, versioning, this.projectUsageRepository.Object, this.logger.Object);
+                commitRepository.Object, this.dataRepository.Object, versioning, this.projectUsageRepository.Object, this.serviceMocks.PermissionService.Object, this.logger.Object);
 
             var failed = await usageService.CreateProjectUsageAsync(ProjectId, null, new ProjectUsage { UsedProjectCommit = UsedCommitId }, CancellationToken.None);
 

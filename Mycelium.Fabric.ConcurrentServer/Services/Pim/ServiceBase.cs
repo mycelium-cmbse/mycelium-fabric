@@ -23,6 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.PIM;
     using SysML2.NET.PSM;
@@ -53,13 +54,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="databaseHandler">The <see cref="IDatabaseHandler"/> that manages the transaction of the request.</param>
         /// <param name="projectScope">The <see cref="IProjectScope"/> of the request.</param>
         /// <param name="projectRepository">The <see cref="IProjectRepository"/> of the projects.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        protected ServiceBase(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, ILogger logger)
+        protected ServiceBase(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IPermissionService permissionService,
+            ILogger logger)
         {
             this.DatabaseHandler = databaseHandler ?? throw new ArgumentNullException(nameof(databaseHandler));
             this.ProjectScope = projectScope ?? throw new ArgumentNullException(nameof(projectScope));
             this.ProjectRepository = projectRepository ?? throw new ArgumentNullException(nameof(projectRepository));
+            this.PermissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
             this.Logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
@@ -72,6 +76,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Gets the <see cref="ILogger"/> that records the warnings and failures of the operations.
         /// </summary>
         protected ILogger Logger { get; }
+
+        /// <summary>
+        /// Gets the <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.
+        /// </summary>
+        protected IPermissionService PermissionService { get; }
 
         /// <summary>
         /// Gets the <see cref="IProjectRepository"/> of the projects.
@@ -288,42 +297,49 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Runs a write in the project of the request, once the project is verified to exist.
+        /// Runs a write in the project of the request, once the actor of the request is allowed the operation and the project is verified to exist.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the write.</typeparam>
         /// <param name="projectId">The identifier of the project the operation names.</param>
+        /// <param name="projectOperation">The <see cref="ProjectOperation"/> the write performs.</param>
         /// <param name="operation">The write, given the <see cref="IDataStoreTransaction"/> it takes part in.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <param name="operationName">The name of the operation, as logged.</param>
-        /// <returns>The result of the write, <see cref="ErrorType.NotFound"/> when the project does not exist, or the errors that prevented it.</returns>
+        /// <returns>
+        /// The result of the write, <see cref="ErrorType.Forbidden"/> when the actor may not perform it, <see cref="ErrorType.NotFound"/> when the project
+        /// does not exist, or the errors that prevented it.
+        /// </returns>
         /// <exception cref="InvalidOperationException">No project is in scope, or <paramref name="projectId"/> is not the project of the request.</exception>
-        protected Task<ErrorOr<TResult>> WriteInProjectAsync<TResult>(Guid projectId, Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation,
-            CancellationToken cancellationToken, [CallerMemberName] string operationName = "")
+        protected Task<ErrorOr<TResult>> WriteInProjectAsync<TResult>(Guid projectId, ProjectOperation projectOperation,
+            Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation, CancellationToken cancellationToken, [CallerMemberName] string operationName = "")
         {
             this.ScopedProjectId(projectId);
 
-            return this.ExecuteAsync(TransactionMode.ReadWrite, transaction => this.InExistingProjectAsync(transaction, projectId, operation, cancellationToken), operationName,
-                cancellationToken);
+            return this.ExecuteAsync(TransactionMode.ReadWrite,
+                transaction => this.InAuthorizedProjectAsync(transaction, projectId, projectOperation, operation, cancellationToken), operationName, cancellationToken);
         }
 
         /// <summary>
-        /// Runs a write in the project of the request, once the project is verified to exist, and rolls it back rather than commit it when its result
-        /// says there is nothing to keep.
+        /// Runs a write in the project of the request, once the actor of the request is allowed the operation and the project is verified to exist, and rolls
+        /// it back rather than commit it when its result says there is nothing to keep.
         /// </summary>
         /// <typeparam name="TResult">The type of the result of the operation.</typeparam>
         /// <param name="projectId">The identifier of the project the operation is confined to.</param>
+        /// <param name="projectOperation">The <see cref="ProjectOperation"/> the write performs.</param>
         /// <param name="operation">The operation, run in the transaction.</param>
         /// <param name="discard">Whether a successful result leaves nothing to keep; a transaction this call joins is never rolled back for it.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <param name="operationName">The name of the operation, for the log.</param>
         /// <returns>The result of the operation, or its errors.</returns>
-        protected Task<ErrorOr<TResult>> WriteInProjectAsync<TResult>(Guid projectId, Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation,
-            Func<TResult, bool> discard, CancellationToken cancellationToken, [CallerMemberName] string operationName = "")
+        protected Task<ErrorOr<TResult>> WriteInProjectAsync<TResult>(Guid projectId, ProjectOperation projectOperation,
+            Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation, Func<TResult, bool> discard, CancellationToken cancellationToken,
+            [CallerMemberName] string operationName = "")
         {
             this.ScopedProjectId(projectId);
 
-            return this.ExecuteAsync(TransactionMode.ReadWrite, transaction => this.InExistingProjectAsync(transaction, projectId, operation, cancellationToken), operationName,
-                cancellationToken, discard);
+            return this.ExecuteAsync(TransactionMode.ReadWrite,
+                transaction => this.InAuthorizedProjectAsync(transaction, projectId, projectOperation, operation, cancellationToken), operationName, cancellationToken,
+                discard);
         }
 
         /// <summary>
@@ -401,6 +417,27 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var commit = await transactionScope.CommitAsync(cancellationToken);
 
             return commit.IsError ? commit.Errors : outcome;
+        }
+
+        /// <summary>
+        /// Runs a write once the actor of the request is allowed the operation and the project it is confined to is verified to exist.
+        /// </summary>
+        /// <typeparam name="TResult">The type of the result of the write.</typeparam>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the write takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="projectOperation">The <see cref="ProjectOperation"/> the write performs.</param>
+        /// <param name="operation">The write.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The result of the write, <see cref="ErrorType.Forbidden"/> when the actor may not perform it, or <see cref="ErrorType.NotFound"/> when the project
+        /// does not exist.
+        /// </returns>
+        private async Task<ErrorOr<TResult>> InAuthorizedProjectAsync<TResult>(IDataStoreTransaction transaction, Guid projectId, ProjectOperation projectOperation,
+            Func<IDataStoreTransaction, Task<ErrorOr<TResult>>> operation, CancellationToken cancellationToken)
+        {
+            var authorized = await this.PermissionService.AuthorizeAsync(projectId, projectOperation, cancellationToken);
+
+            return authorized.IsError ? authorized.Errors : await this.InExistingProjectAsync(transaction, projectId, operation, cancellationToken);
         }
 
         /// <summary>

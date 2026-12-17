@@ -27,11 +27,13 @@
         <PackageReference Include="ErrorOr" />
         <PackageReference Include="MessagePack" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Mycelium.SDK" />
         <PackageReference Include="Npgsql" />
         <PackageReference Include="SysML2.NET.Dal" />
         <PackageReference Include="SysML2.NET.Extensions" />
         <PackageReference Include="SysML2.NET.Serializer.Json" />
         <PackageReference Include="SysML2.NET.Serializer.MessagePack" />
+        <PackageReference Include="SysML2.NET.Serializer.Xmi" />
     </ItemGroup>
 
     <ItemGroup>
@@ -41,5 +43,48 @@
     <ItemGroup>
         <EmbeddedResource Include="Persistence\Sql\Schema\*.sql" LogicalName="Mycelium.Fabric.ConcurrentServer.Persistence.Sql.Schema.%(Filename)%(Extension)" />
     </ItemGroup>
+
+    <!-- The SysML v2 standard library releases the server provisions, each fetched unmodified (EPL-2.0) at its pinned commit of the OMG repository. -->
+    <ItemGroup>
+        <StandardLibraryRelease Include="2026-10" Commit="15e8a465123a86a928d0021febdcaddcd8294679" />
+    </ItemGroup>
+
+    <PropertyGroup>
+        <StandardLibraryRepository>https://github.com/Systems-Modeling/SysML-v2-Release.git</StandardLibraryRepository>
+        <StandardLibraryCache>$(MSBuildProjectDirectory)/obj/StandardLibrary/</StandardLibraryCache>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Content Include="Library\SOURCE.md" Link="Resources/StandardLibrary/SOURCE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <Target Name="FetchStandardLibrary" Outputs="%(StandardLibraryRelease.Identity)">
+        <PropertyGroup>
+            <StandardLibraryCommit>%(StandardLibraryRelease.Commit)</StandardLibraryCommit>
+            <StandardLibraryClone>$(StandardLibraryCache)$(StandardLibraryCommit)/</StandardLibraryClone>
+        </PropertyGroup>
+
+        <RemoveDir Directories="$(StandardLibraryClone)" Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Exec Command="git init --quiet &quot;$(StandardLibraryClone)release&quot;" Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Exec Command="git -C &quot;$(StandardLibraryClone)release&quot; remote add origin $(StandardLibraryRepository)" Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Exec Command="git -C &quot;$(StandardLibraryClone)release&quot; sparse-checkout set --no-cone &quot;/sysml.library.xmi/**&quot; &quot;/LICENSE&quot;"
+              Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Exec Command="git -C &quot;$(StandardLibraryClone)release&quot; fetch --quiet --depth 1 --filter=blob:none origin $(StandardLibraryCommit)"
+              Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Exec Command="git -C &quot;$(StandardLibraryClone)release&quot; checkout --quiet FETCH_HEAD" Condition="!Exists('$(StandardLibraryClone)fetched')" />
+        <Touch Files="$(StandardLibraryClone)fetched" AlwaysCreate="true" Condition="!Exists('$(StandardLibraryClone)fetched')" />
+    </Target>
+
+    <Target Name="IncludeStandardLibrary" DependsOnTargets="FetchStandardLibrary" BeforeTargets="AssignTargetPaths">
+        <ItemGroup>
+            <StandardLibraryFile Include="$(StandardLibraryCache)%(StandardLibraryRelease.Commit)/release/sysml.library.xmi/**" Release="%(StandardLibraryRelease.Identity)" />
+            <StandardLibraryLicense Include="$(StandardLibraryCache)%(StandardLibraryRelease.Commit)/release/LICENSE" Release="%(StandardLibraryRelease.Identity)" />
+            <Content Include="@(StandardLibraryFile)"
+                     Link="Resources/StandardLibrary/%(StandardLibraryFile.Release)/%(StandardLibraryFile.RecursiveDir)%(StandardLibraryFile.Filename)%(StandardLibraryFile.Extension)"
+                     CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <Content Include="@(StandardLibraryLicense)" Link="Resources/StandardLibrary/%(StandardLibraryLicense.Release)/LICENSE.txt" CopyToOutputDirectory="PreserveNewest"
+                     CopyToPublishDirectory="PreserveNewest" />
+        </ItemGroup>
+    </Target>
 
 </Project>
