@@ -39,7 +39,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <None Include="Library\Releases\**" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="Library\Xmi\**" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>
