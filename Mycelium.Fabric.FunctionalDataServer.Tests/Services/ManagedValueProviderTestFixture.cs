@@ -31,8 +31,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         {
             var queried = Guid.NewGuid();
 
-            Assert.That(() => this.provider.TryQueryActingUserId(out queried), Throws.Nothing);
-
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(this.provider.TryQueryActingUserId(out queried), Is.False);
@@ -58,9 +56,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
             var actingUserId = Guid.NewGuid();
 
+            Assert.That(() => this.provider.SetActingUserId(actingUserId), Throws.Nothing);
+
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.provider.SetActingUserId(actingUserId), Throws.Nothing);
                 Assert.That(this.provider.TryQueryActingUserId(out var queried), Is.True);
                 Assert.That(queried, Is.EqualTo(actingUserId));
             }

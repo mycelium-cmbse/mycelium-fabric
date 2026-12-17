@@ -11,7 +11,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Collections.Generic;
-    using System.Diagnostics.CodeAnalysis;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -24,7 +23,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// type repository supplies the data access objects of the concrete classes of the subtree of its class, which has subclasses: those of its
     /// concrete subclasses, and its own when it is a concrete parent.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     public abstract class TypeRepositoryBase : IBaseRepository
     {
         /// <summary>
