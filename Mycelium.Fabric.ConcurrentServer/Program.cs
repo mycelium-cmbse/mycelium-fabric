@@ -50,14 +50,14 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
-            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices().AddReverseProxyOptions(builder.Configuration);
+            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices().AddStandardLibraries()
+                .AddReverseProxyOptions(builder.Configuration);
             builder.Services.AddHealthChecks();
 
             builder.Services.AddOptions<PaginationOptions>().BindConfiguration(PaginationOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<PaginationOptions>, PaginationOptionsValidator>();
             builder.Services.AddOptions<HeadPartitionReclaimerOptions>().BindConfiguration(HeadPartitionReclaimerOptions.SectionName).ValidateOnStart();
-            builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();
-            builder.Services.AddOptions<ProjectDataVersioningOptions>().BindConfiguration(ProjectDataVersioningOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();            builder.Services.AddOptions<ProjectDataVersioningOptions>().BindConfiguration(ProjectDataVersioningOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<ProjectDataVersioningOptions>, ProjectDataVersioningOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
@@ -78,6 +78,7 @@ namespace Mycelium.Fabric.ConcurrentServer
             builder.Services.AddSingleton<ISqlSchemaMigrator, SqlSchemaMigrator>();
             builder.Services.AddHostedService<SqlSchemaInitializer>();
             builder.Services.AddHostedService<HeadPartitionReclaimer>();
+            builder.Services.AddHostedService<StandardLibraryProvisioner>();
 
             var app = builder.Build();
 

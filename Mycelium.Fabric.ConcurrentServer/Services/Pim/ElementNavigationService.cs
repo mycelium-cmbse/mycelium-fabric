@@ -20,6 +20,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.PIM;
@@ -39,12 +40,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> that reads the commit the data is read at.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> the elements are read from.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/> that verifies the commit belongs to the project.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ElementNavigationService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, ICommitRepository commitRepository,
             IDataRepository dataRepository,
-            IProjectDataVersioningService versioningService, ILogger<ElementNavigationService> logger)
-            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, logger)
+            IProjectDataVersioningService versioningService, IPermissionService permissionService, ILogger<ElementNavigationService> logger)
+            : base(databaseHandler, projectScope, projectRepository, commitRepository, dataRepository, versioningService, permissionService, logger)
         {
         }
 

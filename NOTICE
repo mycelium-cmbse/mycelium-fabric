@@ -7,3 +7,10 @@ Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 The bundled Inter font file is licensed under the SIL Open Font License 1.1.
 The complete license and source information are distributed alongside it in
 deploy/openshift/landing/OFL.txt and deploy/openshift/landing/SOURCE.md.
+
+SysML v2 and KerML standard model libraries, release 2026-10
+Copyright 2019-2026 the SysML v2 Release copyright holders (https://github.com/Systems-Modeling/SysML-v2-Release)
+
+The library models are fetched unmodified at build time and bundled in the ConcurrentServer output and
+image under Resources/StandardLibrary/, which also holds the complete Eclipse Public License 2.0 (LICENSE.txt)
+and the copyright holders and source information (SOURCE.md, kept in Mycelium.Fabric.ConcurrentServer/Library/).

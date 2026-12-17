@@ -18,6 +18,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.PIM.DTO;
 
@@ -52,11 +53,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
             this.ProjectRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), projectId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new Project { Id = projectId, Name = "the project" });
+
+            this.PermissionService = new Mock<IPermissionService>();
+
+            this.PermissionService.Setup(service => service.AuthorizeAsync(It.IsAny<Guid>(), It.IsAny<ProjectOperation>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
         }
 
         public Mock<ICommitRepository> CommitRepository { get; }
 
         public Mock<IDatabaseHandler> DatabaseHandler { get; }
+
+        public Mock<IPermissionService> PermissionService { get; }
 
         public Mock<IProjectRepository> ProjectRepository { get; }
 

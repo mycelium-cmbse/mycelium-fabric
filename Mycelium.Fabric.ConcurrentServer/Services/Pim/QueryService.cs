@@ -23,6 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Filters;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
@@ -59,12 +60,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> that reads the commit a query is executed at.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> the queries are executed against.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/> that resolves the commit a query is executed at.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public QueryService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IQueryRepository queryRepository, IProjectRepository projectRepository,
             ICommitRepository commitRepository,
-            IDataRepository dataRepository, IProjectDataVersioningService versioningService, ILogger<QueryService> logger)
-            : base(databaseHandler, projectScope, projectRepository, logger)
+            IDataRepository dataRepository, IProjectDataVersioningService versioningService, IPermissionService permissionService, ILogger<QueryService> logger)
+            : base(databaseHandler, projectScope, projectRepository, permissionService, logger)
         {
             this.QueryRepository = queryRepository ?? throw new ArgumentNullException(nameof(queryRepository));
             this.CommitRepository = commitRepository ?? throw new ArgumentNullException(nameof(commitRepository));
@@ -112,7 +114,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return condition.Errors;
             }
 
-            return await this.WriteInProjectAsync(projectId, async transaction =>
+            return await this.WriteInProjectAsync(projectId, ProjectOperation.ManageQueries, async transaction =>
             {
                 var created = new Query { Id = Guid.CreateVersion7(), Project = projectId };
                 var nameIsFree = await this.ApplyDefinitionAsync(transaction, created, query, cancellationToken);
@@ -131,7 +133,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
         public Task<ErrorOr<Query>> DeleteQueryAsync(Guid projectId, Guid queryId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync(projectId, async transaction =>
+            return this.WriteInProjectAsync(projectId, ProjectOperation.ManageQueries, async transaction =>
             {
                 var query = await this.ReadQueryAsync(transaction, projectId, queryId, cancellationToken);
 
@@ -235,7 +237,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return condition.Errors;
             }
 
-            return await this.WriteInProjectAsync(projectId, async transaction =>
+            return await this.WriteInProjectAsync(projectId, ProjectOperation.ManageQueries, async transaction =>
             {
                 var existing = await this.ReadQueryAsync(transaction, projectId, updateQuery.Id, cancellationToken);
 

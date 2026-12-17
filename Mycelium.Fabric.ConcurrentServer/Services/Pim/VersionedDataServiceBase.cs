@@ -21,6 +21,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     /// <summary>
     /// Runs the operations of a PIM service over the data versioned at the commits of the project of the request.
@@ -36,12 +37,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="commitRepository">The <see cref="ICommitRepository"/> that reads the commit the data is read at.</param>
         /// <param name="dataRepository">The <see cref="IDataRepository"/> of the versioned data.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/> that resolves commits and commits changes.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         protected VersionedDataServiceBase(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, ICommitRepository commitRepository,
             IDataRepository dataRepository,
-            IProjectDataVersioningService versioningService, ILogger logger)
-            : base(databaseHandler, projectScope, projectRepository, logger)
+            IProjectDataVersioningService versioningService, IPermissionService permissionService, ILogger logger)
+            : base(databaseHandler, projectScope, projectRepository, permissionService, logger)
         {
             this.CommitRepository = commitRepository ?? throw new ArgumentNullException(nameof(commitRepository));
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));

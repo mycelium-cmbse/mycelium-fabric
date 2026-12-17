@@ -38,4 +38,8 @@
       <ProjectReference Include="..\Mycelium.Fabric.ConcurrentServer\Mycelium.Fabric.ConcurrentServer.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <None Include="Library\Releases\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>
