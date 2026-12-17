@@ -126,8 +126,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
                 .ToDictionary(local => local.identityId, local => local.data);
 
             List<Guid> unresolved = [.. requested.Where(identityId => !this.IsHeldByProject(identityId))];
+            var depth = 0;
 
-            for (var depth = 0; unresolved.Count != 0; depth++)
+            while (unresolved.Count != 0)
             {
                 var level = await this.ReadUsageLevelAsync(depth, cancellationToken);
 
@@ -147,6 +148,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
                 {
                     return resolved.Errors;
                 }
+
+                depth++;
             }
 
             return await ErrorOrFactory.FromAsync<IReadOnlyDictionary<Guid, IData>>(found);

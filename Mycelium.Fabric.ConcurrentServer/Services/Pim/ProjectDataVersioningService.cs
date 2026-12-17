@@ -878,7 +878,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return heldTags.Errors;
                 }
 
-                if (heldTags.Value.Records.FirstOrDefault() is { } heldTag)
+                if (heldTags.Value.Records is [var heldTag, ..])
                 {
                     return Error.Conflict("standardLibrary.release.held",
                         $"Project {library.Id} holds release '{heldTag.Name}' of the standard library '{library.Name}'; moving it to release '{release}' is not supported.");
