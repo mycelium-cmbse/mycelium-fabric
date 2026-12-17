@@ -12,7 +12,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Library
     using System;
     using System.IO;
     using System.Linq;
-    using System.Text.RegularExpressions;
+    using System.Xml.Linq;
 
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Testing;
@@ -92,7 +92,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Library
             var contents = reader.Read(releaseDirectory);
 
             var expectedElementCount = Directory.EnumerateFiles(releaseDirectory, "*.*mlx", SearchOption.AllDirectories)
-                .Sum(libraryFile => Regex.Count(File.ReadAllText(libraryFile), " elementId=\""));
+                .Sum(libraryFile => XDocument.Load(libraryFile).Descendants().Count(element => element.Attribute("elementId") != null));
 
             var kernelLibraries = this.catalog.GetProject(StandardLibraryNames.KernelLibraries);
             var systemsLibrary = this.catalog.GetProject(StandardLibraryNames.SystemsLibrary);

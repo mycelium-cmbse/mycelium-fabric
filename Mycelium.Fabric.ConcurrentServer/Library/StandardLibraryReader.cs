@@ -210,7 +210,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Library
         private StandardLibraryProject ProjectOf(string releaseDirectory, string libraryFile)
         {
             var relativePath = Path.GetRelativePath(releaseDirectory, libraryFile);
-            var folders = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[..^1];
+            var folders = relativePath.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar])[..^1];
             var libraryName = folders is [DomainLibrariesFolder, var domainLibrary, ..] ? domainLibrary : folders.FirstOrDefault();
 
             return this.Catalog.Projects.FirstOrDefault(project => project.Name == libraryName)
