@@ -36,14 +36,15 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
         public void VerifyTryAdd()
         {
             var hasPendingBatchBefore = this.pendingBatchStore.HasPendingBatch;
-            var pendingBatch = this.pendingBatchStore.TryAdd(this.changes);
-            var secondBatch = this.pendingBatchStore.TryAdd(this.changes);
+            var pendingBatch = this.pendingBatchStore.TryAdd(this.changes, 3);
+            var secondBatch = this.pendingBatchStore.TryAdd(this.changes, 3);
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => this.pendingBatchStore.TryAdd(null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.pendingBatchStore.TryAdd(null, 3), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(hasPendingBatchBefore, Is.False);
                 Assert.That(pendingBatch.Changes, Is.SameAs(this.changes));
+                Assert.That(pendingBatch.ModelVersion, Is.EqualTo(3));
                 Assert.That(pendingBatch.Id, Is.Not.EqualTo(Guid.Empty));
                 Assert.That(pendingBatch.Token, Does.Match("^[0-9a-f]{32}$"));
                 Assert.That(secondBatch, Is.Null);
@@ -55,7 +56,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
         [Test]
         public void VerifyTryTake()
         {
-            var pendingBatch = this.pendingBatchStore.TryAdd(this.changes);
+            var pendingBatch = this.pendingBatchStore.TryAdd(this.changes, 0);
 
             var withWrongToken = this.pendingBatchStore.TryTake(pendingBatch.Id, new string('0', 32));
             var withNullToken = this.pendingBatchStore.TryTake(pendingBatch.Id, null);
@@ -64,7 +65,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
 
             var taken = this.pendingBatchStore.TryTake(pendingBatch.Id, pendingBatch.Token);
             var takenAgain = this.pendingBatchStore.TryTake(pendingBatch.Id, pendingBatch.Token);
-            var nextBatch = this.pendingBatchStore.TryAdd(this.changes);
+            var nextBatch = this.pendingBatchStore.TryAdd(this.changes, 0);
 
             using (Assert.EnterMultipleScope())
             {

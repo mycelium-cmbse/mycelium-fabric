@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.Mcp.Changes
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
@@ -19,6 +20,7 @@ namespace Mycelium.Fabric.Mcp.Changes
 
     using SysML2.NET.Core.DTO.Kernel.Expressions;
     using SysML2.NET.Core.DTO.Kernel.FeatureValues;
+    using SysML2.NET.Core.DTO.Kernel.Packages;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Attributes;
@@ -47,6 +49,11 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// written.
         /// </summary>
         private LibraryUnits libraryUnits;
+
+        /// <summary>
+        /// The <c>Id</c> of the units that the batch has copied into the model, indexed by their symbol.
+        /// </summary>
+        private readonly Dictionary<string, Guid> copiedUnits = [];
 
         /// <summary>
         /// Checks a value and its unit before they are written.
@@ -156,7 +163,8 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// names the unit. It designates the unit that a library of the model declares (<c>SI</c>, or a library of the
         /// project), or else the unit of the standard library, or else, when the standard library has not been loaded or does
         /// not declare the unit (<c>m/s^2</c>), the unit of the SI library by a stable identifier. An element of the user that
-        /// has the same short name outside a library is not a unit.
+        /// has the same short name outside a library is not a unit. When the model cannot reference the standard library, a
+        /// unit that the model does not declare is copied into its <c>SI</c> package (see <see cref="CopyUnit"/>).
         /// </summary>
         /// <param name="unitText">The symbol or name of the unit, already checked by <see cref="CheckValue"/>.</param>
         /// <returns>The new expression.</returns>
@@ -167,13 +175,60 @@ namespace Mycelium.Fabric.Mcp.Changes
             var isDeleted = declaration != null && this.elementsById.TryGetValue(declaration.Id, out var declarationDto) && this.IsMarkedForDeletion(declarationDto);
             var unitElement = isDeleted ? null : declaration;
 
-            var reference = this.Add(new FeatureReferenceExpression());
             var unitId = unitElement?.Id ?? CreateUnitId(unit.Symbol);
+
+            if (!this.canReferenceLibrary && !this.elementsById.ContainsKey(unitId))
+            {
+                unitId = this.CopyUnit(unit.Symbol);
+            }
+
+            var reference = this.Add(new FeatureReferenceExpression());
             var membership = new Membership { MemberElement = unitId, MemberName = unit.Symbol, MemberShortName = unit.Symbol, Visibility = VisibilityKind.Public };
             this.AddOwnedRelationship(reference, membership);
             this.AddEmptyResult(reference);
 
             return reference;
+        }
+
+        /// <summary>
+        /// Copies a unit into the <c>SI</c> library package at the top of the model, created when the model has none: an
+        /// attribute named by the symbol of the unit, which the model reads as the unit of <see cref="UnitCatalog"/> that has
+        /// this symbol. The same unit is copied once per batch; the next batches find it in the model.
+        /// </summary>
+        /// <param name="symbol">The symbol of the unit, such as <c>W</c>.</param>
+        /// <returns>The <c>Id</c> of the copy.</returns>
+        /// <exception cref="InvalidChangeException">
+        /// Thrown when <see cref="UnitCatalog"/> does not know the unit: a copy would lose its definition.
+        /// </exception>
+        private Guid CopyUnit(string symbol)
+        {
+            if (this.copiedUnits.TryGetValue(symbol, out var unitId))
+            {
+                return unitId;
+            }
+
+            if (!UnitCatalog.TryParse(symbol, out _))
+            {
+                throw new InvalidChangeException($"The unit '{symbol}' is defined by the standard library, which the server of the project does not hold yet. Use a unit such as kg, W, km/h or m/s^2, or declare '{symbol}' in a library of the model first.");
+            }
+
+            var rootNamespace = this.GetOrCreateRootNamespace();
+
+            var unitPackage = this.elementsById.Values
+                .OfType<IPackage>()
+                .FirstOrDefault(candidate => candidate.DeclaredName == UnitCatalog.LibraryPackages[0] && this.GetOwner(candidate) == rootNamespace && !this.IsMarkedForDeletion(candidate));
+
+            if (unitPackage == null)
+            {
+                unitPackage = new LibraryPackage { DeclaredName = UnitCatalog.LibraryPackages[0] };
+                this.AddOwnedMember(rootNamespace, unitPackage, temporaryName: null);
+            }
+
+            var unit = new AttributeUsage { DeclaredName = symbol, DeclaredShortName = symbol };
+            this.AddOwnedMember(unitPackage, unit, temporaryName: null);
+            this.copiedUnits.Add(symbol, unit.Id);
+
+            return unit.Id;
         }
 
         /// <summary>

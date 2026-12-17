@@ -68,6 +68,13 @@ namespace Mycelium.Fabric.Mcp.Tools
             """;
 
         /// <summary>
+        /// The problem returned when the user approves a batch whose preview was computed on a model that has changed since.
+        /// </summary>
+        private const string ModelChangedProblem = """
+            The model has changed since the batch was shown to the user: another batch has been applied, or someone has changed the project on the server. Nothing has been applied. Read again the elements that the batch changes, then send the batch again.
+            """;
+
+        /// <summary>
         /// The <see cref="IModelProvider"/> that gives access to the model.
         /// </summary>
         private readonly IModelProvider modelProvider;
@@ -237,7 +244,7 @@ namespace Mycelium.Fabric.Mcp.Tools
                 return CreateToolResult(new ApplyChangesResult([], modelPreview.Problems), true);
             }
 
-            var pendingBatch = this.pendingBatchStore.TryAdd(changes);
+            var pendingBatch = this.pendingBatchStore.TryAdd(changes, modelPreview.ModelVersion);
 
             if (pendingBatch == null)
             {
@@ -283,7 +290,11 @@ namespace Mycelium.Fabric.Mcp.Tools
                     + "Correct the batch as the user asks and send it again, or ask the user what to change.");
             }
 
-            var result = this.ApplyAndReport(pendingBatch.Changes);
+            // The user has approved the preview of a model that has changed since, by another batch or a commit made elsewhere.
+            var result = pendingBatch.ModelVersion == this.modelProvider.ModelVersion
+                ? this.ApplyAndReport(pendingBatch.Changes)
+                : new ApplyChangesResult([], [ModelChangedProblem]);
+
             var resultText = JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
 
             return result.Applied

@@ -23,5 +23,9 @@ namespace Mycelium.Fabric.Mcp.Services
     /// it is sent to the view only, never to the AI assistant.
     /// </param>
     /// <param name="Changes">The changes of the batch, applied again when the user approves it.</param>
-    public sealed record PendingBatch(Guid Id, string Token, IReadOnlyList<ModelChange> Changes);
+    /// <param name="ModelVersion">
+    /// The version of the model on which the preview shown to the user has been computed: the batch is applied only on this
+    /// version, never on a model that has changed since.
+    /// </param>
+    public sealed record PendingBatch(Guid Id, string Token, IReadOnlyList<ModelChange> Changes, long ModelVersion);
 }

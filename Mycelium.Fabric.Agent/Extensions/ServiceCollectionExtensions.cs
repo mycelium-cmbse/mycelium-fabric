@@ -23,6 +23,8 @@ namespace Mycelium.Fabric.Agent.Extensions
     using Microsoft.Extensions.DependencyInjection.Extensions;
     using Microsoft.Extensions.Options;
 
+    using ModelContextProtocol.Server;
+
     using Mycelium.Fabric.Agent.Hypha;
     using Mycelium.Fabric.Mcp.Extensions;
 
@@ -38,11 +40,23 @@ namespace Mycelium.Fabric.Agent.Extensions
         /// </summary>
         public const string ModelPathKey = "FabricMcp:ModelPath";
 
+        /// <summary>
+        /// The key of the setting that gives the address of the Systems Modeling API server whose project the MCP server serves,
+        /// instead of a file.
+        /// </summary>
+        public const string ServerKey = "FabricMcp:Server";
+
+        /// <summary>
+        /// The key of the setting that gives the identifier of the project of the <see cref="ServerKey"/> setting.
+        /// </summary>
+        public const string ProjectKey = "FabricMcp:Project";
+
         /// <param name="services">The <see cref="IServiceCollection"/> to register the services in.</param>
         extension(IServiceCollection services)
         {
             /// <summary>
-            /// Registers the Fabric MCP server over Streamable HTTP, with the model of the <see cref="ModelPathKey"/> setting, and
+            /// Registers the Fabric MCP server over Streamable HTTP, on the project of the <see cref="ServerKey"/> and
+            /// <see cref="ProjectKey"/> settings when they are given, otherwise with the model of the <see cref="ModelPathKey"/> setting, and
             /// Hypha: the <see cref="HyphaOptions"/> of the <c>Hypha</c> section, checked at the start of the host, the
             /// <see cref="IChatClient"/> of the OpenAI-compatible API of the LLM unless the host has registered its own, the
             /// <see cref="FabricToolbox"/> with its <see cref="System.Net.Http.HttpClient"/>, the <see cref="HyphaAgent"/> and the
@@ -52,22 +66,17 @@ namespace Mycelium.Fabric.Agent.Extensions
             /// <param name="contentRootPath">The folder against which a relative path of the model is resolved.</param>
             /// <returns>The <see cref="IServiceCollection"/>, for chaining.</returns>
             /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> or <paramref name="configuration"/> is <c>null</c>.</exception>
-            /// <exception cref="InvalidOperationException">Thrown when the <see cref="ModelPathKey"/> setting is missing.</exception>
+            /// <exception cref="InvalidOperationException">
+            /// Thrown when neither the <see cref="ServerKey"/> setting nor the <see cref="ModelPathKey"/> setting is given, or when
+            /// the <see cref="ServerKey"/> setting is not an absolute address or comes without a valid <see cref="ProjectKey"/>.
+            /// </exception>
             public IServiceCollection AddFabricAgent(IConfiguration configuration, string contentRootPath)
             {
                 ArgumentNullException.ThrowIfNull(services);
                 ArgumentNullException.ThrowIfNull(configuration);
 
-                var modelPath = configuration[ModelPathKey];
-
-                if (string.IsNullOrWhiteSpace(modelPath))
-                {
-                    throw new InvalidOperationException($"The '{ModelPathKey}' setting is required.");
-                }
-
-                services.AddFabricMcpServer(new Uri(Path.GetFullPath(modelPath, contentRootPath ?? AppContext.BaseDirectory)))
-                    // Stateful: each MCP session keeps the capabilities of its client (MCP Apps or not), which the tools read.
-                    .WithHttpTransport(options => options.Stateless = false);
+                // Stateful: each MCP session keeps the capabilities of its client (MCP Apps or not), which the tools read.
+                AddMcpServer(services, configuration, contentRootPath).WithHttpTransport(options => options.Stateless = false);
 
                 services.AddOptions<HyphaOptions>()
                     .Bind(configuration.GetSection(HyphaOptions.SectionName))
@@ -87,6 +96,39 @@ namespace Mycelium.Fabric.Agent.Extensions
 
                 return services;
             }
+        }
+
+        /// <summary>
+        /// Registers the Fabric MCP server on the project of the <see cref="ServerKey"/> and <see cref="ProjectKey"/> settings
+        /// when the server is given, otherwise on the model file of the <see cref="ModelPathKey"/> setting.
+        /// </summary>
+        /// <param name="services">The <see cref="IServiceCollection"/> to register the services in.</param>
+        /// <param name="configuration">The <see cref="IConfiguration"/> of the host.</param>
+        /// <param name="contentRootPath">The folder against which a relative path of the model is resolved.</param>
+        /// <returns>The <see cref="IMcpServerBuilder"/> of the registered server.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when the settings do not give a server and a project, or a model file.</exception>
+        private static IMcpServerBuilder AddMcpServer(IServiceCollection services, IConfiguration configuration, string contentRootPath)
+        {
+            var server = configuration[ServerKey];
+
+            if (!string.IsNullOrWhiteSpace(server))
+            {
+                if (!Uri.TryCreate(server, UriKind.Absolute, out var serverAddress) || !Guid.TryParse(configuration[ProjectKey], out var projectId) || projectId == Guid.Empty)
+                {
+                    throw new InvalidOperationException($"The '{ServerKey}' setting must be an absolute address, and the '{ProjectKey}' setting the identifier of a project of this server.");
+                }
+
+                return services.AddFabricMcpServer(serverAddress, projectId);
+            }
+
+            var modelPath = configuration[ModelPathKey];
+
+            if (string.IsNullOrWhiteSpace(modelPath))
+            {
+                throw new InvalidOperationException($"The '{ModelPathKey}' setting, or the '{ServerKey}' and '{ProjectKey}' settings, are required.");
+            }
+
+            return services.AddFabricMcpServer(new Uri(Path.GetFullPath(modelPath, contentRootPath ?? AppContext.BaseDirectory)));
         }
 
         /// <summary>

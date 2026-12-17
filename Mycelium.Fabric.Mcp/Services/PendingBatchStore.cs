@@ -70,11 +70,12 @@ namespace Mycelium.Fabric.Mcp.Services
         /// number generator, so that it cannot be guessed.
         /// </summary>
         /// <param name="changes">The changes of the batch.</param>
+        /// <param name="modelVersion">The version of the model on which the preview of the batch has been computed.</param>
         /// <returns>The kept <see cref="PendingBatch"/>, or <c>null</c> when another batch is already waiting.</returns>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="changes"/> is <c>null</c>.
         /// </exception>
-        public PendingBatch TryAdd(IReadOnlyList<ModelChange> changes)
+        public PendingBatch TryAdd(IReadOnlyList<ModelChange> changes, long modelVersion)
         {
             ArgumentNullException.ThrowIfNull(changes);
 
@@ -85,7 +86,7 @@ namespace Mycelium.Fabric.Mcp.Services
                     return null;
                 }
 
-                this.pendingBatch = new PendingBatch(Guid.NewGuid(), RandomNumberGenerator.GetHexString(TokenLength, true), changes);
+                this.pendingBatch = new PendingBatch(Guid.NewGuid(), RandomNumberGenerator.GetHexString(TokenLength, true), changes, modelVersion);
                 return this.pendingBatch;
             }
         }

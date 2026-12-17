@@ -58,6 +58,11 @@ namespace Mycelium.Fabric.Mcp.Changes
         private readonly IStandardLibrary standardLibrary;
 
         /// <summary>
+        /// Whether the model can reference the elements of the standard library.
+        /// </summary>
+        private readonly bool canReferenceLibrary;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ModelChangeApplier"/> class.
         /// </summary>
         /// <param name="serializer">The <see cref="ISerializer"/> that writes the DTOs to copy.</param>
@@ -67,7 +72,26 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// Thrown when <paramref name="serializer"/>, <paramref name="deSerializer"/> or <paramref name="standardLibrary"/> is
         /// <c>null</c>.
         /// </exception>
-        public ModelChangeApplier(ISerializer serializer, IDeSerializer deSerializer, IStandardLibrary standardLibrary)
+        public ModelChangeApplier(ISerializer serializer, IDeSerializer deSerializer, IStandardLibrary standardLibrary) : this(serializer, deSerializer, standardLibrary, true)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ModelChangeApplier"/> class.
+        /// </summary>
+        /// <param name="serializer">The <see cref="ISerializer"/> that writes the DTOs to copy.</param>
+        /// <param name="deSerializer">The <see cref="IDeSerializer"/> that reads the copied DTOs back.</param>
+        /// <param name="standardLibrary">The <see cref="IStandardLibrary"/> whose elements the model can reference.</param>
+        /// <param name="canReferenceLibrary">
+        /// Whether the model can reference the elements of the standard library: <c>false</c> for the project of a server that
+        /// does not hold the library, where a unit is copied into the <c>SI</c> package of the model and any other reference
+        /// to the library is refused.
+        /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="serializer"/>, <paramref name="deSerializer"/> or <paramref name="standardLibrary"/> is
+        /// <c>null</c>.
+        /// </exception>
+        public ModelChangeApplier(ISerializer serializer, IDeSerializer deSerializer, IStandardLibrary standardLibrary, bool canReferenceLibrary)
         {
             ArgumentNullException.ThrowIfNull(serializer);
             ArgumentNullException.ThrowIfNull(deSerializer);
@@ -76,6 +100,7 @@ namespace Mycelium.Fabric.Mcp.Changes
             this.serializer = serializer;
             this.deSerializer = deSerializer;
             this.standardLibrary = standardLibrary;
+            this.canReferenceLibrary = canReferenceLibrary;
         }
 
         /// <summary>
@@ -102,7 +127,7 @@ namespace Mycelium.Fabric.Mcp.Changes
             ArgumentNullException.ThrowIfNull(changes);
             ArgumentNullException.ThrowIfNull(temporaryNames);
 
-            var batch = new ModelChangeBatch(this.CopyElements(model), new Dictionary<string, Guid>(temporaryNames), this.standardLibrary);
+            var batch = new ModelChangeBatch(this.CopyElements(model), new Dictionary<string, Guid>(temporaryNames), this.standardLibrary, this.canReferenceLibrary);
             var problems = batch.Apply(changes);
 
             if (problems.Count > 0)

@@ -14,6 +14,7 @@ namespace Mycelium.Fabric.Mcp.Services
     using System.IO;
     using System.Linq;
     using System.Threading;
+    using System.Threading.Tasks;
 
     using ModelContextProtocol;
 
@@ -40,8 +41,9 @@ namespace Mycelium.Fabric.Mcp.Services
     using DtoElement = SysML2.NET.Core.DTO.Root.Elements.IElement;
 
     /// <summary>
-    /// An <see cref="IModelProvider"/> that loads a SysML v2 model from a JSON file of the Systems Modeling
-    /// API and keeps it in memory. It holds no element until <see cref="LoadModel"/> is called.
+    /// An <see cref="IModelProvider"/> that keeps a SysML v2 model in memory: loaded from a JSON file of the Systems Modeling
+    /// API by <see cref="LoadModel"/>, or read from the project of a server by <see cref="RefreshAsync"/> when it is given an
+    /// <see cref="IServerProject"/>. It holds no element until then.
     /// </summary>
     /// <remarks>
     /// The model is kept twice: as DTOs, which hold identifiers, are the payloads of the <see cref="DataVersionRequest"/>
@@ -76,9 +78,20 @@ namespace Mycelium.Fabric.Mcp.Services
         private readonly IStandardLibrary standardLibrary;
 
         /// <summary>
+        /// The <see cref="IServerProject"/> from which the model is read, or <c>null</c> when it is loaded from a file.
+        /// </summary>
+        private readonly IServerProject serverProject;
+
+        /// <summary>
         /// The lock that prevents two commits, or a commit and a load, from modifying the model at the same time.
         /// </summary>
         private readonly Lock modelLock = new();
+
+        /// <summary>
+        /// The number of times that the model has been replaced, by a load, a reading from the server or a commit: 0 while no
+        /// model has been loaded. Guarded by <see cref="modelLock"/>.
+        /// </summary>
+        private long modelVersion;
 
         /// <summary>
         /// The <c>Id</c> of the elements created by the applied batches, indexed by their temporary name, so that a batch can
@@ -125,6 +138,23 @@ namespace Mycelium.Fabric.Mcp.Services
         }
 
         /// <summary>
+        /// Initializes a new instance of the <see cref="InMemoryModelProvider"/> class that reads the model from the project of
+        /// a server.
+        /// </summary>
+        /// <param name="changeApplier">The <see cref="IModelChangeApplier"/> that turns a batch of changes into a commit.</param>
+        /// <param name="deSerializer">The <see cref="IDeSerializer"/> that reads the DTOs of a model file.</param>
+        /// <param name="standardLibrary">The <see cref="IStandardLibrary"/> whose elements the model can reference.</param>
+        /// <param name="serverProject">The <see cref="IServerProject"/> from which the model is read.</param>
+        /// <exception cref="ArgumentNullException">Thrown when one of the arguments is <c>null</c>.</exception>
+        public InMemoryModelProvider(IModelChangeApplier changeApplier, IDeSerializer deSerializer, IStandardLibrary standardLibrary, IServerProject serverProject)
+            : this(changeApplier, deSerializer, standardLibrary)
+        {
+            ArgumentNullException.ThrowIfNull(serverProject);
+
+            this.serverProject = serverProject;
+        }
+
+        /// <summary>
         /// Gets all the elements of the loaded model.
         /// </summary>
         public IReadOnlyList<IElement> Elements { get; private set; } = [];
@@ -146,6 +176,21 @@ namespace Mycelium.Fabric.Mcp.Services
         /// time that they are used, which waits for the end of the loading of the standard library.
         /// </summary>
         public LibraryUnits Units => this.units.Value;
+
+        /// <summary>
+        /// Gets the version of the loaded model: a number that changes each time the model is replaced, by a load, a reading from
+        /// the server or a commit, and that is 0 while no model has been loaded.
+        /// </summary>
+        public long ModelVersion
+        {
+            get
+            {
+                lock (this.modelLock)
+                {
+                    return this.modelVersion;
+                }
+            }
+        }
 
         /// <summary>
         /// Loads the model stored at the given location, replacing the model loaded before.
@@ -179,10 +224,60 @@ namespace Mycelium.Fabric.Mcp.Services
         }
 
         /// <summary>
+        /// Reads the model again from the project of the server when the head of its default branch is not the commit of the
+        /// model in memory, so that the tools answer on the commits made elsewhere; the first call reads it. The temporary
+        /// names of the applied batches are kept, since their elements keep their identifiers. Does nothing for a model loaded
+        /// from a file.
+        /// </summary>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the reading.</param>
+        /// <returns>A <see cref="Task"/> that completes once the model is the one of the head.</returns>
+        /// <exception cref="McpException">
+        /// Thrown when the server cannot be reached or does not give the project; the model in memory is then kept.
+        /// </exception>
+        public async Task RefreshAsync(CancellationToken cancellationToken)
+        {
+            if (this.serverProject == null)
+            {
+                return;
+            }
+
+            long knownModelVersion;
+            Guid knownHeadCommitId;
+
+            lock (this.modelLock)
+            {
+                knownModelVersion = this.modelVersion;
+                knownHeadCommitId = this.headCommitId;
+            }
+
+            var serverHeadCommitId = await this.serverProject.GetHeadCommitIdAsync(cancellationToken);
+
+            if (knownModelVersion > 0 && serverHeadCommitId == knownHeadCommitId)
+            {
+                return;
+            }
+
+            IReadOnlyList<DtoElement> dtos = serverHeadCommitId == Guid.Empty ? [] : await this.serverProject.GetElementsAsync(serverHeadCommitId, cancellationToken);
+
+            lock (this.modelLock)
+            {
+                // A commit or another reading made in the meantime has a model at least as new: the next call compares again.
+                if (this.modelVersion != knownModelVersion)
+                {
+                    return;
+                }
+
+                this.SetModel([.. dtos]);
+                this.headCommitId = serverHeadCommitId;
+            }
+        }
+
+        /// <summary>
         /// Applies a batch of changes to the loaded model, all or nothing: the batch is turned into a
         /// <see cref="CommitRequest"/> by the <see cref="IModelChangeApplier"/>, then committed, and the created elements
-        /// are read from the committed request. When one change is invalid, the model is left unchanged and the problems are
-        /// returned. The temporary names that an applied batch gives to its elements stay valid in the next batches.
+        /// are read from the committed request. When one change is invalid, or when the server of the project cannot be reached
+        /// or refuses the commit, the model is left unchanged and the problems are returned. The temporary names that an applied
+        /// batch gives to its elements stay valid in the next batches.
         /// </summary>
         /// <param name="changes">The changes to apply, in order.</param>
         /// <returns>The <see cref="ApplyChangesResult"/> that tells whether the batch has been applied.</returns>
@@ -204,7 +299,18 @@ namespace Mycelium.Fabric.Mcp.Services
                 }
 
                 var previousElementIds = this.elementsById.Keys.ToHashSet();
-                this.ApplyCommit(commitRequest.Value);
+                commitRequest.Value.Description ??= $"Batch of {changes.Count} change(s) applied by the Fabric MCP server.";
+
+                try
+                {
+                    this.ApplyCommit(commitRequest.Value);
+                }
+                catch (McpException exception) when (this.serverProject != null)
+                {
+                    // The server has refused the commit or cannot be reached: nothing has been applied.
+                    return new ApplyChangesResult([], [exception.Message]);
+                }
+
                 this.temporaryNames = batchTemporaryNames;
 
                 return new ApplyChangesResult(GetCreatedElements(commitRequest.Value, previousElementIds, this.elementsById), [])
@@ -264,7 +370,8 @@ namespace Mycelium.Fabric.Mcp.Services
                     Elements = candidateElements,
                     CreatedElements = GetCreatedElements(commitRequest.Value, previousElementIds, candidateElementsById),
                     ModifiedElements = [.. modifiedElements.DistinctBy(changedElement => changedElement.Id)],
-                    DeletedElements = [.. deletedElements.DistinctBy(changedElement => changedElement.Id)]
+                    DeletedElements = [.. deletedElements.DistinctBy(changedElement => changedElement.Id)],
+                    ModelVersion = this.modelVersion
                 };
             }
         }
@@ -272,7 +379,8 @@ namespace Mycelium.Fabric.Mcp.Services
         /// <summary>
         /// Creates a commit from the given request: each <see cref="DataVersionRequest"/> of its change with a payload adds or
         /// replaces the element that has its identity, and each one without payload removes it. The provider keeps the
-        /// payloads as the DTOs of the model.
+        /// payloads as the DTOs of the model. When the model is read from the project of a server, the commit is created on the
+        /// server first.
         /// </summary>
         /// <param name="commitRequest">The <see cref="CommitRequest"/> that describes the commit.</param>
         /// <returns>The created <see cref="Commit"/>, whose previous commit is the one created before it.</returns>
@@ -282,6 +390,9 @@ namespace Mycelium.Fabric.Mcp.Services
         /// <exception cref="ArgumentException">
         /// Thrown when a <see cref="DataVersionRequest"/> has no identity, or a payload that is not the element of its
         /// identity. The model is then left unchanged.
+        /// </exception>
+        /// <exception cref="McpException">
+        /// Thrown when the server cannot be reached or refuses the commit. The model is then left unchanged.
         /// </exception>
         public Commit CreateCommit(CommitRequest commitRequest)
         {
@@ -481,7 +592,9 @@ namespace Mycelium.Fabric.Mcp.Services
         }
 
         /// <summary>
-        /// Applies a <see cref="CommitRequest"/> to the loaded model. The caller holds the lock.
+        /// Applies a <see cref="CommitRequest"/> to the loaded model. The caller holds the lock. When the model is read from the
+        /// project of a server, the commit is first created on the server, and the model in memory is changed only once the
+        /// server has accepted it.
         /// </summary>
         /// <param name="commitRequest">The <see cref="CommitRequest"/> that describes the commit.</param>
         /// <returns>The created <see cref="Commit"/>.</returns>
@@ -489,9 +602,25 @@ namespace Mycelium.Fabric.Mcp.Services
         /// Thrown when the request has no change or a <see cref="DataVersionRequest"/> cannot be committed, before any
         /// modification.
         /// </exception>
+        /// <exception cref="McpException">
+        /// Thrown when the server cannot be reached or refuses the commit; the model is then left unchanged.
+        /// </exception>
         private Commit ApplyCommit(CommitRequest commitRequest)
         {
             var dtos = this.MergeCommit(commitRequest);
+
+            if (this.serverProject != null)
+            {
+                var serverCommit = this.PostCommit(commitRequest);
+                var followsKnownHead = serverCommit.PreviousCommit?.Contains(this.headCommitId) ?? false;
+
+                this.SetModel(dtos);
+
+                // A commit made elsewhere since the last reading is not in memory: an unknown head has the next call read the model again.
+                this.headCommitId = followsKnownHead ? serverCommit.Id : Guid.Empty;
+
+                return serverCommit;
+            }
 
             var commit = new Commit
             {
@@ -506,6 +635,18 @@ namespace Mycelium.Fabric.Mcp.Services
             this.headCommitId = commit.Id;
 
             return commit;
+        }
+
+        /// <summary>
+        /// Sends a commit to the project of the server and waits for its answer. The tools that apply a batch are synchronous,
+        /// and the caller holds the lock, so that no other batch and no reading replaces the model while the server answers.
+        /// </summary>
+        /// <param name="commitRequest">The <see cref="CommitRequest"/> to send.</param>
+        /// <returns>The <see cref="Commit"/> created by the server.</returns>
+        /// <exception cref="McpException">Thrown when the server cannot be reached or refuses the commit.</exception>
+        private Commit PostCommit(CommitRequest commitRequest)
+        {
+            return this.serverProject.CommitAsync(commitRequest, CancellationToken.None).GetAwaiter().GetResult();
         }
 
         /// <summary>
@@ -560,6 +701,7 @@ namespace Mycelium.Fabric.Mcp.Services
             this.Elements = loadedElements;
             this.RootElements = loadedRootElements;
             this.elementsById = loadedElementsById;
+            this.modelVersion++;
 
             // Read on first use, once per version of the model, since most commits are followed by no conversion of units.
             this.units = new Lazy<LibraryUnits>(() => LibraryUnits.Read(loadedElements, this.standardLibrary.Units));
