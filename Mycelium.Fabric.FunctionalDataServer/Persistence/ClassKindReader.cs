@@ -11,7 +11,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Collections.Generic;
-    using System.Diagnostics.CodeAnalysis;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -21,7 +20,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// Reads the class kinds of stored objects from the <c>fabric.thing</c> root table. It holds the class-kind query once, for
     /// <see cref="ThingRepository"/> and <see cref="TypeRepositoryBase"/>.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     internal static class ClassKindReader
     {
         /// <summary>

@@ -11,7 +11,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Collections.Generic;
-    using System.Diagnostics.CodeAnalysis;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -25,7 +24,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// type repository of a class that has subclasses, an abstract class or a concrete parent, or the data access object of a concrete class
     /// without subclasses.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     public class ThingRepository : IThingRepository
     {
         /// <summary>

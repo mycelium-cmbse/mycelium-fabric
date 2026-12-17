@@ -11,7 +11,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
     using System.Data.Common;
-    using System.Diagnostics.CodeAnalysis;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -23,7 +22,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// The Npgsql implementation of <see cref="IDataStoreTransaction"/>: it owns one connection and the transaction begun on it, and carries the
     /// <see cref="NpgsqlTransaction"/> that the persistence types recover.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     internal sealed class NpgsqlDataStoreTransaction : IDataStoreTransaction
     {
         /// <summary>

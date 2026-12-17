@@ -12,7 +12,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System;
     using System.Collections.Generic;
     using System.Data.Common;
-    using System.Diagnostics.CodeAnalysis;
     using System.IO;
     using System.Linq;
     using System.Text.Json;
@@ -40,7 +39,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// return the <see cref="DataStoreErrors"/> error of a statement the database refuses and let any other database failure propagate.
     /// </summary>
     /// <typeparam name="TDto">The DTO interface of the concrete model class.</typeparam>
-    [ExcludeFromCodeCoverage]
     public abstract class DaoBase<TDto> : IDao<TDto> where TDto : class, IThing
     {
         /// <summary>

@@ -10,7 +10,6 @@
 namespace Mycelium.Fabric.FunctionalDataServer.Persistence
 {
     using System;
-    using System.Diagnostics.CodeAnalysis;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -22,7 +21,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// Opens one transaction per unit of work on a connection of the registered data source; operations do not nest, so no transaction is opened
     /// while another is open in the same scope. It is scoped, so that the open transaction belongs to one dependency injection scope.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     public sealed class DatabaseHandler : IDatabaseHandler
     {
         /// <summary>

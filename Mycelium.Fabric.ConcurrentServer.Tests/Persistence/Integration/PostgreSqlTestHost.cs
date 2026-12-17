@@ -11,7 +11,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 {
     using System;
     using System.Collections.Generic;
-    using System.IO;
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
@@ -20,24 +19,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.Testing;
 
     using Npgsql;
 
     using SysML2.NET.Core;
 
-    using Testcontainers.PostgreSql;
-
     [SetUpFixture]
     public class PostgreSqlTestHost
     {
-        private static readonly string[] ContainerEngineEndpoints =
-        [
-            @"\\.\pipe\dockerDesktopLinuxEngine",
-            @"\\.\pipe\docker_engine",
-            @"\\.\pipe\podman-machine-default"
-        ];
-
-        private PostgreSqlContainer container;
+        private PostgreSqlContainerHost containerHost;
 
         public static string ConnectionString { get; private set; }
 
@@ -46,25 +37,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         [OneTimeSetUp]
         public async Task StartAsync()
         {
-            var builder = new PostgreSqlBuilder("postgres:18").WithCommand("-c", "max_locks_per_transaction=4096");
-            var endpoint = ResolveContainerEngineEndpoint();
+            this.containerHost = new PostgreSqlContainerHost("max_locks_per_transaction=4096");
 
-            if (endpoint != null)
-            {
-                builder = builder.WithDockerEndpoint(endpoint);
-            }
+            await this.containerHost.StartAsync(CancellationToken.None);
 
-            try
-            {
-                this.container = builder.Build();
-                await this.container.StartAsync();
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                Assert.Ignore($"No container engine is available for the PostgreSQL integration tests: {exception.Message}");
-            }
-
-            ConnectionString = this.container.GetConnectionString();
+            ConnectionString = this.containerHost.ConnectionString;
             DataSource = NpgsqlDataSource.Create(ConnectionString);
 
             await new SqlSchemaMigrator(DataSource, new FakeLogger<SqlSchemaMigrator>()).MigrateAsync(CancellationToken.None);
@@ -78,9 +55,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 await DataSource.DisposeAsync();
             }
 
-            if (this.container != null)
+            if (this.containerHost != null)
             {
-                await this.container.DisposeAsync();
+                await this.containerHost.DisposeAsync();
             }
         }
 
@@ -130,20 +107,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             command.Parameters.AddRange(parameters);
 
             await command.ExecuteNonQueryAsync();
-        }
-
-        private static string ResolveContainerEngineEndpoint()
-        {
-            var configuredHost = Environment.GetEnvironmentVariable("DOCKER_HOST");
-
-            if (!string.IsNullOrWhiteSpace(configuredHost))
-            {
-                return configuredHost;
-            }
-
-            var pipe = OperatingSystem.IsWindows() ? Array.Find(ContainerEngineEndpoints, File.Exists) : null;
-
-            return pipe == null ? null : $"npipe://./pipe/{Path.GetFileName(pipe)}";
         }
     }
 }

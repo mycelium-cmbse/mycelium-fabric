@@ -22,6 +22,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mycelium.Fabric.Agent", "My
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mycelium.Fabric.Agent.Tests", "Mycelium.Fabric.Agent.Tests\Mycelium.Fabric.Agent.Tests.csproj", "{C2F43D4C-9D20-4A28-AF95-006E9407ECD9}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Mycelium.Fabric.Testing", "Mycelium.Fabric.Testing\Mycelium.Fabric.Testing.csproj", "{2D8571E2-F765-4824-BB5A-2C550474E255}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -72,6 +74,10 @@ Global
 		{C2F43D4C-9D20-4A28-AF95-006E9407ECD9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C2F43D4C-9D20-4A28-AF95-006E9407ECD9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C2F43D4C-9D20-4A28-AF95-006E9407ECD9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2D8571E2-F765-4824-BB5A-2C550474E255}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2D8571E2-F765-4824-BB5A-2C550474E255}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2D8571E2-F765-4824-BB5A-2C550474E255}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2D8571E2-F765-4824-BB5A-2C550474E255}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
