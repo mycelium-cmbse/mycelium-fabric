@@ -443,6 +443,45 @@ describe("review-batch view", () => {
             });
         });
 
+        it("asks Bloom to show the created elements once the batch is applied, then tells which one is selected", () => {
+            page.receive({ jsonrpc: "2.0", id: 1, result: { hostCapabilities: { experimental: { "mycelium/reveal-created-elements": {} } } } });
+            const createdElements = [
+                { id: "7F3E", qualifiedName: "Kestrel::eps::battery", type: "PartUsage" },
+                { id: "558a", qualifiedName: "Kestrel::eps::battery::capacity", type: "AttributeUsage" }
+            ];
+
+            page.receive({ jsonrpc: "2.0", id: 2, result: { structuredContent: { status: "Applied", message: "Applied.", result: { createdElements, problems: [] } } } });
+            const request = messages(page).at(-1);
+            page.receive({ jsonrpc: "2.0", id: 5, result: { revealed: true, elementId: "7f3e" } });
+
+            assert.deepEqual(request, { jsonrpc: "2.0", id: 5, method: "mycelium/reveal-created-elements", params: { elementIds: ["7F3E", "558a"] } });
+            assert.equal(page.document.getElementById("note").textContent, "Applied. battery is selected in the model browser; the other new elements are in light green.");
+        });
+
+        it("keeps its note when Bloom finds none of the created elements, and asks nothing of another host or for a batch not applied", () => {
+            const createdElements = [{ id: "7f3e", qualifiedName: "Kestrel::eps::battery", type: "PartUsage" }];
+            page.receive({ jsonrpc: "2.0", id: 2, result: { structuredContent: { status: "Applied", message: "Applied.", result: { createdElements, problems: [] } } } });
+            const withoutOffer = messages(page).at(-1).method;
+
+            page.receive({ jsonrpc: "2.0", id: 1, result: { hostCapabilities: { experimental: { "mycelium/reveal-created-elements": {} } } } });
+            page.receive({ jsonrpc: "2.0", id: 3, result: { structuredContent: { status: "Rejected", message: "Rejected." } } });
+            const afterRejection = messages(page).at(-1).method;
+            page.receive({ jsonrpc: "2.0", id: 2, result: { structuredContent: { status: "Applied", message: "Applied.", result: { createdElements, problems: [] } } } });
+            page.receive({ jsonrpc: "2.0", id: 5, result: { revealed: false } });
+
+            assert.equal(withoutOffer, "ui/update-model-context");
+            assert.equal(afterRejection, "ui/update-model-context");
+            assert.equal(page.document.getElementById("note").textContent, "Applied.");
+        });
+
+        it("asks Bloom to show the created elements of a batch that creates none, so that Bloom forgets those of the batch before", () => {
+            page.receive({ jsonrpc: "2.0", id: 1, result: { hostCapabilities: { experimental: { "mycelium/reveal-created-elements": {} } } } });
+
+            page.receive({ jsonrpc: "2.0", id: 2, result: { structuredContent: { status: "Applied", message: "Applied.", result: { createdElements: [], problems: [] } } } });
+
+            assert.deepEqual(messages(page).at(-1), { jsonrpc: "2.0", id: 5, method: "mycelium/reveal-created-elements", params: { elementIds: [] } });
+        });
+
         it("shows the rejected batch", () => {
             page.receive({ jsonrpc: "2.0", id: 3, result: { structuredContent: { status: "Rejected", message: "The user has rejected the batch." } } });
 

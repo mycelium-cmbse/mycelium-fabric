@@ -9,6 +9,13 @@ const target_note = document.getElementById('note');
 let batchId = null;
 let token = null;
 
+// The experimental request of Bloom that shows the elements created by a batch: the top one selected, the others in a lighter colour.
+const REVEAL_CREATED_ELEMENTS = "mycelium/reveal-created-elements";
+
+// What the host offers outside the standard, from its answer to the initialization, and the elements that the applied batch has created.
+let hostExperimental = {};
+let createdElements = [];
+
 // The origin of the host, known from its first message: until then, the messages go to the parent frame whatever its origin.
 // A host that shows the view in a frame without an origin of its own ("null") keeps "*".
 let hostOrigin = "*";
@@ -142,15 +149,20 @@ function isHostOrigin(origin) {
 }
 
 /**
- * Handles the response of the host to a request of the view: the theme once initialized, or the decision on the batch.
- * @param {object} msg The JSON-RPC response, whose id tells the request: 1 to initialize, 2 to apply, 3 to reject.
+ * Handles the response of the host to a request of the view: the theme once initialized, the decision on the batch, or the
+ * elements that the host shows.
+ * @param {object} msg The JSON-RPC response, whose id tells the request: 1 to initialize, 2 to apply, 3 to reject, 5 to show
+ * the created elements.
  */
 function onResponse(msg) {
     if (msg.id === 1) {
+        hostExperimental = msg.result?.hostCapabilities?.experimental ?? {};
         applyTheme(msg.result?.hostContext);
         send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
     } else if (msg.id === 2 || msg.id === 3) {
         showDecision(msg.result);
+    } else if (msg.id === 5) {
+        showRevealed(msg.result);
     }
 }
 
@@ -211,6 +223,32 @@ function showDecision(result) {
     }
 
     sendMessage(result.structuredContent.message);
+
+    if (status === "Applied") revealCreatedElements(result.structuredContent.result?.createdElements);
+}
+
+/**
+ * Asks the host to show the elements that the applied batch has created, when it offers it: Bloom selects the top one in its
+ * model browser and shows the others in a lighter colour. A batch that creates nothing asks too, so that the host stops showing
+ * the elements of the batch before.
+ * @param {Array<{id: string, qualifiedName: string}>} elements The created elements, from the result of apply_changes.
+ */
+function revealCreatedElements(elements) {
+    if (!Object.hasOwn(hostExperimental, REVEAL_CREATED_ELEMENTS)) return;
+    createdElements = elements ?? [];
+    send({ jsonrpc: "2.0", id: 5, method: REVEAL_CREATED_ELEMENTS, params: { elementIds: createdElements.map(element => element.id) } });
+}
+
+/**
+ * Tells the user which created element the host has selected; says nothing more when the host has found none.
+ * @param {object} result The answer of the host: whether it has revealed an element, and its identifier.
+ */
+function showRevealed(result) {
+    if (!result?.revealed) return;
+    const selected = createdElements.find(element => String(element.id).toLowerCase() === String(result.elementId).toLowerCase());
+    const name = selected?.qualifiedName?.split("::").pop() || "The new element";
+    const others = createdElements.length > 1 ? "; the other new elements are in light green" : "";
+    setNote(`Applied. ${name} is selected in the model browser${others}.`, "done", "check");
 }
 
 /**
