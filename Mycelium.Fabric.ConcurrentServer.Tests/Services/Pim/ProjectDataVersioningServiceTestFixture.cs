@@ -28,8 +28,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
+    using Mycelium.SDK.Library;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core;
@@ -302,7 +304,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.service = new ProjectDataVersioningService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object,
                 this.serviceMocks.ProjectRepository.Object, this.branchRepository.Object, this.tagRepository.Object, this.commitRepository.Object,
                 this.dataVersionRepository.Object, this.commitGraphRepository.Object, this.dataRepository.Object, this.headRepository.Object,
-                this.referenceCatalog.Object, this.changeExpander.Object, this.changeValidator.Object, Options.Create(new ProjectDataVersioningOptions()), this.logger.Object);
+                this.referenceCatalog.Object, this.changeExpander.Object, this.changeValidator.Object, Options.Create(new ProjectDataVersioningOptions()),
+                this.serviceMocks.PermissionService.Object, this.logger.Object);
         }
 
         [Test]
@@ -911,6 +914,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             Assert.That((await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = UnknownProjectId }, CancellationToken.None))
                 .FirstError.Code, Is.EqualTo("project.notFound"));
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_WhenTheActorMayNotCommit_IsForbiddenBeforeAnyWrite()
+        {
+            this.serviceMocks.PermissionService.Setup(service => service.AuthorizeAsync(ProjectId, ProjectOperation.Commit, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Forbidden("project.readOnly"));
+
+            var denied = await this.service.CreateCommitAsync([Version(ElementZId)], BranchId, new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(denied.FirstError.Type, Is.EqualTo(ErrorType.Forbidden));
+                this.serviceMocks.VerifyRolledBack();
+                this.commitRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()),
+                    Times.Never);
+                this.headRepository.Verify(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
         }
 
         [Test]
@@ -1594,7 +1616,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             return true;
         }
 
-        private Guid HeadOf(Guid branchId) => branchId == BranchId ? this.branch.Head : TheirCommitId;
+        private Guid HeadOf(Guid branchId) => branchId == BranchId ? this.branch.Head.Value : TheirCommitId;
 
         private ErrorOr<Branch> MoveHead(Guid expectedHeadId, Guid newHeadId)
         {
@@ -1619,7 +1641,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         {
             this.headRepository.Setup(repository => repository.BeginChangeAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Callback(() => this.Called(nameof(IHeadRepository.BeginChangeAsync)))
-                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, CancellationToken _) => branchId == BranchId ? this.branch.Head : TheirCommitId);
+                .ReturnsAsync((IDataStoreTransaction _, Guid branchId, CancellationToken _) => branchId == BranchId ? this.branch.Head.Value : TheirCommitId);
 
             this.headRepository.Setup(repository => repository.StageHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
                     It.IsAny<CancellationToken>()))
@@ -1671,6 +1693,73 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.headRepository.Setup(repository => repository.ResetStagedHeadAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Result.Success);
+        }
+
+        [Test]
+        public async Task VerifyProvisionStandardLibraryReleaseAsync()
+        {
+            const string release = "2026-10";
+
+            var library = new StandardLibraryCatalog().GetProject(StandardLibraryNames.KernelLibraries);
+            var releaseCommitId = library.QueryCommitId(release);
+            List<DataVersion> change = [Version(ElementXId)];
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => this.service.ProvisionStandardLibraryReleaseAsync(null, release, change, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.service.ProvisionStandardLibraryReleaseAsync(library, " ", change, CancellationToken.None), Throws.TypeOf<ArgumentException>());
+                Assert.That(() => this.service.ProvisionStandardLibraryReleaseAsync(library, release, null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+            }
+
+            this.serviceMocks.PermissionService.Setup(service => service.AuthorizeAsync(library.Id, ProjectOperation.ManageTags, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Forbidden("project.readOnly"));
+
+            var denied = await this.service.ProvisionStandardLibraryReleaseAsync(library, release, change, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(denied.FirstError.Code, Is.EqualTo("project.readOnly"));
+                this.serviceMocks.PermissionService.Verify(service => service.AuthorizeAsync(library.Id, ProjectOperation.Commit, It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.serviceMocks.PermissionService.Setup(service => service.AuthorizeAsync(library.Id, ProjectOperation.ManageTags, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
+            this.commits[releaseCommitId] = new Commit { Id = releaseCommitId, OwningProject = library.Id, Created = DateTime.UtcNow };
+
+            this.tagRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), library.QueryTagId(release), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Tag { Id = library.QueryTagId(release), OwningProject = library.Id, TaggedCommit = releaseCommitId });
+
+            var alreadyCommitted = await this.service.ProvisionStandardLibraryReleaseAsync(library, release, change, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(alreadyCommitted.Value.Id, Is.EqualTo(releaseCommitId));
+                this.commitRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
+
+            this.tagRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), library.QueryTagId(release), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.NotFound("tag.notFound"));
+
+            this.tagRepository.Setup(repository => repository.ReadByFilterAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<SearchFilter>(), It.IsAny<QueryParameters>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<Tag> { Records = [new Tag { Id = Guid.NewGuid(), Name = "2026-05", OwningProject = library.Id }] });
+
+            var otherReleaseHeld = await this.service.ProvisionStandardLibraryReleaseAsync(library, release, change, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(otherReleaseHeld.FirstError.Type, Is.EqualTo(ErrorType.Conflict));
+                Assert.That(otherReleaseHeld.FirstError.Description, Does.Contain("2026-05"));
+                this.branchRepository.Verify(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), library.DefaultBranchId, It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
+
+            this.tagRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), library.QueryTagId(release), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("store.failed"));
+
+            Assert.That((await this.service.ProvisionStandardLibraryReleaseAsync(library, release, change, CancellationToken.None)).FirstError.Code, Is.EqualTo("store.failed"));
         }
 
         [Test]

@@ -87,7 +87,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.service = new ExternalRelationshipService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object,
                 this.serviceMocks.ProjectRepository.Object, this.serviceMocks.CommitRepository.Object, this.dataRepository.Object, this.versioningService.Object,
-                this.logger.Object);
+                this.serviceMocks.PermissionService.Object, this.logger.Object);
         }
 
         [Test]

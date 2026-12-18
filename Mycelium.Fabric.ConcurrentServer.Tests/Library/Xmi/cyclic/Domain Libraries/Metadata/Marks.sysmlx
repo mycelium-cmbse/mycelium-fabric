@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="ASCII"?>
+<sysml:Namespace xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:sysml="https://www.omg.org/spec/SysML/20250201" xmi:id="00000000-0000-4000-8000-000000000401" elementId="00000000-0000-4000-8000-000000000401">
+  <ownedRelationship xsi:type="sysml:OwningMembership" xmi:id="00000000-0000-4000-8000-000000000402" elementId="00000000-0000-4000-8000-000000000402">
+    <ownedRelatedElement xsi:type="sysml:LibraryPackage" xmi:id="00000000-0000-4000-8000-000000000403" declaredName="Marks" elementId="00000000-0000-4000-8000-000000000403" isStandard="true">
+      <ownedRelationship xsi:type="sysml:OwningMembership" xmi:id="00000000-0000-4000-8000-000000000404" elementId="00000000-0000-4000-8000-000000000404">
+        <ownedRelatedElement xsi:type="sysml:PartDefinition" xmi:id="00000000-0000-4000-8000-000000000405" declaredName="Mark" elementId="00000000-0000-4000-8000-000000000405">
+          <ownedRelationship xsi:type="sysml:Subclassification" xmi:id="00000000-0000-4000-8000-000000000406" elementId="00000000-0000-4000-8000-000000000406" subclassifier="00000000-0000-4000-8000-000000000405">
+            <superclassifier href="../Geometry/Shapes.sysmlx#00000000-0000-4000-8000-000000000305"/>
+          </ownedRelationship>
+        </ownedRelatedElement>
+      </ownedRelationship>
+    </ownedRelatedElement>
+  </ownedRelationship>
+</sysml:Namespace>
