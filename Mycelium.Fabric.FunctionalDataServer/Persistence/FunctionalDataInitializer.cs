@@ -12,7 +12,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     using System;
     using System.Collections.Generic;
     using System.Data;
-    using System.Diagnostics.CodeAnalysis;
     using System.Globalization;
     using System.Linq;
     using System.Threading;
@@ -29,7 +28,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Persistence
     /// Applies the <see cref="SqlSchemaScripts"/> packaged in <c>Mycelium.SDK.Dal</c> to the Functional Data database, tracking the applied ones in
     /// <c>public.schema_migration</c>.
     /// </summary>
-    [ExcludeFromCodeCoverage]
     public class FunctionalDataInitializer : IFunctionalDataInitializer
     {
         /// <summary>

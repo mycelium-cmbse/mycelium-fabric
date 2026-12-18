@@ -26,9 +26,10 @@
         <PackageVersion Include="ModelContextProtocol" Version="2.3.0" />
         <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
         <PackageVersion Include="ModelContextProtocol.Extensions.Apps" Version="2.3.0" />
-        <PackageVersion Include="Mycelium.SDK" Version="0.5.0" />
-        <PackageVersion Include="Mycelium.SDK.Dal" Version="0.5.0" />
-        <PackageVersion Include="Mycelium.SDK.Serializer.Json" Version="0.5.0" />
+        <PackageVersion Include="Mycelium.SDK" Version="0.6.0" />
+        <PackageVersion Include="Mycelium.SDK.Dal" Version="0.6.0" />
+        <PackageVersion Include="Mycelium.SDK.Serializer.Json" Version="0.6.0" />
+        <PackageVersion Include="Mycelium.SDK.Validation" Version="0.6.0" />
         <PackageVersion Include="SysML2.NET.Dal" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Extensions" Version="0.29.1" />
         <PackageVersion Include="SysML2.NET.Serializer.Json" Version="0.29.1" />

@@ -25,7 +25,6 @@
         <PackageReference Include="NUnit" />
         <PackageReference Include="NUnit.Console" />
         <PackageReference Include="NUnit3TestAdapter" />
-        <PackageReference Include="Testcontainers.PostgreSql" />
         <PackageReference Include="coverlet.collector" />
         <PackageReference Include="coverlet.msbuild" />
     </ItemGroup>
@@ -36,6 +35,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\Mycelium.Fabric.ConcurrentServer\Mycelium.Fabric.ConcurrentServer.csproj" />
+      <ProjectReference Include="..\Mycelium.Fabric.Testing\Mycelium.Fabric.Testing.csproj" />
     </ItemGroup>
 
 </Project>

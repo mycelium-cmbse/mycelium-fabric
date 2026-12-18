@@ -29,6 +29,7 @@
 
     <ItemGroup>
         <ProjectReference Include="../Mycelium.Fabric.FunctionalDataServer/Mycelium.Fabric.FunctionalDataServer.csproj" />
+        <ProjectReference Include="../Mycelium.Fabric.Testing/Mycelium.Fabric.Testing.csproj" />
     </ItemGroup>
 
 </Project>
