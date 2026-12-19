@@ -85,6 +85,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                 {
                     Assert.That(service.GetType().Name, Is.EqualTo($"{classKind}Service"));
                     Assert.That(thingServiceProvider.Resolve(classKind), Is.SameAs(service), classKind);
+                    Assert.That(typeof(IThingService).IsAssignableFrom(serviceInterface), Is.False, classKind);
                 }
             }
 
@@ -98,7 +99,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
         private static bool IsServiceInterface(Type type)
         {
-            return type.IsInterface && type != typeof(IThingService) && typeof(IThingService).IsAssignableFrom(type);
+            return type.IsInterface && !type.IsGenericType
+                && type.GetInterfaces().Any(candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IBaseService<>));
         }
 
         private static bool IsValidatorInterface(Type type)
