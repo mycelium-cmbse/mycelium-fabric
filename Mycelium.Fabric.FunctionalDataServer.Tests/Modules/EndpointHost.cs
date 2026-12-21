@@ -23,6 +23,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Testing;
 
+    using Moq;
+
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
 
@@ -35,6 +37,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         private static readonly Dictionary<Type, FakeLogger> Loggers = typeof(ApiBase).Assembly.GetTypes()
             .Where(type => typeof(ICarterModule).IsAssignableFrom(type) && !type.IsAbstract)
             .ToDictionary(type => type, type => (FakeLogger)Activator.CreateInstance(typeof(FakeLogger<>).MakeGenericType(type), new FakeLogCollector()));
+
+        // The operations interface of every tag, which the generated handlers call, is served by a mock.
+        private static readonly Dictionary<Type, Mock> OperationMocks = typeof(ApiBase).Assembly.GetTypes()
+            .Where(type => type.IsInterface && type.Namespace == typeof(ApiBase).Namespace && type.Name.EndsWith("Operations", StringComparison.Ordinal))
+            .ToDictionary(type => type, type => (Mock)Activator.CreateInstance(typeof(Mock<>).MakeGenericType(type)));
 
         private static WebApplicationFactory<ApiBase> application;
 
@@ -50,9 +57,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         internal static IReadOnlyCollection<Type> Modules => Loggers.Keys;
 
+        internal static IReadOnlyCollection<Type> OperationInterfaces => OperationMocks.Keys;
+
         internal static FakeLogger<TModule> Logger<TModule>()
         {
             return (FakeLogger<TModule>)Loggers[typeof(TModule)];
+        }
+
+        internal static Mock<TOperations> Operations<TOperations>() where TOperations : class
+        {
+            return (Mock<TOperations>)OperationMocks[typeof(TOperations)];
         }
 
         internal static void ResetLoggers()
@@ -63,10 +77,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             }
         }
 
+        internal static void ResetMocks()
+        {
+            foreach (var mock in OperationMocks.Values)
+            {
+                mock.Reset();
+            }
+        }
+
         [OneTimeSetUp]
         public void Start()
         {
-            application = new FunctionalDataApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterLoggers));
+            application = new FunctionalDataApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterDoubles));
 
             Client = application.CreateClient();
             Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1)));
@@ -82,11 +104,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             application.Dispose();
         }
 
-        private static void RegisterLoggers(IServiceCollection services)
+        private static void RegisterDoubles(IServiceCollection services)
         {
             foreach (var (module, logger) in Loggers)
             {
                 services.AddSingleton(typeof(ILogger<>).MakeGenericType(module), logger);
+            }
+
+            foreach (var (operations, mock) in OperationMocks)
+            {
+                services.AddSingleton(operations, mock.Object);
             }
         }
     }

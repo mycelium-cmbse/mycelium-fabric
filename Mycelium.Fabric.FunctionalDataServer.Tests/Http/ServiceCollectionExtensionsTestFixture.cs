@@ -67,7 +67,24 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 
                 Assert.That(moduleTypes, Has.Count.EqualTo(7));
                 Assert.That(moduleTypes, Is.SubsetOf(services.Where(descriptor => descriptor.ServiceType == typeof(ICarterModule)).Select(descriptor => descriptor.ImplementationType)));
+
+                // The request body reader and the patcher are stateless singletons; the operations, which hold scoped services, are scoped.
+                Assert.That(Registration<IRequestBodyReader>(services), Is.EqualTo((typeof(RequestBodyReader), ServiceLifetime.Singleton)));
+                Assert.That(Registration<IThingPatcher>(services), Is.EqualTo((typeof(ThingPatcher), ServiceLifetime.Singleton)));
+                Assert.That(Registration<IInvitationsOperations>(services), Is.EqualTo((typeof(InvitationsOperations), ServiceLifetime.Scoped)));
+                Assert.That(Registration<IOrganizationsOperations>(services), Is.EqualTo((typeof(OrganizationsOperations), ServiceLifetime.Scoped)));
+                Assert.That(Registration<IProjectsOperations>(services), Is.EqualTo((typeof(ProjectsOperations), ServiceLifetime.Scoped)));
+                Assert.That(Registration<IReviewsOperations>(services), Is.EqualTo((typeof(ReviewsOperations), ServiceLifetime.Scoped)));
+                Assert.That(Registration<ISessionOperations>(services), Is.EqualTo((typeof(SessionOperations), ServiceLifetime.Scoped)));
+                Assert.That(Registration<IUsersOperations>(services), Is.EqualTo((typeof(UsersOperations), ServiceLifetime.Scoped)));
             }
+        }
+
+        private static (Type ImplementationType, ServiceLifetime Lifetime) Registration<TService>(ServiceCollection services)
+        {
+            var descriptor = services.Single(descriptor => descriptor.ServiceType == typeof(TService));
+
+            return (descriptor.ImplementationType, descriptor.Lifetime);
         }
     }
 }

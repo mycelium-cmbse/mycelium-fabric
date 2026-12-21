@@ -18,14 +18,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     using Mycelium.Fabric.FunctionalDataServer.Http;
 
     /// <summary>
-    /// Hand-coded request handlers for the Auth routes registered by the generated companion partial.
+    /// Hand-coded request handler of the internal <c>checkAccess</c> route, which the generated companion partial registers but does not generate.
     /// </summary>
     /// <remarks>
     /// Binds the operations of the <c>Auth</c> tag of the Mycelium Functional Data Service ICD 0.4.2 to their routes. The interface control document
     /// describes the tag as: The nginx auth_request target guarding the Concurrent Server, answering 200, 401 or 403 and stamping the resolved account
     /// onto the request it forwards.
     /// <para>
-    /// No operation is implemented yet: each handler logs its invocation and answers <c>500</c> until the Functional Data services behind it exist.
+    /// The operation is not implemented yet: the handler logs its invocation and answers <c>500</c> until the identity provider integration behind it exists.
     /// </para>
     /// </remarks>
     public partial class AuthApi : ApiBase

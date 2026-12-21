@@ -99,10 +99,30 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
             return model switch
             {
                 Error error => WriteErrorAsync(error, res.Body, cancellationToken),
-                IThing thing => this.Serializer.SerializeAsync(thing, res.Body, JsonWriterOptions, cancellationToken),
-                IEnumerable<IThing> things => this.Serializer.SerializeAsync(things, res.Body, JsonWriterOptions, cancellationToken),
+                IThing thing => WriteBufferedAsync(buffer => this.Serializer.Serialize(thing, buffer, JsonWriterOptions), res.Body, cancellationToken),
+                IEnumerable<IThing> things => WriteBufferedAsync(buffer => this.Serializer.Serialize(things, buffer, JsonWriterOptions), res.Body, cancellationToken),
                 _ => throw new NotSupportedException($"A {model.GetType().Name} is not a payload of the Functional Data Service.")
             };
+        }
+
+        /// <summary>
+        /// Serializes a payload into a memory buffer, then copies the buffer to the response body asynchronously. The payload is buffered because the
+        /// writer of the Mycelium <see cref="ISerializer"/> flushes its stream synchronously when it is disposed, and the response body refuses
+        /// synchronous writes.
+        /// </summary>
+        /// <param name="serialize">The serialization of the payload into the buffer it is given.</param>
+        /// <param name="stream">The response body the payload is written to.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>A <see cref="Task"/> that completes once the payload is written.</returns>
+        private static async Task WriteBufferedAsync(Action<Stream> serialize, Stream stream, CancellationToken cancellationToken)
+        {
+            using var buffer = new MemoryStream();
+
+            serialize(buffer);
+
+            buffer.Position = 0;
+
+            await buffer.CopyToAsync(stream, cancellationToken);
         }
 
         /// <summary>
