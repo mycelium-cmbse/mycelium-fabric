@@ -83,7 +83,25 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             }
 
             EndpointInvocation.VerifyInformationLogged(this.logger, OperationId, OrganizationId);
-            Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"{OperationId} invoked for organizationId {OrganizationId}"));
+            Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"{OperationId} invoked for {OrganizationId}"));
+
+            // A route value that is not a GUID is not logged, and a route that carries no GUID logs the plain invocation.
+            this.ResetContext();
+            this.context.Request.RouteValues["name"] = "forged\r\nentry";
+
+            await TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, _ => Task.FromResult(ErrorOrFactory.From(Things)));
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, OperationId, OrganizationId);
+            Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"{OperationId} invoked for {OrganizationId}"));
+
+            this.ResetContext();
+            this.context.Request.RouteValues.Remove("organizationId");
+            this.context.Request.RouteValues["name"] = "forged\r\nentry";
+
+            await TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, _ => Task.FromResult(ErrorOrFactory.From(Things)));
+
+            EndpointInvocation.VerifyInformationLogged(this.logger, OperationId);
+            Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"{OperationId} invoked"));
 
             // Every error type is answered with its status code, and logged once at the level that status calls for.
             (Error Error, int StatusCode, LogLevel Level)[] expectations =

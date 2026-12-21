@@ -38,14 +38,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public abstract class ApiBase
     {
         /// <summary>
-        /// The log message template of the invocation of an operation whose route carries no value.
+        /// The log message template of the invocation of an operation whose route carries no identifier.
         /// </summary>
         protected const string InvokedLogTemplate = "{OperationId} invoked";
 
         /// <summary>
-        /// The log message template of the invocation of an operation whose route carries values.
+        /// The log message template of the invocation of an operation whose route carries identifiers: the route values that are GUIDs.
         /// </summary>
-        private const string InvokedWithRouteValuesLogTemplate = "{OperationId} invoked for {RouteValues}";
+        private const string InvokedForIdentifiersLogTemplate = "{OperationId} invoked for {Identifiers}";
 
         /// <summary>
         /// The log message template of an operation that returned errors.
@@ -237,11 +237,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Logs the invocation of an operation once, at <see cref="LogLevel.Information"/>, with the values its route carries.
+        /// Logs the invocation of an operation once, at <see cref="LogLevel.Information"/>, with the identifiers its route carries: the route values
+        /// that parse as a <see cref="Guid"/>, in route order. A route value that is not a GUID is not logged, nor is the name of any route value.
         /// </summary>
         /// <param name="logger">The logger of the module.</param>
         /// <param name="operationId">The operation identifier of the route.</param>
-        /// <param name="routeValues">The route values of the request: the identifiers the route carries.</param>
+        /// <param name="routeValues">The route values of the request, of which only those that parse as a <see cref="Guid"/> are logged.</param>
         private static void LogInvocation(ILogger logger, string operationId, RouteValueDictionary routeValues)
         {
             if (!logger.IsEnabled(LogLevel.Information))
@@ -249,14 +250,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
                 return;
             }
 
-            if (routeValues.Count == 0)
+            var identifiers = routeValues.Values
+                .Select(routeValue => Guid.TryParse(routeValue?.ToString(), out var identifier) ? identifier : (Guid?)null)
+                .OfType<Guid>()
+                .ToList();
+
+            if (identifiers.Count == 0)
             {
                 logger.LogInformation(InvokedLogTemplate, operationId);
 
                 return;
             }
 
-            logger.LogInformation(InvokedWithRouteValuesLogTemplate, operationId, string.Join(", ", routeValues.Select(routeValue => $"{routeValue.Key} {routeValue.Value}")));
+            logger.LogInformation(InvokedForIdentifiersLogTemplate, operationId, string.Join(", ", identifiers));
         }
     }
 }
