@@ -33,7 +33,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     /// owns its transaction and everything that crosses classes. This base names no model class or property.
     /// </summary>
     /// <typeparam name="TThing">The DTO interface of the model class the service is for.</typeparam>
-    public abstract class ServiceBase<TThing> : IBaseService<TThing> where TThing : class, IThing
+    public abstract class ServiceBase<TThing> : IBaseService<TThing>, IThingService<TThing> where TThing : class, IThing
     {
         /// <summary>
         /// The name of the read by identifier, as logged.

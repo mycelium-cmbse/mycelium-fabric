@@ -35,20 +35,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private static readonly IReadOnlyDictionary<string, Func<IServiceProvider, IThingService>> ServiceMap =
             new Dictionary<string, Func<IServiceProvider, IThingService>>(StringComparer.Ordinal)
             {
-                ["BranchProtectionRule"] = serviceProvider => serviceProvider.GetRequiredService<IBranchProtectionRuleService>(),
-                ["Comment"] = serviceProvider => serviceProvider.GetRequiredService<ICommentService>(),
-                ["FunctionalProject"] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectService>(),
-                ["FunctionalProjectPolicy"] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectPolicyService>(),
-                ["Organization"] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationService>(),
-                ["OrganizationInvitation"] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationInvitationService>(),
-                ["OrganizationMember"] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationMemberService>(),
-                ["OrganizationPolicy"] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationPolicyService>(),
-                ["Ownership"] = serviceProvider => serviceProvider.GetRequiredService<IOwnershipService>(),
-                ["ProjectInvitation"] = serviceProvider => serviceProvider.GetRequiredService<IProjectInvitationService>(),
-                ["ProjectMember"] = serviceProvider => serviceProvider.GetRequiredService<IProjectMemberService>(),
-                ["Reply"] = serviceProvider => serviceProvider.GetRequiredService<IReplyService>(),
-                ["Review"] = serviceProvider => serviceProvider.GetRequiredService<IReviewService>(),
-                ["User"] = serviceProvider => serviceProvider.GetRequiredService<IUserService>(),
+                ["BranchProtectionRule"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IBranchProtectionRule>>(),
+                ["Comment"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IComment>>(),
+                ["FunctionalProject"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IFunctionalProject>>(),
+                ["FunctionalProjectPolicy"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IFunctionalProjectPolicy>>(),
+                ["Organization"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganization>>(),
+                ["OrganizationInvitation"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationInvitation>>(),
+                ["OrganizationMember"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationMember>>(),
+                ["OrganizationPolicy"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationPolicy>>(),
+                ["Ownership"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOwnership>>(),
+                ["ProjectInvitation"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IProjectInvitation>>(),
+                ["ProjectMember"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IProjectMember>>(),
+                ["Reply"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IReply>>(),
+                ["Review"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IReview>>(),
+                ["User"] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IUser>>(),
             };
 
         /// <summary>
@@ -57,20 +57,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         private static readonly IReadOnlyDictionary<Type, Func<IServiceProvider, IThingService>> ServiceTypeMap =
             new Dictionary<Type, Func<IServiceProvider, IThingService>>
             {
-                [typeof(BranchProtectionRule)] = serviceProvider => serviceProvider.GetRequiredService<IBranchProtectionRuleService>(),
-                [typeof(Comment)] = serviceProvider => serviceProvider.GetRequiredService<ICommentService>(),
-                [typeof(FunctionalProject)] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectService>(),
-                [typeof(FunctionalProjectPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IFunctionalProjectPolicyService>(),
-                [typeof(Organization)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationService>(),
-                [typeof(OrganizationInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationInvitationService>(),
-                [typeof(OrganizationMember)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationMemberService>(),
-                [typeof(OrganizationPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IOrganizationPolicyService>(),
-                [typeof(Ownership)] = serviceProvider => serviceProvider.GetRequiredService<IOwnershipService>(),
-                [typeof(ProjectInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IProjectInvitationService>(),
-                [typeof(ProjectMember)] = serviceProvider => serviceProvider.GetRequiredService<IProjectMemberService>(),
-                [typeof(Reply)] = serviceProvider => serviceProvider.GetRequiredService<IReplyService>(),
-                [typeof(Review)] = serviceProvider => serviceProvider.GetRequiredService<IReviewService>(),
-                [typeof(User)] = serviceProvider => serviceProvider.GetRequiredService<IUserService>(),
+                [typeof(BranchProtectionRule)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IBranchProtectionRule>>(),
+                [typeof(Comment)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IComment>>(),
+                [typeof(FunctionalProject)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IFunctionalProject>>(),
+                [typeof(FunctionalProjectPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IFunctionalProjectPolicy>>(),
+                [typeof(Organization)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganization>>(),
+                [typeof(OrganizationInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationInvitation>>(),
+                [typeof(OrganizationMember)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationMember>>(),
+                [typeof(OrganizationPolicy)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOrganizationPolicy>>(),
+                [typeof(Ownership)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IOwnership>>(),
+                [typeof(ProjectInvitation)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IProjectInvitation>>(),
+                [typeof(ProjectMember)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IProjectMember>>(),
+                [typeof(Reply)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IReply>>(),
+                [typeof(Review)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IReview>>(),
+                [typeof(User)] = serviceProvider => serviceProvider.GetRequiredService<IThingService<IUser>>(),
             };
 
         /// <summary>
