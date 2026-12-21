@@ -14,6 +14,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using System.Linq;
     using System.Net.Http;
     using System.Net.Http.Headers;
+    using System.Threading;
     using System.Threading.Tasks;
 
     using Microsoft.AspNetCore.Http;
@@ -25,6 +26,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using Moq;
 
     using Mycelium.Fabric.FunctionalDataServer.Modules;
+    using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
@@ -47,6 +49,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         private ServiceProvider serviceProvider;
 
         private (User User, Organization Organization, FunctionalProject Project) seed;
+
+        private OrganizationMember organizationMember;
 
         [OneTimeSetUp]
         public void StartHost()
@@ -75,6 +79,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task SetUpAsync()
         {
             this.seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
+            this.organizationMember = PostgreSqlTestHost.BuildOrganizationMember(this.seed.Organization.Id, this.seed.User.Id);
+
+            await using var scope = this.serviceProvider.CreateAsyncScope();
+            await using var transactionScope = await scope.ServiceProvider.GetRequiredService<IDatabaseHandler>().BeginTransactionAsync(TransactionMode.ReadWrite,
+                CancellationToken.None);
+
+            // The validator of an organization requires an involved user, which the organization reads back from its stored members.
+            await PostgreSqlTestHost.StoreAsync<IOrganizationMember>(scope.ServiceProvider, transactionScope.Transaction, this.organizationMember);
+
+            var commit = await transactionScope.CommitAsync(CancellationToken.None);
+
+            Assert.That(commit.IsError, Is.False, () => $"The data store refused the organization member: {commit.FirstError.Description}");
         }
 
         [Test]
@@ -125,7 +141,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             {
                 Assert.That(invocation.StatusCode, Is.EqualTo(StatusCodes.Status200OK));
                 Assert.That(ids[0], Is.EqualTo(this.seed.Organization.Id));
-                Assert.That(ids, Is.EquivalentTo([this.seed.Organization.Id, this.seed.Organization.Policy, this.seed.Project.Id, this.seed.Project.Policy]));
+                Assert.That(ids, Is.EquivalentTo([this.seed.Organization.Id, this.seed.Organization.Policy, this.organizationMember.Id, this.seed.Project.Id,
+                    this.seed.Project.Policy]));
             }
 
             invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Get, $"{OrganizationsPath}/{Guid.NewGuid()}");
@@ -157,7 +174,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task VerifyCreateOrganization()
         {
             var (organization, policy) = PostgreSqlTestHost.BuildOrganization(this.seed.User.Id);
-            var body = EndpointInvocation.Serialized([organization, policy]);
+            var member = PostgreSqlTestHost.BuildOrganizationMember(organization.Id, this.seed.User.Id);
+
+            organization.InvolvedUser = [member.Id];
+
+            var body = EndpointInvocation.Serialized([organization, policy, member]);
 
             // No acting user is recorded in production yet, so the creation is refused and nothing is written.
             using (var client = CreateClient(this.factory))
@@ -171,6 +192,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             {
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(organization.Id), Is.Zero);
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(policy.Id), Is.Zero);
+                Assert.That(await PostgreSqlTestHost.CountThingsAsync(member.Id), Is.Zero);
             }
 
             await using var actingFactory = this.CreateActingUserFactory();
@@ -181,9 +203,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(invocation.StatusCode, Is.EqualTo(StatusCodes.Status201Created));
-                Assert.That(Ids(invocation), Is.SupersetOf([organization.Id, policy.Id]));
+                Assert.That(Ids(invocation), Is.SupersetOf([organization.Id, policy.Id, member.Id]));
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(organization.Id), Is.EqualTo(1));
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(policy.Id), Is.EqualTo(1));
+                Assert.That(await PostgreSqlTestHost.CountThingsAsync(member.Id), Is.EqualTo(1));
             }
         }
 
