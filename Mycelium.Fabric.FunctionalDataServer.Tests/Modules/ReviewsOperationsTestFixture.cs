@@ -351,6 +351,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
 
             this.commentService.VerifyNoOtherCalls();
+
+            await Assert.ThatAsync(() => this.operations.UpdateReviewCommentAsync(ProjectId, ReviewId, CommentId, null, this.cancellation.Token),
+                Throws.TypeOf<ArgumentNullException>());
         }
 
         [Test]
@@ -478,6 +481,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
 
             this.replyService.VerifyNoOtherCalls();
+
+            await Assert.ThatAsync(() => this.operations.UpdateReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, null, this.cancellation.Token),
+                Throws.TypeOf<ArgumentNullException>());
         }
 
         [Test]

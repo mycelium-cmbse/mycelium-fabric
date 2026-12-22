@@ -106,7 +106,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
         /// <param name="request">The <see cref="HttpRequest"/> whose body is read.</param>
         /// <returns>
         /// The patch; a <see cref="RequestBodyErrors.BodyMissingCode"/> error when the request carries no body; or a
-        /// <see cref="RequestBodyErrors.BodyInvalidCode"/> error when the body is not JSON or not a JSON object.
+        /// <see cref="RequestBodyErrors.BodyInvalidCode"/> error when the body is not JSON, repeats a member of an object, or is not a JSON object.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="request"/> is null.</exception>
         public Task<ErrorOr<ThingPatch<TThing>>> ReadPatchAsync<TThing>(HttpRequest request) where TThing : class, IThing
@@ -153,16 +153,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
         }
 
         /// <summary>
-        /// Parses a body stream as the patch of an object.
+        /// Parses a body stream as the patch of an object. The parser refuses a repeated member, which it would otherwise accept and which would only
+        /// fail when the members of the patch are first read.
         /// </summary>
         /// <typeparam name="TThing">The class of the object the patch updates.</typeparam>
         /// <param name="body">The body stream.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
         /// <returns>The patch, or a <see cref="RequestBodyErrors.BodyInvalidCode"/> error when the body is not a JSON object.</returns>
-        /// <exception cref="JsonException">The body is not JSON.</exception>
+        /// <exception cref="JsonException">The body is not JSON, or an object it carries repeats a member.</exception>
         private static async Task<ErrorOr<ThingPatch<TThing>>> ParsePatchAsync<TThing>(Stream body, CancellationToken cancellationToken) where TThing : class, IThing
         {
-            return await JsonNode.ParseAsync(body, cancellationToken: cancellationToken) is JsonObject members
+            var documentOptions = new JsonDocumentOptions { AllowDuplicateProperties = false };
+
+            return await JsonNode.ParseAsync(body, documentOptions: documentOptions, cancellationToken: cancellationToken) is JsonObject members
                 ? await ErrorOrFactory.FromAsync(new ThingPatch<TThing>(members))
                 : RequestBodyErrors.BodyInvalid("the patch must be a JSON object");
         }

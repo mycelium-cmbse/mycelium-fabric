@@ -20,6 +20,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public static class OperationErrors
     {
         /// <summary>
+        /// The code of the error of a request body that does not carry the objects the operation creates.
+        /// </summary>
+        public const string BodyInvalidCode = "operation.body.invalid";
+
+        /// <summary>
         /// The code of the error of an operation that the server registers but does not implement yet.
         /// </summary>
         public const string NotImplementedCode = "operation.notImplemented";
@@ -33,6 +38,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// The code of the error of a route that names, as the parent of an object, another object than the one its owner reference names.
         /// </summary>
         public const string PartNotFoundCode = "operation.part.notFound";
+
+        /// <summary>
+        /// Gives the <see cref="ErrorType.Validation"/> error of a request body that does not carry the objects the operation creates, which is
+        /// answered <c>400</c>.
+        /// </summary>
+        /// <param name="detail">The rule the body breaks, with the classes and the identifiers of the objects that break it.</param>
+        /// <returns>The error, with the code <see cref="BodyInvalidCode"/>.</returns>
+        public static Error BodyInvalid(string detail)
+        {
+            return Error.Validation(BodyInvalidCode, $"The request body does not carry the objects the operation creates: {detail}");
+        }
 
         /// <summary>
         /// Gives the <see cref="ErrorType.Unexpected"/> error of an operation that the server registers but does not implement yet, which is answered

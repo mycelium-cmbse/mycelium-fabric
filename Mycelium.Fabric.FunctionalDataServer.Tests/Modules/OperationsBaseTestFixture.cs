@@ -74,6 +74,40 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         }
 
         [Test]
+        public void VerifyCheckCreationBody()
+        {
+            Type[] partClasses = [typeof(Comment)];
+
+            // The body is given back as it is, whatever the order of its objects, with or without the objects created with the root.
+            IReadOnlyList<IThing> things = [this.comment, this.review];
+            IReadOnlyList<IThing> rootOnly = [this.review];
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(CheckCreationBody(things, typeof(Review), partClasses).Value, Is.SameAs(things));
+                Assert.That(CheckCreationBody(rootOnly, typeof(Review), partClasses).Value, Is.SameAs(rootOnly));
+            }
+
+            // Every refusal says which rule the body breaks, and names the objects that break it.
+            AssertBodyInvalid(CheckCreationBody([], typeof(Review), partClasses), "it is empty, where exactly one Review is expected");
+
+            AssertBodyInvalid(CheckCreationBody([this.comment], typeof(Review), partClasses), "it carries no Review, where exactly one is expected");
+
+            AssertBodyInvalid(CheckCreationBody([this.review, new Review { Id = OtherReviewId }], typeof(Review), partClasses),
+                $"it carries 2 Review objects, {ReviewId}, {OtherReviewId}, where exactly one is expected");
+
+            AssertBodyInvalid(CheckCreationBody([this.review, new User { Id = OtherCommentId }, new Reply { Id = CommentId }], typeof(Review), partClasses),
+                $"it carries User {OtherCommentId}, Reply {CommentId}, where only objects of the classes Review, Comment are accepted");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => CheckCreationBody(null, typeof(Review), partClasses), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => CheckCreationBody(things, null, partClasses), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => CheckCreationBody(things, typeof(Review), null), Throws.TypeOf<ArgumentNullException>());
+            }
+        }
+
+        [Test]
         public async Task VerifyReadAsync()
         {
             var result = await ReadAsync(this.commentService.Object, CommentId, this.cancellation.Token);
@@ -351,6 +385,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             result = await DeletePartAsync(this.ReadReview, this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
+        }
+
+        private static void AssertBodyInvalid(ErrorOr<IReadOnlyList<IThing>> result, string detail)
+        {
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result.IsError, Is.True);
+                Assert.That(result.FirstError.Type, Is.EqualTo(ErrorType.Validation));
+                Assert.That(result.FirstError.Code, Is.EqualTo(OperationErrors.BodyInvalidCode));
+                Assert.That(result.FirstError.Description, Is.EqualTo($"The request body does not carry the objects the operation creates: {detail}"));
+            }
         }
 
         private static void AssignOwningReview(IComment part, Guid ownerId)

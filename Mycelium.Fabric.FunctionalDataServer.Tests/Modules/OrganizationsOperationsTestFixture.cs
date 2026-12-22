@@ -157,6 +157,42 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationService.Verify(service => service.CreateAsync(this.things, this.cancellation.Token), Times.Exactly(2));
             this.organizationService.VerifyNoOtherCalls();
+
+            // A body with every class that can be created with an organization reaches the service as it is.
+            IReadOnlyList<IThing> body = [this.storedPolicy, this.stored, this.storedMember];
+
+            this.organizationService.Setup(service => service.CreateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From(body));
+
+            result = await this.operations.CreateOrganizationAsync(body, this.cancellation.Token);
+
+            Assert.That(result.Value, Is.SameAs(body));
+
+            this.organizationService.Verify(service => service.CreateAsync(body, this.cancellation.Token), Times.Once);
+
+            // An empty body, a body without an organization or with two, and a body with an object of another class are refused, and no service is called.
+            this.organizationService.Invocations.Clear();
+
+            IReadOnlyList<IThing>[] refusedBodies =
+            [
+                [],
+                [this.storedPolicy, this.storedMember],
+                [this.stored, new Organization { Id = OtherOrganizationId }],
+                [this.stored, new User { Id = UserId }]
+            ];
+
+            foreach (var refusedBody in refusedBodies)
+            {
+                result = await this.operations.CreateOrganizationAsync(refusedBody, this.cancellation.Token);
+
+                Assert.That(result.FirstError.Code, Is.EqualTo(OperationErrors.BodyInvalidCode));
+            }
+
+            this.organizationService.VerifyNoOtherCalls();
+            this.organizationMemberService.VerifyNoOtherCalls();
+            this.organizationPolicyService.VerifyNoOtherCalls();
+
+            await Assert.ThatAsync(() => this.operations.CreateOrganizationAsync(null, this.cancellation.Token), Throws.TypeOf<ArgumentNullException>());
         }
 
         [Test]

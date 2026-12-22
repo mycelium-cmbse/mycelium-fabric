@@ -27,6 +27,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public sealed class OrganizationsOperations : OperationsBase, IOrganizationsOperations
     {
         /// <summary>
+        /// The classes of the objects that can be created with an organization.
+        /// </summary>
+        private static readonly Type[] OrganizationPartClasses = [typeof(OrganizationPolicy), typeof(OrganizationMember)];
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="OrganizationsOperations"/> class.
         /// </summary>
         /// <param name="organizationService">The service of the organizations.</param>
@@ -77,14 +82,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Creates the organization, its policy and the administrator membership that the request body carries, through the organization service,
-        /// which dispatches each object to the service of its class and writes them in one transaction.
+        /// which dispatches each object to the service of its class and writes them in one transaction. The body carries exactly one organization, and
+        /// otherwise only organization policies and organization members.
         /// </summary>
         /// <param name="things">The objects the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
-        /// <returns>The objects created; or the errors of the creation, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects created; an <see cref="OperationErrors.BodyInvalid"/> error when the body carries other objects, in which case the service is
+        /// not called; or the errors of the creation, in which case nothing is written.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> CreateOrganizationAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
-            return this.OrganizationService.CreateAsync(things, cancellationToken);
+            return CheckCreationBody(things, typeof(Organization), OrganizationPartClasses)
+                .ThenAsync(body => this.OrganizationService.CreateAsync(body, cancellationToken));
         }
 
         /// <summary>

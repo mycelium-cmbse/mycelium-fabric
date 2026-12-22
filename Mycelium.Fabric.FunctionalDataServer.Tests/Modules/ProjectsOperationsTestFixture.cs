@@ -43,6 +43,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private static readonly Guid UserId = Guid.Parse("66666666-6666-6666-6666-666666666666");
 
+        private static readonly Guid PolicyId = Guid.Parse("77777777-7777-7777-7777-777777777777");
+
         private static readonly Error NotFound = Error.NotFound("thing.notFound", "the data store holds no such object");
 
         private CancellationTokenSource cancellation;
@@ -135,7 +137,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         [Test]
         public async Task VerifyCreateProjectAsync()
         {
-            IReadOnlyList<IThing> things = [this.project, this.member];
+            IReadOnlyList<IThing> things = [this.project, new FunctionalProjectPolicy { Id = PolicyId }, this.member, this.ownership, new BranchProtectionRule { Id = RuleId }];
 
             this.functionalProjectService.Setup(service => service.CreateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(things));
@@ -144,7 +146,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(things));
 
-            // The body, with the objects created with the project, is passed to the service as it is.
+            // The body, with an object of every class that can be created with a project, is passed to the service as it is.
             this.functionalProjectService.Verify(service => service.CreateAsync(things, this.cancellation.Token), Times.Once);
 
             this.functionalProjectService.Setup(service => service.CreateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(NotFound);
@@ -152,6 +154,31 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             result = await this.operations.CreateProjectAsync(things, this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
+
+            // An empty body, a body without a project or with two, and a body with an object of another class are refused, and no service is called.
+            this.functionalProjectService.Invocations.Clear();
+
+            IReadOnlyList<IThing>[] refusedBodies =
+            [
+                [],
+                [this.member, this.ownership],
+                [this.project, new FunctionalProject { Id = OtherProjectId }],
+                [this.project, new User { Id = UserId }]
+            ];
+
+            foreach (var refusedBody in refusedBodies)
+            {
+                result = await this.operations.CreateProjectAsync(refusedBody, this.cancellation.Token);
+
+                Assert.That(result.FirstError.Code, Is.EqualTo(OperationErrors.BodyInvalidCode));
+            }
+
+            this.functionalProjectService.VerifyNoOtherCalls();
+            this.projectMemberService.VerifyNoOtherCalls();
+            this.ownershipService.VerifyNoOtherCalls();
+            this.branchProtectionRuleService.VerifyNoOtherCalls();
+
+            await Assert.ThatAsync(() => this.operations.CreateProjectAsync(null, this.cancellation.Token), Throws.TypeOf<ArgumentNullException>());
         }
 
         [Test]

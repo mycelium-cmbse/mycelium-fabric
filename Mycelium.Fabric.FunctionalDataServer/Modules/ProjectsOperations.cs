@@ -28,6 +28,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     public sealed class ProjectsOperations : OperationsBase, IProjectsOperations
     {
         /// <summary>
+        /// The classes of the objects that can be created with a project.
+        /// </summary>
+        private static readonly Type[] ProjectPartClasses = [typeof(FunctionalProjectPolicy), typeof(ProjectMember), typeof(Ownership), typeof(BranchProtectionRule)];
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ProjectsOperations"/> class.
         /// </summary>
         /// <param name="functionalProjectService">The service of the functional projects.</param>
@@ -85,14 +90,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
         /// <summary>
         /// Creates the project and the objects created with it that the request body carries, through the functional project service, which
-        /// dispatches each object to the service of its class and writes them in one transaction.
+        /// dispatches each object to the service of its class and writes them in one transaction. The body carries exactly one functional project, and
+        /// otherwise only functional project policies, project members, ownerships and branch protection rules.
         /// </summary>
         /// <param name="things">The objects the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
-        /// <returns>The objects created; or the errors of the creation, in which case nothing is written.</returns>
+        /// <returns>
+        /// The objects created; an <see cref="OperationErrors.BodyInvalid"/> error when the body carries other objects, in which case the service is
+        /// not called; or the errors of the creation, in which case nothing is written.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="things"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> CreateProjectAsync(IReadOnlyList<IThing> things, CancellationToken cancellationToken)
         {
-            return this.FunctionalProjectService.CreateAsync(things, cancellationToken);
+            return CheckCreationBody(things, typeof(FunctionalProject), ProjectPartClasses)
+                .ThenAsync(body => this.FunctionalProjectService.CreateAsync(body, cancellationToken));
         }
 
         /// <summary>

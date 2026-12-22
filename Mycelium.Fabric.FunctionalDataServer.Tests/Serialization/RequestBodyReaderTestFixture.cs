@@ -139,6 +139,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Serialization
 
             AssertError((await this.reader.ReadPatchAsync<Organization>(EndpointInvocation.JsonRequest("{\"name\":"))).FirstError, RequestBodyErrors.BodyInvalidCode, "");
 
+            // A repeated member is refused when the body is read, at every level, not when the patch is applied.
+            AssertError((await this.reader.ReadPatchAsync<Organization>(EndpointInvocation.JsonRequest("""{"name":"first","name":"second"}"""))).FirstError,
+                RequestBodyErrors.BodyInvalidCode, "");
+
+            AssertError((await this.reader.ReadPatchAsync<Organization>(EndpointInvocation.JsonRequest("""{"name":{"text":"first","text":"second"}}"""))).FirstError,
+                RequestBodyErrors.BodyInvalidCode, "");
+
             await Assert.ThatAsync(() => this.reader.ReadPatchAsync<Organization>(null), Throws.TypeOf<ArgumentNullException>());
         }
 

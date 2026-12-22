@@ -57,6 +57,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Serialization
             {
                 Assert.That(() => new ThingPatcher(null, new DeSerializer()), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new ThingPatcher(new Serializer(), null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ThingPatch<Organization>(null), Throws.TypeOf<ArgumentNullException>());
             }
         }
 

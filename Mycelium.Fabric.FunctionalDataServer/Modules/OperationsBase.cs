@@ -25,8 +25,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// <summary>
     /// Base class of the operations classes, one per tag of the interface control document, holding the flows that are the same for every class of
     /// the model. It names no model class or property: the operations classes give the services, the owner reference of a part and the list of its
-    /// parent through delegates. It does not log: the frame of <see cref="ApiBase"/> logs the invocation and the failure, and the service layer logs
-    /// the operation.
+    /// parent through delegates, and the classes that the body of a creation can carry as types. It does not log: the frame of <see cref="ApiBase"/>
+    /// logs the invocation and the failure, and the service layer logs the operation.
     /// </summary>
     /// <remarks>
     /// A route that names a part under its parent is served only when the owner reference of the part names that parent, at every level of the
@@ -35,6 +35,46 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// </remarks>
     public abstract class OperationsBase
     {
+        /// <summary>
+        /// Checks that the body of a creation carries exactly one object of the class the route creates, and otherwise only objects of the classes
+        /// created with it. The class of an object is its exact runtime type, as <see cref="IThingServiceProvider"/> resolves its service.
+        /// </summary>
+        /// <param name="things">The objects the request body carries.</param>
+        /// <param name="rootClass">The data transfer object class of the object the route creates.</param>
+        /// <param name="partClasses">The data transfer object classes of the objects that can be created with it.</param>
+        /// <returns>
+        /// <paramref name="things"/>, or an <see cref="OperationErrors.BodyInvalid"/> error when the body is empty, carries an object of another
+        /// class, or carries none or several of <paramref name="rootClass"/>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        protected static ErrorOr<IReadOnlyList<IThing>> CheckCreationBody(IReadOnlyList<IThing> things, Type rootClass, IReadOnlyCollection<Type> partClasses)
+        {
+            ArgumentNullException.ThrowIfNull(things);
+            ArgumentNullException.ThrowIfNull(rootClass);
+            ArgumentNullException.ThrowIfNull(partClasses);
+
+            string[] refused =
+            [
+                .. things.Where(thing => thing.GetType() != rootClass && !partClasses.Contains(thing.GetType())).Select(thing => $"{thing.GetType().Name} {thing.Id}")
+            ];
+
+            if (refused.Length > 0)
+            {
+                return OperationErrors.BodyInvalid($"it carries {string.Join(", ", refused)}, where only objects of the classes "
+                    + $"{string.Join(", ", partClasses.Prepend(rootClass).Select(allowedClass => allowedClass.Name))} are accepted");
+            }
+
+            Guid[] rootIds = [.. things.Where(thing => thing.GetType() == rootClass).Select(thing => thing.Id)];
+
+            return rootIds.Length switch
+            {
+                1 => ErrorOrFactory.From(things),
+                0 when things.Count == 0 => OperationErrors.BodyInvalid($"it is empty, where exactly one {rootClass.Name} is expected"),
+                0 => OperationErrors.BodyInvalid($"it carries no {rootClass.Name}, where exactly one is expected"),
+                _ => OperationErrors.BodyInvalid($"it carries {rootIds.Length} {rootClass.Name} objects, {string.Join(", ", rootIds)}, where exactly one is expected")
+            };
+        }
+
         /// <summary>
         /// Creates a part under the parent a route names: reads the parent, so that a missing parent is not found; sets the owner reference of the
         /// part to the parent when it is empty, and refuses a part whose owner reference names another object; then creates the part through its
