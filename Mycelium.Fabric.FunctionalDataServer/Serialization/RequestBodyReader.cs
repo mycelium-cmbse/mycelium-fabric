@@ -68,7 +68,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
             }
 
             return things.Value.Count == 1
-                ? ErrorOrFactory.From(things.Value[0])
+                ? await ErrorOrFactory.FromAsync(things.Value[0])
                 : RequestBodyErrors.BodyInvalid($"it carries {things.Value.Count} objects, where one is expected");
         }
 
@@ -95,7 +95,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
             Guid[] otherIds = [.. things.Value.Where(thing => thing is not TThing).Select(thing => thing.Id)];
 
             return otherIds.Length == 0
-                ? ErrorOrFactory.From<IReadOnlyList<TThing>>([.. things.Value.Cast<TThing>()])
+                ? await ErrorOrFactory.FromAsync<IReadOnlyList<TThing>>([.. things.Value.Cast<TThing>()])
                 : RequestBodyErrors.BodyInvalid($"the objects {string.Join(", ", otherIds)} are not of the class the route expects");
         }
 
@@ -163,7 +163,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
         private static async Task<ErrorOr<ThingPatch<TThing>>> ParsePatchAsync<TThing>(Stream body, CancellationToken cancellationToken) where TThing : class, IThing
         {
             return await JsonNode.ParseAsync(body, cancellationToken: cancellationToken) is JsonObject members
-                ? ErrorOrFactory.From(new ThingPatch<TThing>(members))
+                ? await ErrorOrFactory.FromAsync(new ThingPatch<TThing>(members))
                 : RequestBodyErrors.BodyInvalid("the patch must be a JSON object");
         }
 
@@ -179,7 +179,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Serialization
         {
             var things = await this.DeSerializer.DeSerializeAsync(body, cancellationToken);
 
-            return ErrorOrFactory.From<IReadOnlyList<IThing>>([.. things]);
+            return await ErrorOrFactory.FromAsync<IReadOnlyList<IThing>>([.. things]);
         }
     }
 }
