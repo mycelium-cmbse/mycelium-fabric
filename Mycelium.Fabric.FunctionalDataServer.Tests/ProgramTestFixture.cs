@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
 
+    using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
@@ -67,6 +68,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
                     Assert.That(scope.ServiceProvider.GetService<IActingUserSetter>(), Is.TypeOf<ManagedValueProvider>());
                     Assert.That(host.Services.GetService<IResponseNegotiator>(), Is.TypeOf<JsonResponseNegotiator>());
                     Assert.That(host.Services.GetServices<ICarterModule>().ToList(), Has.Count.EqualTo(7));
+                    Assert.That(scope.ServiceProvider.GetService<IOrganizationsOperations>(), Is.TypeOf<OrganizationsOperations>());
                 }
             }
 

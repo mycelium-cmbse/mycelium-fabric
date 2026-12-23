@@ -125,6 +125,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             return (organization, policy);
         }
 
+        public static OrganizationMember BuildOrganizationMember(Guid organizationId, Guid userId)
+        {
+            return new OrganizationMember
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                OwningOrganization = organizationId,
+                User = userId
+            };
+        }
+
         public static (FunctionalProject Project, FunctionalProjectPolicy Policy) BuildProject(Guid organizationId, Guid userId)
         {
             var project = new FunctionalProject
