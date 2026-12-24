@@ -25,11 +25,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
 
     using Moq;
 
+    using Mycelium.Fabric.FunctionalDataServer.Identity;
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
 
     public class FunctionalDataApplicationFactory : WebApplicationFactory<ApiBase>
     {
+        internal const string Subject = "test-account";
+
         private const string Issuer = "https://identity.test";
 
         private const string Audience = "mycelium-functional-data";
@@ -44,13 +47,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
 
         public Mock<IFunctionalDataInitializer> Initializer { get; } = new();
 
-        internal static string IssueToken(DateTime expires, SecurityKey signingKey = null)
+        internal static string IssueToken(DateTime expires, SecurityKey signingKey = null, string subject = Subject)
         {
             var descriptor = new SecurityTokenDescriptor
             {
                 Issuer = Issuer,
                 Audience = Audience,
-                Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Sub, "test-account")]),
+                Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Sub, subject)]),
                 NotBefore = expires.AddHours(-2),
                 IssuedAt = expires.AddHours(-2),
                 Expires = expires,
@@ -62,8 +65,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            // The connection string is never opened, since the initializer that would use it is mocked.
+            // The connection string is never opened, since the initializer that would use it is mocked, and no route calls Keycloak.
             builder.UseSetting($"ConnectionStrings:{FunctionalDataInitializer.ConnectionStringName}", "Host=localhost;Database=unused")
+                .UseSetting($"{KeycloakOptions.SectionName}:{nameof(KeycloakOptions.BaseAddress)}", "http://keycloak.test")
+                .UseSetting($"{KeycloakOptions.SectionName}:{nameof(KeycloakOptions.Realm)}", "unused-realm")
+                .UseSetting($"{KeycloakOptions.SectionName}:{nameof(KeycloakOptions.ClientId)}", "unused-client")
+                .UseSetting($"{KeycloakOptions.SectionName}:{nameof(KeycloakOptions.ClientSecret)}", "unused-dummy-secret")
                 .ConfigureTestServices(services =>
                 {
                     services.AddSingleton(this.Initializer.Object);

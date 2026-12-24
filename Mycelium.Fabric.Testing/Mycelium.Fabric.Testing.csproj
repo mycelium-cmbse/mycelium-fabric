@@ -3,7 +3,7 @@
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
         <LangVersion>14.0</LangVersion>
-        <Description>Test support shared by the Mycelium Fabric test projects: the PostgreSQL container of the integration fixtures.</Description>
+        <Description>Test support shared by the Mycelium Fabric test projects: the PostgreSQL container and the Keycloak container of the integration fixtures.</Description>
         <Company>Starion Group S.A.</Company>
         <Copyright>Copyright © Starion Group S.A.</Copyright>
         <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -19,6 +19,7 @@
 
     <ItemGroup>
         <PackageReference Include="NUnit" />
+        <PackageReference Include="Testcontainers.Keycloak" />
         <PackageReference Include="Testcontainers.PostgreSql" />
     </ItemGroup>
 
