@@ -40,15 +40,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownershipService">The service of the ownerships.</param>
         /// <param name="branchProtectionRuleService">The service of the branch protection rules.</param>
         /// <param name="thingPatcher">The <see cref="IThingPatcher"/> that applies the patch of an update.</param>
+        /// <param name="containmentChainValidator">The <see cref="IContainmentChainValidator"/> that validates the owners a nested route names.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         public ProjectsOperations(IFunctionalProjectService functionalProjectService, IProjectMemberService projectMemberService, IOwnershipService ownershipService,
-            IBranchProtectionRuleService branchProtectionRuleService, IThingPatcher thingPatcher)
+            IBranchProtectionRuleService branchProtectionRuleService, IThingPatcher thingPatcher, IContainmentChainValidator containmentChainValidator)
         {
             this.FunctionalProjectService = functionalProjectService ?? throw new ArgumentNullException(nameof(functionalProjectService));
             this.ProjectMemberService = projectMemberService ?? throw new ArgumentNullException(nameof(projectMemberService));
             this.OwnershipService = ownershipService ?? throw new ArgumentNullException(nameof(ownershipService));
             this.BranchProtectionRuleService = branchProtectionRuleService ?? throw new ArgumentNullException(nameof(branchProtectionRuleService));
             this.ThingPatcher = thingPatcher ?? throw new ArgumentNullException(nameof(thingPatcher));
+            this.ContainmentChainValidator = containmentChainValidator ?? throw new ArgumentNullException(nameof(containmentChainValidator));
         }
 
         /// <summary>
@@ -75,6 +77,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// Gets the <see cref="IThingPatcher"/> that applies the patch of an update.
         /// </summary>
         private IThingPatcher ThingPatcher { get; }
+
+        /// <summary>
+        /// Gets the <see cref="IContainmentChainValidator"/> that validates the owners a nested route names.
+        /// </summary>
+        private IContainmentChainValidator ContainmentChainValidator { get; }
 
         /// <summary>
         /// Reads every project through the functional project service.
@@ -235,12 +242,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="memberId">The identifier of the member.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the member, or an <see cref="OperationErrors.PartNotFound"/> error when it is not a member of
-        /// the project; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> RemoveProjectMemberAsync(Guid projectId, Guid memberId, CancellationToken cancellationToken)
         {
-            return DeletePartAsync(this.ProjectMemberService, memberId, member => member.OwningProject, projectId, cancellationToken);
+            return DeletePartAsync(this.ProjectMemberService, this.ContainmentChainValidator, memberId, cancellationToken, projectId);
         }
 
         /// <summary>
@@ -251,15 +258,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="projectMember">The patch of the membership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The project member, as a one-element array; a not-found error of the member, or an <see cref="OperationErrors.PartNotFound"/> error when it
-        /// is not a member of the project; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another project; or the
-        /// errors of the patch or of the update.
+        /// The project member, as a one-element array; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
+        /// moves it to another project; or the errors of the patch or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="projectMember"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectMemberAsync(Guid projectId, Guid memberId, ThingPatch<ProjectMember> projectMember,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.ProjectMemberService, this.ThingPatcher, memberId, projectMember, member => member.OwningProject, projectId, cancellationToken);
+            return PatchPartAsync(this.ProjectMemberService, this.ThingPatcher, projectMember,
+                token => ReadPartAsync(this.ProjectMemberService, this.ContainmentChainValidator, memberId, token, projectId), member => member.OwningProject, projectId,
+                cancellationToken);
         }
 
         /// <summary>
@@ -301,12 +310,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownershipId">The identifier of the ownership.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the ownership, or an <see cref="OperationErrors.PartNotFound"/> error when it is not an
-        /// ownership of the project; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the ownership, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> DeleteProjectOwnershipAsync(Guid projectId, Guid ownershipId, CancellationToken cancellationToken)
         {
-            return DeletePartAsync(this.OwnershipService, ownershipId, stored => stored.OwningProject, projectId, cancellationToken);
+            return DeletePartAsync(this.OwnershipService, this.ContainmentChainValidator, ownershipId, cancellationToken, projectId);
         }
 
         /// <summary>
@@ -317,15 +326,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownership">The patch of the ownership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The ownership, as a one-element array; a not-found error of the ownership, or an <see cref="OperationErrors.PartNotFound"/> error when it
-        /// is not an ownership of the project; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another project; or
-        /// the errors of the patch or of the update.
+        /// The ownership, as a one-element array; a not-found error of the ownership, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
+        /// moves it to another project; or the errors of the patch or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="ownership"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectOwnershipAsync(Guid projectId, Guid ownershipId, ThingPatch<Ownership> ownership,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.OwnershipService, this.ThingPatcher, ownershipId, ownership, stored => stored.OwningProject, projectId, cancellationToken);
+            return PatchPartAsync(this.OwnershipService, this.ThingPatcher, ownership,
+                token => ReadPartAsync(this.OwnershipService, this.ContainmentChainValidator, ownershipId, token, projectId), stored => stored.OwningProject, projectId,
+                cancellationToken);
         }
     }
 }

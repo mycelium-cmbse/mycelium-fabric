@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
     using Mycelium.Fabric.FunctionalDataServer.Services;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Http;
     using Mycelium.SDK.Serializer.Json;
@@ -59,6 +60,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private Mock<IBranchProtectionRuleService> branchProtectionRuleService;
 
+        private Mock<IContainmentChainValidator> containmentChainValidator;
+
         private FunctionalProject project;
 
         private ProjectMember member;
@@ -73,9 +76,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.projectMemberService = new Mock<IProjectMemberService>();
             this.ownershipService = new Mock<IOwnershipService>();
             this.branchProtectionRuleService = new Mock<IBranchProtectionRuleService>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
 
             this.operations = new ProjectsOperations(this.functionalProjectService.Object, this.projectMemberService.Object, this.ownershipService.Object,
-                this.branchProtectionRuleService.Object, new ThingPatcher(new Serializer(), new DeSerializer()));
+                this.branchProtectionRuleService.Object, new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
 
             this.project = new FunctionalProject { Id = ProjectId, Name = "before", Description = "the project", Involves = [MemberId], Defines = [OwnershipId], BranchRules = [RuleId] };
             this.member = new ProjectMember { Id = MemberId, OwningProject = ProjectId };
@@ -83,6 +87,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.functionalProjectService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.project]));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -99,15 +105,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             var ownerships = this.ownershipService.Object;
             var rules = this.branchProtectionRuleService.Object;
             var thingPatcher = new Mock<IThingPatcher>().Object;
+            var validator = this.containmentChainValidator.Object;
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => new ProjectsOperations(null, members, ownerships, rules, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ProjectsOperations(projects, null, ownerships, rules, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ProjectsOperations(projects, members, null, rules, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ProjectsOperations(projects, members, ownerships, null, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ProjectsOperations(projects, members, ownerships, rules, null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(new ProjectsOperations(projects, members, ownerships, rules, thingPatcher), Is.InstanceOf<IProjectsOperations>());
+                Assert.That(() => new ProjectsOperations(null, members, ownerships, rules, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ProjectsOperations(projects, null, ownerships, rules, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ProjectsOperations(projects, members, null, rules, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ProjectsOperations(projects, members, ownerships, null, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ProjectsOperations(projects, members, ownerships, rules, null, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ProjectsOperations(projects, members, ownerships, rules, thingPatcher, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(new ProjectsOperations(projects, members, ownerships, rules, thingPatcher, validator), Is.InstanceOf<IProjectsOperations>());
             }
         }
 
@@ -352,10 +360,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.functionalProjectService.VerifyNoOtherCalls();
 
-            // A member of another project is not found, and nothing is updated.
-            result = await this.operations.UpdateProjectMemberAsync(OtherProjectId, MemberId, Patch<ProjectMember>($$"""{"user":"{{UserId}}"}"""), this.cancellation.Token);
+            this.containmentChainValidator.VerifyValidated(this.member, this.cancellation.Token, ProjectId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(MemberId, OtherProjectId)]));
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.UpdateProjectMemberAsync(ProjectId, MemberId, Patch<ProjectMember>($$"""{"user":"{{UserId}}"}"""), this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.projectMemberService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -379,9 +391,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.functionalProjectService.VerifyNoOtherCalls();
 
-            result = await this.operations.RemoveProjectMemberAsync(OtherProjectId, MemberId, this.cancellation.Token);
+            this.containmentChainValidator.VerifyValidated(this.member, this.cancellation.Token, ProjectId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(MemberId, OtherProjectId)]));
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.RemoveProjectMemberAsync(ProjectId, MemberId, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.projectMemberService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -463,11 +480,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.ownershipService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((Ownership)merged[0]).Name == "after" && ((Ownership)merged[0]).OwningProject == ProjectId), this.cancellation.Token), Times.Once);
 
+            this.containmentChainValidator.VerifyValidated(this.ownership, this.cancellation.Token, ProjectId);
+
             // A patch that moves the ownership to another project is refused, and nothing more is updated.
             result = await this.operations.UpdateProjectOwnershipAsync(ProjectId, OwnershipId, Patch<Ownership>($$"""{"owningProject":"{{OtherProjectId}}"}"""),
                 this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([OperationErrors.OwnerMismatch(OwnershipId, OtherProjectId, ProjectId)]));
+
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.UpdateProjectOwnershipAsync(ProjectId, OwnershipId, Patch<Ownership>("""{"name":"after"}"""), this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.ownershipService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -489,9 +515,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.ownershipService.Verify(service => service.DeleteAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == OwnershipId), this.cancellation.Token),
                 Times.Once);
 
-            result = await this.operations.DeleteProjectOwnershipAsync(OtherProjectId, OwnershipId, this.cancellation.Token);
+            this.containmentChainValidator.VerifyValidated(this.ownership, this.cancellation.Token, ProjectId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(OwnershipId, OtherProjectId)]));
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.DeleteProjectOwnershipAsync(ProjectId, OwnershipId, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.ownershipService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }

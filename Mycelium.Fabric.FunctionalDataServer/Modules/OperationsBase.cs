@@ -24,14 +24,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
 
     /// <summary>
     /// Base class of the operations classes, one per tag of the interface control document, holding the flows that are the same for every class of
-    /// the model. It names no model class or property: the operations classes give the services, the owner reference of a part and the list of its
-    /// parent through delegates, and the classes that the body of a creation can carry as types. It does not log: the frame of <see cref="ApiBase"/>
-    /// logs the invocation and the failure, and the service layer logs the operation.
+    /// the model. It names no model class or property: the operations classes give the services, the owner reference of the part a request body
+    /// carries and the list of a parent through delegates, and the classes that the body of a creation can carry as types. It does not log: the
+    /// frame of <see cref="ApiBase"/> logs the invocation and the failure, and the service layer logs the operation.
     /// </summary>
     /// <remarks>
-    /// A route that names a part under its parent is served only when the owner reference of the part names that parent, at every level of the
-    /// route. A part whose owner reference names its parent proves that the parent exists, so the parent is read only when its own list, its own
-    /// path, or its existence before a creation is needed. Each read and each write is an operation of the service layer, with its own transaction.
+    /// A route that names a part under its owners is served only when the whole chain holds. A flow reads the stored part, then gives it, with the
+    /// identifiers the route names before it, in route order, to <see cref="IContainmentChainValidator"/>; no flow compares the owner reference of a
+    /// stored object itself. The parent is read only when its list, or its existence before a creation, is needed. Each read, each write and each
+    /// validation that reads has its own transaction.
     /// </remarks>
     public abstract class OperationsBase
     {
@@ -82,7 +83,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// </summary>
         /// <typeparam name="TParent">The DTO interface of the class of the parent.</typeparam>
         /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
-        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the check of its own path when it is a part.</param>
+        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the validation of its own chain when it is a part.</param>
         /// <param name="service">The service of the class of the part.</param>
         /// <param name="part">The part the request body carries.</param>
         /// <param name="ownerId">Gives the owner reference of a part.</param>
@@ -129,78 +130,65 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Deletes a part that a route names under a parent that is not itself a part: checks the path on the stored part, then deletes it through its
-        /// service.
+        /// Deletes a part that a route names under its owners: reads the stored part and validates its chain, then deletes it through its service.
         /// </summary>
         /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
         /// <param name="service">The service of the class of the part.</param>
+        /// <param name="containmentChainValidator">The <see cref="IContainmentChainValidator"/> that validates the chain of the stored part.</param>
         /// <param name="id">The identifier of the part, from the route.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; the errors of the read of the part, which include its not-found error; an <see cref="OperationErrors.PartNotFound"/>
-        /// error; or the errors of the deletion.
+        /// <see cref="Deleted"/>; the errors of the read of the part, which include its not-found error, or the not-found error
+        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold, in which cases nothing is
+        /// deleted; or the errors of the deletion.
         /// </returns>
-        /// <exception cref="ArgumentNullException"><paramref name="service"/> or <paramref name="ownerId"/> is null.</exception>
-        protected static async Task<ErrorOr<Deleted>> DeletePartAsync<TPart>(IBaseService<TPart> service, Guid id, Func<TPart, Guid> ownerId, Guid parentId,
-            CancellationToken cancellationToken)
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.
+        /// </exception>
+        /// <exception cref="ArgumentException">The part is read and <paramref name="ownerIds"/> is empty.</exception>
+        /// <exception cref="InvalidOperationException">The service returns no object of the class of the part with the requested identifier.</exception>
+        protected static async Task<ErrorOr<Deleted>> DeletePartAsync<TPart>(IBaseService<TPart> service, IContainmentChainValidator containmentChainValidator, Guid id,
+            CancellationToken cancellationToken, params Guid[] ownerIds)
             where TPart : class, IThing
         {
-            var part = await ReadPartAsync(service, id, ownerId, parentId, cancellationToken);
+            ArgumentNullException.ThrowIfNull(service);
+            ArgumentNullException.ThrowIfNull(containmentChainValidator);
+            ArgumentNullException.ThrowIfNull(ownerIds);
+
+            var part = await ReadPartAsync(service, containmentChainValidator, id, cancellationToken, ownerIds);
 
             return part.IsError ? part.Errors : await service.DeleteAsync([id], cancellationToken);
         }
 
         /// <summary>
-        /// Deletes a part that a route names under a parent that is itself a part: checks the path of the parent, then that of the stored part, then
-        /// deletes the part through its service.
-        /// </summary>
-        /// <typeparam name="TParent">The DTO interface of the class of the parent.</typeparam>
-        /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
-        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the check of its own path.</param>
-        /// <param name="service">The service of the class of the part.</param>
-        /// <param name="id">The identifier of the part, from the route.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns><see cref="Deleted"/>, or the errors of the path of the parent, of the path of the part or of the deletion.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="readParent"/>, <paramref name="service"/> or <paramref name="ownerId"/> is null.</exception>
-        protected static Task<ErrorOr<Deleted>> DeletePartAsync<TParent, TPart>(Func<CancellationToken, Task<ErrorOr<TParent>>> readParent, IBaseService<TPart> service,
-            Guid id, Func<TPart, Guid> ownerId, Guid parentId, CancellationToken cancellationToken)
-            where TPart : class, IThing
-        {
-            ArgumentNullException.ThrowIfNull(readParent);
-            ArgumentNullException.ThrowIfNull(service);
-            ArgumentNullException.ThrowIfNull(ownerId);
-
-            return readParent(cancellationToken).ThenAsync(_ => DeletePartAsync(service, id, ownerId, parentId, cancellationToken));
-        }
-
-        /// <summary>
-        /// Reads, with the include flags of the request, a part that a route names under a parent that is not itself a part, in one read, and checks
-        /// the path on the requested object of the result.
+        /// Reads, with the include flags of the request, a part that a route names under its owners, in one read, and validates the chain of the
+        /// requested object of the result.
         /// </summary>
         /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
         /// <param name="service">The service of the class of the part.</param>
+        /// <param name="containmentChainValidator">The <see cref="IContainmentChainValidator"/> that validates the chain of the stored part.</param>
         /// <param name="id">The identifier of the part.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
         /// <param name="includeReferenced">Adds every Thing referenced, other than by composition, by a returned Thing.</param>
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
-        /// The part, followed by the Things it includes; the errors of the read, which include its not-found error; or an
-        /// <see cref="OperationErrors.PartNotFound"/> error.
+        /// The part, followed by the Things it includes; the errors of the read, which include its not-found error; or the not-found error
+        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold.
         /// </returns>
-        /// <exception cref="ArgumentNullException"><paramref name="service"/> or <paramref name="ownerId"/> is null.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.
+        /// </exception>
+        /// <exception cref="ArgumentException">The part is read and <paramref name="ownerIds"/> is empty.</exception>
         /// <exception cref="InvalidOperationException">The service returns no object of the class of the part with the requested identifier.</exception>
-        protected static async Task<ErrorOr<IReadOnlyList<IThing>>> GetPartAsync<TPart>(IBaseService<TPart> service, Guid id, Func<TPart, Guid> ownerId, Guid parentId,
-            bool includeReferenced, bool includeComposed, CancellationToken cancellationToken)
+        protected static async Task<ErrorOr<IReadOnlyList<IThing>>> GetPartAsync<TPart>(IBaseService<TPart> service, IContainmentChainValidator containmentChainValidator,
+            Guid id, bool includeReferenced, bool includeComposed, CancellationToken cancellationToken, params Guid[] ownerIds)
             where TPart : class, IThing
         {
             ArgumentNullException.ThrowIfNull(service);
-            ArgumentNullException.ThrowIfNull(ownerId);
+            ArgumentNullException.ThrowIfNull(containmentChainValidator);
+            ArgumentNullException.ThrowIfNull(ownerIds);
 
             var read = await service.ReadByIdAsync(id, CreateQueryParameter(includeReferenced, includeComposed), cancellationToken);
 
@@ -209,9 +197,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
                 return read.Errors;
             }
 
-            var owned = CheckOwner(Requested<TPart>(read.Value, id), ownerId, parentId);
+            var validated = await containmentChainValidator.ValidateAsync(Requested<TPart>(read.Value, id), cancellationToken, ownerIds);
 
-            return owned.IsError ? owned.Errors : read;
+            return validated.IsError ? validated.Errors : read;
         }
 
         /// <summary>
@@ -220,7 +208,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// </summary>
         /// <typeparam name="TParent">The DTO interface of the class of the parent.</typeparam>
         /// <typeparam name="TPart">The DTO interface of the class of the parts.</typeparam>
-        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the check of its own path when it is a part.</param>
+        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the validation of its own chain when it is a part.</param>
         /// <param name="partIds">Gives the identifiers that the list of a parent holds.</param>
         /// <param name="service">The service of the class of the parts.</param>
         /// <param name="includeReferenced">Adds every Thing referenced, other than by composition, by a returned Thing.</param>
@@ -281,35 +269,38 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Updates a part that a route names under a parent that is not itself a part with the patch that a <c>PATCH</c> request carries: checks the
-        /// path on the stored part, applies the patch, refuses a patched part whose owner reference no longer names the parent, then updates the part.
+        /// Updates a part that a route names under its owners with the patch that a <c>PATCH</c> request carries: reads the stored part through
+        /// <paramref name="readPart"/>, which validates its chain, applies the patch, refuses a merged part whose owner reference names another
+        /// object than the direct parent, then updates the part.
         /// </summary>
         /// <typeparam name="TService">The DTO interface of the class of the service.</typeparam>
         /// <typeparam name="TThing">The data transfer object class of the part the patch updates.</typeparam>
         /// <param name="service">The service of the class of the part.</param>
         /// <param name="thingPatcher">The <see cref="IThingPatcher"/> that applies the patch.</param>
-        /// <param name="id">The identifier of the part.</param>
         /// <param name="patch">The patch the request body carries.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
+        /// <param name="readPart">The read of the stored part, given the <see cref="CancellationToken"/>, with the validation of its chain.</param>
+        /// <param name="ownerId">Gives the owner reference of the merged part.</param>
+        /// <param name="expectedOwnerId">The identifier of the direct parent of the part, from the route.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>
-        /// The updated part, as the service returns it; the errors of the read, which include its not-found error; an
-        /// <see cref="OperationErrors.PartNotFound"/> error; the errors of the patch; an <see cref="OperationErrors.OwnerMismatch"/> error; or the
-        /// errors of the update.
+        /// The updated part, as the service returns it; the errors of <paramref name="readPart"/>, which include the not-found error of the part and
+        /// the not-found error <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; the errors
+        /// of the patch; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException">An argument of a reference type is null.</exception>
-        /// <exception cref="InvalidCastException">The service returns an object of another class than <typeparamref name="TThing"/>.</exception>
-        protected static Task<ErrorOr<IReadOnlyList<IThing>>> PatchPartAsync<TService, TThing>(IBaseService<TService> service, IThingPatcher thingPatcher, Guid id,
-            ThingPatch<TThing> patch, Func<TService, Guid> ownerId, Guid parentId, CancellationToken cancellationToken)
+        /// <exception cref="InvalidCastException">The stored part is not of the class <typeparamref name="TThing"/>.</exception>
+        protected static Task<ErrorOr<IReadOnlyList<IThing>>> PatchPartAsync<TService, TThing>(IBaseService<TService> service, IThingPatcher thingPatcher,
+            ThingPatch<TThing> patch, Func<CancellationToken, Task<ErrorOr<TService>>> readPart, Func<TService, Guid> ownerId, Guid expectedOwnerId,
+            CancellationToken cancellationToken)
             where TService : class, IThing
             where TThing : class, TService
         {
             ArgumentNullException.ThrowIfNull(service);
+            ArgumentNullException.ThrowIfNull(readPart);
             ArgumentNullException.ThrowIfNull(ownerId);
 
-            return ApplyPatchAsync(service, thingPatcher, patch, token => ReadPartAsync(service, id, ownerId, parentId, token),
-                patched => ownerId(patched) == parentId ? patched : OperationErrors.OwnerMismatch(patched.Id, ownerId(patched), parentId), cancellationToken);
+            return ApplyPatchAsync(service, thingPatcher, patch, readPart,
+                patched => ownerId(patched) == expectedOwnerId ? patched : OperationErrors.OwnerMismatch(patched.Id, ownerId(patched), expectedOwnerId), cancellationToken);
         }
 
         /// <summary>
@@ -333,54 +324,41 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         }
 
         /// <summary>
-        /// Reads, with no includes, a part that a route names under a parent that is not itself a part, and checks that its owner reference names
-        /// that parent.
+        /// Reads, with no includes, a part that a route names under its owners, and validates its chain.
         /// </summary>
         /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
         /// <param name="service">The service of the class of the part.</param>
+        /// <param name="containmentChainValidator">The <see cref="IContainmentChainValidator"/> that validates the chain of the stored part.</param>
         /// <param name="id">The identifier of the part, from the route.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
-        /// The part; the errors of the read, which include its not-found error; or an <see cref="OperationErrors.PartNotFound"/> error when its owner
-        /// reference names another object than the parent.
+        /// The part; the errors of the read, which include its not-found error; or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold.
         /// </returns>
-        /// <exception cref="ArgumentNullException"><paramref name="service"/> or <paramref name="ownerId"/> is null.</exception>
-        protected static async Task<ErrorOr<TPart>> ReadPartAsync<TPart>(IBaseService<TPart> service, Guid id, Func<TPart, Guid> ownerId, Guid parentId,
-            CancellationToken cancellationToken)
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.
+        /// </exception>
+        /// <exception cref="ArgumentException">The part is read and <paramref name="ownerIds"/> is empty.</exception>
+        /// <exception cref="InvalidOperationException">The service returns no object of the class of the part with the requested identifier.</exception>
+        protected static async Task<ErrorOr<TPart>> ReadPartAsync<TPart>(IBaseService<TPart> service, IContainmentChainValidator containmentChainValidator, Guid id,
+            CancellationToken cancellationToken, params Guid[] ownerIds)
             where TPart : class, IThing
         {
-            ArgumentNullException.ThrowIfNull(ownerId);
+            ArgumentNullException.ThrowIfNull(service);
+            ArgumentNullException.ThrowIfNull(containmentChainValidator);
+            ArgumentNullException.ThrowIfNull(ownerIds);
 
             var part = await ReadAsync(service, id, cancellationToken);
 
-            return part.IsError ? part.Errors : CheckOwner(part.Value, ownerId, parentId);
-        }
+            if (part.IsError)
+            {
+                return part;
+            }
 
-        /// <summary>
-        /// Reads, with no includes, a part that a route names under a parent that is itself a part: checks the path of the parent, then reads the part
-        /// as <see cref="ReadPartAsync{TPart}"/> does.
-        /// </summary>
-        /// <typeparam name="TParent">The DTO interface of the class of the parent.</typeparam>
-        /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
-        /// <param name="readParent">The read of the parent, given the <see cref="CancellationToken"/>, with the check of its own path.</param>
-        /// <param name="service">The service of the class of the part.</param>
-        /// <param name="id">The identifier of the part, from the route.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The part, or the errors of the path of the parent or of the path of the part.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="readParent"/>, <paramref name="service"/> or <paramref name="ownerId"/> is null.</exception>
-        protected static Task<ErrorOr<TPart>> ReadPartAsync<TParent, TPart>(Func<CancellationToken, Task<ErrorOr<TParent>>> readParent, IBaseService<TPart> service,
-            Guid id, Func<TPart, Guid> ownerId, Guid parentId, CancellationToken cancellationToken)
-            where TPart : class, IThing
-        {
-            ArgumentNullException.ThrowIfNull(readParent);
-            ArgumentNullException.ThrowIfNull(service);
-            ArgumentNullException.ThrowIfNull(ownerId);
+            var validated = await containmentChainValidator.ValidateAsync(part.Value, cancellationToken, ownerIds);
 
-            return readParent(cancellationToken).ThenAsync(_ => ReadPartAsync(service, id, ownerId, parentId, cancellationToken));
+            return validated.IsError ? validated.Errors : part;
         }
 
         /// <summary>
@@ -392,7 +370,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="service">The service of the class of the object.</param>
         /// <param name="thingPatcher">The <see cref="IThingPatcher"/> that applies the patch.</param>
         /// <param name="patch">The patch the request body carries.</param>
-        /// <param name="readStored">The read of the stored object, given the <see cref="CancellationToken"/>, with the check of its path.</param>
+        /// <param name="readStored">The read of the stored object, given the <see cref="CancellationToken"/>, with the validation of its chain when it is a part.</param>
         /// <param name="checkPatched">Gives the patched object back, or the error that refuses it.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The updated object, as the service returns it; or the errors of the read, of the patch, of the check or of the update.</returns>
@@ -424,19 +402,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
             var checkedPatch = checkPatched(patched.Value);
 
             return checkedPatch.IsError ? checkedPatch.Errors : await service.UpdateAsync([checkedPatch.Value], cancellationToken);
-        }
-
-        /// <summary>
-        /// Checks that the owner reference of a part names the parent a route names.
-        /// </summary>
-        /// <typeparam name="TPart">The DTO interface of the class of the part.</typeparam>
-        /// <param name="part">The stored part.</param>
-        /// <param name="ownerId">Gives the owner reference of a part.</param>
-        /// <param name="parentId">The identifier of the parent, from the route.</param>
-        /// <returns><paramref name="part"/>, or an <see cref="OperationErrors.PartNotFound"/> error when its owner reference names another object.</returns>
-        private static ErrorOr<TPart> CheckOwner<TPart>(TPart part, Func<TPart, Guid> ownerId, Guid parentId) where TPart : class, IThing
-        {
-            return ownerId(part) == parentId ? part : OperationErrors.PartNotFound(part.Id, parentId);
         }
 
         /// <summary>

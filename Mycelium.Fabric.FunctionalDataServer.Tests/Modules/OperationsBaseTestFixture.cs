@@ -23,16 +23,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
     using Mycelium.Fabric.FunctionalDataServer.Services;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Http;
     using Mycelium.SDK.Serializer.Json;
 
     using NUnit.Framework;
 
-    // The fixture derives from OperationsBase, so that it reaches the protected flows; a review is the parent and a comment the part.
+    // The fixture derives from OperationsBase, so that it reaches the protected flows; a comment is the part, under a review of a project.
     [TestFixture]
     public class OperationsBaseTestFixture : OperationsBase
     {
+        private static readonly Guid ProjectId = Guid.Parse("33333333-3333-3333-3333-333333333333");
+
         private static readonly Guid ReviewId = Guid.Parse("44444444-4444-4444-4444-444444444444");
 
         private static readonly Guid OtherReviewId = Guid.Parse("55555555-5555-5555-5555-555555555555");
@@ -49,6 +52,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private Mock<ICommentService> commentService;
 
+        private Mock<IContainmentChainValidator> containmentChainValidator;
+
         private Comment comment;
 
         private Review review;
@@ -60,11 +65,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         {
             this.cancellation = new CancellationTokenSource();
             this.commentService = new Mock<ICommentService>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
             this.thingPatcher = new ThingPatcher(new Serializer(), new DeSerializer());
             this.review = new Review { Id = ReviewId, Comments = [.. CommentIds] };
             this.comment = new Comment { Id = CommentId, OwningReview = ReviewId, Content = "before" };
 
             this.SetUpCommentRead(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.comment]));
+            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -130,69 +137,95 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         [Test]
         public async Task VerifyReadPartAsync()
         {
-            var result = await ReadPartAsync(this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
+            var result = await ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 
             Assert.That(result.Value, Is.SameAs(this.comment));
 
-            // A part whose owner reference names another object than the parent of the route is not found.
-            result = await ReadPartAsync(this.commentService.Object, CommentId, OwningReview, OtherReviewId, this.cancellation.Token);
+            // The part is read without includes, and validated with the identifiers of the route in route order.
+            this.commentService.Verify(service => service.ReadByIdAsync(CommentId, It.Is<QueryParameter>(query => !query.IncludeReferenced && !query.IncludeComposed),
+                this.cancellation.Token), Times.Once);
+
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
+
+            // The error of a chain that does not hold is passed on unchanged.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
+
+            // The not-found error of the part is passed on unchanged, and no chain is validated.
+            this.containmentChainValidator.Invocations.Clear();
+            this.SetUpCommentRead(NotFound);
+
+            result = await ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
+
+            Assert.That(result.Errors, Is.EqualTo([NotFound]));
+
+            this.containmentChainValidator.VerifyNoOtherCalls();
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(CommentId, OtherReviewId)]));
-                Assert.That(result.FirstError.Type, Is.EqualTo(ErrorType.NotFound));
-                Assert.That(result.FirstError.Code, Is.EqualTo(OperationErrors.PartNotFoundCode));
-                Assert.That(result.FirstError.Description, Is.EqualTo($"The object {CommentId} is not a part of the object {OtherReviewId}"));
+                await Assert.ThatAsync(() => ReadPartAsync<IComment>(null, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => ReadPartAsync(this.commentService.Object, null, CommentId, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, null),
+                    Throws.TypeOf<ArgumentNullException>());
             }
-
-            // The path of a parent that is itself a part is checked first: its error ends the read.
-            this.commentService.Invocations.Clear();
-
-            result = await ReadPartAsync(_ => Task.FromResult<ErrorOr<IReview>>(NotFound), this.commentService.Object, CommentId, OwningReview, ReviewId,
-                this.cancellation.Token);
-
-            Assert.That(result.Errors, Is.EqualTo([NotFound]));
-
-            this.commentService.VerifyNoOtherCalls();
-
-            result = await ReadPartAsync(this.ReadReview, this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
-
-            Assert.That(result.Value, Is.SameAs(this.comment));
-
-            // The not-found error of the part is passed on unchanged.
-            this.SetUpCommentRead(NotFound);
-
-            result = await ReadPartAsync(this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
-
-            Assert.That(result.Errors, Is.EqualTo([NotFound]));
-
-            await Assert.ThatAsync(() => ReadPartAsync(this.commentService.Object, CommentId, null, ReviewId, this.cancellation.Token), Throws.TypeOf<ArgumentNullException>());
         }
 
         [Test]
         public async Task VerifyGetPartAsync()
         {
-            // The read includes objects; the path is checked on the requested one, which is not the first of the result.
-            IReadOnlyList<IThing> things = [this.review, this.comment];
+            // The read includes objects; the chain validated is that of the requested one, which is not the first of the result.
+            IReadOnlyList<IThing> things = [this.review, new Comment { Id = OtherCommentId }, this.comment];
 
             this.SetUpCommentRead(ErrorOrFactory.From(things));
 
-            var result = await GetPartAsync(this.commentService.Object, CommentId, OwningReview, ReviewId, true, false, this.cancellation.Token);
+            var result = await GetPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, true, false, this.cancellation.Token, ProjectId,
+                ReviewId);
 
             Assert.That(result.Value, Is.SameAs(things));
 
             this.commentService.Verify(service => service.ReadByIdAsync(CommentId, It.Is<QueryParameter>(query => query.IncludeReferenced && !query.IncludeComposed),
                 this.cancellation.Token), Times.Once);
 
-            result = await GetPartAsync(this.commentService.Object, CommentId, OwningReview, OtherReviewId, false, true, this.cancellation.Token);
+            this.commentService.VerifyNoOtherCalls();
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(CommentId, OtherReviewId)]));
+            // The error of a chain that does not hold is passed on unchanged.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
+            result = await GetPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, false, true, this.cancellation.Token, ProjectId,
+                ReviewId);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
+
+            // The not-found error of the part is passed on unchanged, and no chain is validated.
+            this.containmentChainValidator.Invocations.Clear();
             this.SetUpCommentRead(NotFound);
 
-            result = await GetPartAsync(this.commentService.Object, CommentId, OwningReview, ReviewId, false, false, this.cancellation.Token);
+            result = await GetPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, false, false, this.cancellation.Token, ProjectId,
+                ReviewId);
 
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
+
+            this.containmentChainValidator.VerifyNoOtherCalls();
+
+            using (Assert.EnterMultipleScope())
+            {
+                await Assert.ThatAsync(() => GetPartAsync<IComment>(null, this.containmentChainValidator.Object, CommentId, false, false, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => GetPartAsync(this.commentService.Object, null, CommentId, false, false, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => GetPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, false, false, this.cancellation.Token,
+                    null), Throws.TypeOf<ArgumentNullException>());
+            }
         }
 
         [Test]
@@ -323,11 +356,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.SetUpCommentUpdate(updated);
 
-            // A patch that keeps the owner reference updates the merged part.
-            var result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, CommentId, Patch("""{"content":"after"}"""), OwningReview, ReviewId,
+            Func<CancellationToken, Task<ErrorOr<IComment>>> readPart = token => ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId,
+                token, ProjectId, ReviewId);
+
+            // A patch that keeps the owner reference updates the merged part; the chain validated is that of the stored part.
+            var result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
                 this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
+
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
 
             this.commentService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((Comment)merged[0]).Content == "after" && ((Comment)merged[0]).OwningReview == ReviewId), this.cancellation.Token), Times.Once);
@@ -335,20 +373,54 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             // A patch that moves the part to another parent is refused, and nothing is updated.
             this.commentService.Invocations.Clear();
 
-            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, CommentId, Patch($$"""{"owningReview":"{{OtherReviewId}}"}"""), OwningReview,
-                ReviewId, this.cancellation.Token);
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch($$"""{"owningReview":"{{OtherReviewId}}"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([OperationErrors.OwnerMismatch(CommentId, OtherReviewId, ReviewId)]));
 
             this.VerifyNotUpdated();
 
-            // A stored part that is not a part of the parent of the route is not found, and nothing is updated.
-            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, CommentId, Patch("""{"content":"after"}"""), OwningReview, OtherReviewId,
+            // The error of a chain that does not hold is passed on unchanged, and nothing is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
                 this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(CommentId, OtherReviewId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.VerifyNotUpdated();
+
+            // The not-found error of the part is passed on unchanged, no chain is validated, and nothing is updated.
+            this.containmentChainValidator.Invocations.Clear();
+            this.SetUpCommentRead(NotFound);
+
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([NotFound]));
+
+            this.containmentChainValidator.VerifyNoOtherCalls();
+            this.VerifyNotUpdated();
+
+            var patch = Patch("""{"content":"after"}""");
+
+            using (Assert.EnterMultipleScope())
+            {
+                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(null, this.thingPatcher, patch, readPart, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, null, patch, readPart, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(this.commentService.Object, this.thingPatcher, null, readPart, OwningReview, ReviewId,
+                    this.cancellation.Token), Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.thingPatcher, patch, null, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.thingPatcher, patch, readPart, null, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
+            }
         }
 
         [Test]
@@ -356,35 +428,47 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         {
             this.commentService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
 
-            var result = await DeletePartAsync(this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
+            var result = await DeletePartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
+
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
 
             this.commentService.Verify(service => service.DeleteAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == CommentId), this.cancellation.Token),
                 Times.Once);
 
-            // A part that is not a part of the parent of the route is not found, and nothing is deleted.
+            // The error of a chain that does not hold is passed on unchanged, and nothing is deleted.
             this.commentService.Invocations.Clear();
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            result = await DeletePartAsync(this.commentService.Object, CommentId, OwningReview, OtherReviewId, this.cancellation.Token);
+            result = await DeletePartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(CommentId, OtherReviewId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.commentService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
 
-            // The path of a parent that is itself a part is checked first: its error ends the deletion before the part is read.
-            this.commentService.Invocations.Clear();
+            // The not-found error of the part is passed on unchanged, no chain is validated, and nothing is deleted.
+            this.containmentChainValidator.Invocations.Clear();
+            this.SetUpCommentRead(NotFound);
 
-            result = await DeletePartAsync(_ => Task.FromResult<ErrorOr<IReview>>(NotFound), this.commentService.Object, CommentId, OwningReview, ReviewId,
-                this.cancellation.Token);
+            result = await DeletePartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
 
-            this.commentService.VerifyNoOtherCalls();
+            this.containmentChainValidator.VerifyNoOtherCalls();
+            this.commentService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
 
-            result = await DeletePartAsync(this.ReadReview, this.commentService.Object, CommentId, OwningReview, ReviewId, this.cancellation.Token);
+            using (Assert.EnterMultipleScope())
+            {
+                await Assert.ThatAsync(() => DeletePartAsync<IComment>(null, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
 
-            Assert.That(result.Value, Is.EqualTo(Result.Deleted));
+                await Assert.ThatAsync(() => DeletePartAsync(this.commentService.Object, null, CommentId, this.cancellation.Token, ReviewId),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                await Assert.ThatAsync(() => DeletePartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, null),
+                    Throws.TypeOf<ArgumentNullException>());
+            }
         }
 
         private static void AssertBodyInvalid(ErrorOr<IReadOnlyList<IThing>> result, string detail)
