@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
     using Mycelium.Fabric.FunctionalDataServer.Services;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Http;
     using Mycelium.SDK.Serializer.Json;
@@ -55,6 +56,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private Mock<IOrganizationPolicyService> organizationPolicyService;
 
+        private Mock<IContainmentChainValidator> containmentChainValidator;
+
         private Organization stored;
 
         private OrganizationMember storedMember;
@@ -70,9 +73,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.organizationService = new Mock<IOrganizationService>();
             this.organizationMemberService = new Mock<IOrganizationMemberService>();
             this.organizationPolicyService = new Mock<IOrganizationPolicyService>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
 
             this.operations = new OrganizationsOperations(this.organizationService.Object, this.organizationMemberService.Object, this.organizationPolicyService.Object,
-                new ThingPatcher(new Serializer(), new DeSerializer()));
+                new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
 
             this.stored = new Organization
             {
@@ -86,6 +90,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.storedMember = new OrganizationMember { Id = MemberId, OwningOrganization = OrganizationId };
             this.storedPolicy = new OrganizationPolicy { Id = PolicyId, OwningOrganization = OrganizationId };
             this.things = [this.stored];
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -98,16 +104,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         public void VerifyConstructor()
         {
             var thingPatcher = new Mock<IThingPatcher>().Object;
+            var validator = this.containmentChainValidator.Object;
+            var organizations = this.organizationService.Object;
             var memberService = this.organizationMemberService.Object;
             var policyService = this.organizationPolicyService.Object;
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => new OrganizationsOperations(null, memberService, policyService, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new OrganizationsOperations(this.organizationService.Object, null, policyService, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new OrganizationsOperations(this.organizationService.Object, memberService, null, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new OrganizationsOperations(this.organizationService.Object, memberService, policyService, null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(new OrganizationsOperations(this.organizationService.Object, memberService, policyService, thingPatcher), Is.InstanceOf<IOrganizationsOperations>());
+                Assert.That(() => new OrganizationsOperations(null, memberService, policyService, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new OrganizationsOperations(organizations, null, policyService, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new OrganizationsOperations(organizations, memberService, null, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new OrganizationsOperations(organizations, memberService, policyService, null, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new OrganizationsOperations(organizations, memberService, policyService, thingPatcher, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(new OrganizationsOperations(organizations, memberService, policyService, thingPatcher, validator), Is.InstanceOf<IOrganizationsOperations>());
             }
         }
 
@@ -381,7 +390,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(updated));
 
-            // The member, not the organization, is read, and the merged member is updated.
+            // The member, not the organization, is read and validated against the route, and the merged member is updated.
+            this.containmentChainValidator.VerifyValidated(this.storedMember, this.cancellation.Token, OrganizationId);
+
             this.organizationMemberService.Verify(service => service.ReadByIdAsync(MemberId, It.IsAny<QueryParameter>(), this.cancellation.Token), Times.Once);
 
             this.organizationMemberService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
@@ -390,13 +401,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationService.VerifyNoOtherCalls();
 
-            // A member of another organization is not found, and nothing is updated.
-            this.storedMember.OwningOrganization = OtherOrganizationId;
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
             result = await this.operations.UpdateOrganizationMemberAsync(OrganizationId, MemberId, Patch<OrganizationMember>($$"""{"user":"{{UserId}}"}"""),
                 this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(MemberId, OrganizationId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.organizationMemberService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -420,10 +431,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationService.VerifyNoOtherCalls();
 
-            // A member of another organization is not found, and nothing is deleted.
-            result = await this.operations.RemoveOrganizationMemberAsync(OtherOrganizationId, MemberId, this.cancellation.Token);
+            this.containmentChainValidator.VerifyValidated(this.storedMember, this.cancellation.Token, OrganizationId);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(MemberId, OtherOrganizationId)]));
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.RemoveOrganizationMemberAsync(OrganizationId, MemberId, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.organizationMemberService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -447,6 +462,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationPolicyService.Verify(service => service.ReadByIdAsync(PolicyId,
                 It.Is<QueryParameter>(query => !query.IncludeReferenced && query.IncludeComposed), this.cancellation.Token), Times.Once);
+
+            this.containmentChainValidator.VerifyValidated(this.storedPolicy, this.cancellation.Token, OrganizationId);
+
+            // The error of a route that does not hold is passed on unchanged.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.GetOrganizationPolicyAsync(OrganizationId, false, false, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             // An organization that does not exist is not found, and no policy is read.
             this.organizationPolicyService.Invocations.Clear();
@@ -485,6 +509,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.organizationPolicyService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((OrganizationPolicy)merged[0]).Id == PolicyId && ((OrganizationPolicy)merged[0]).AllowProjectCreation
                 && ((OrganizationPolicy)merged[0]).OwningOrganization == OrganizationId), this.cancellation.Token), Times.Once);
+
+            this.containmentChainValidator.VerifyValidated(this.storedPolicy, this.cancellation.Token, OrganizationId);
+
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.UpdateOrganizationPolicyAsync(OrganizationId, Patch<OrganizationPolicy>("""{"allowProjectCreation":true}"""),
+                this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
+
+            this.organizationPolicyService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
 
             // An organization that does not exist is not found, and no policy is read or updated.
             this.organizationPolicyService.Invocations.Clear();

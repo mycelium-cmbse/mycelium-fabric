@@ -18,6 +18,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using Microsoft.Extensions.Logging.Testing;
 
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
+    using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.Testing;
     using Mycelium.SDK.DTO;
 
@@ -65,7 +66,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             var services = new ServiceCollection();
 
             services.AddSingleton(DataSource);
+            services.AddLogging();
             services.AddFunctionalDataAccess();
+            services.AddFunctionalDataServices();
 
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         }
@@ -195,6 +198,51 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             Assert.That(commit.IsError, Is.False, () => $"The data store refused the seed: {commit.FirstError.Description}");
 
             return (user, organization, project);
+        }
+
+        public static async Task<(Review Review, Comment Comment, Reply Reply)> SeedMessagesAsync(IServiceProvider serviceProvider, Guid projectId, Guid userId)
+        {
+            var review = new Review
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                Title = "the review",
+                Description = "the review",
+                OwningProject = projectId
+            };
+
+            var comment = new Comment
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                Content = "the comment",
+                OwningReview = review.Id
+            };
+
+            var reply = new Reply
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                Content = "the reply",
+                OwningComment = comment.Id
+            };
+
+            await using var scope = serviceProvider.CreateAsyncScope();
+            await using var transactionScope = await scope.ServiceProvider.GetRequiredService<IDatabaseHandler>().BeginTransactionAsync(TransactionMode.ReadWrite,
+                CancellationToken.None);
+
+            await StoreAsync<IReview>(scope.ServiceProvider, transactionScope.Transaction, review);
+            await StoreAsync<IComment>(scope.ServiceProvider, transactionScope.Transaction, comment);
+            await StoreAsync<IReply>(scope.ServiceProvider, transactionScope.Transaction, reply);
+
+            var commit = await transactionScope.CommitAsync(CancellationToken.None);
+
+            Assert.That(commit.IsError, Is.False, () => $"The data store refused the messages: {commit.FirstError.Description}");
+
+            return (review, comment, reply);
         }
     }
 }

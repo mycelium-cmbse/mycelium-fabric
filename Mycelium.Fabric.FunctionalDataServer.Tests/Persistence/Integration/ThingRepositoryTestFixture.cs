@@ -120,7 +120,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task ReadThingsByIdsAsync_ThroughTheTypeRepositoryOfAnAbstractClass_ReadsThroughTheDataAccessObjectsOfTheClassesFound()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var (review, comment, reply) = await this.SeedMessagesAsync(seed.Project.Id, seed.User.Id);
+            var (review, comment, reply) = await PostgreSqlTestHost.SeedMessagesAsync(this.serviceProvider, seed.Project.Id, seed.User.Id);
             var commentDao = CreateDaoSpy(this.scope.ServiceProvider.GetRequiredService<IDao<IComment>>());
             var replyDao = CreateDaoSpy(this.scope.ServiceProvider.GetRequiredService<IDao<IReply>>());
             var messageTypeRepository = new MessageTypeRepository(commentDao.Object, replyDao.Object);
@@ -170,49 +170,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
                     dao.ReadThingsByIdsAsync(transaction, ids, cancellationToken));
 
             return spy;
-        }
-
-        private async Task<(Review Review, Comment Comment, Reply Reply)> SeedMessagesAsync(Guid projectId, Guid userId)
-        {
-            var review = new Review
-            {
-                Id = Guid.NewGuid(),
-                CreatedBy = userId,
-                UpdatedBy = userId,
-                Title = "the review",
-                Description = "the review",
-                OwningProject = projectId
-            };
-
-            var comment = new Comment
-            {
-                Id = Guid.NewGuid(),
-                CreatedBy = userId,
-                UpdatedBy = userId,
-                Content = "the comment",
-                OwningReview = review.Id
-            };
-
-            var reply = new Reply
-            {
-                Id = Guid.NewGuid(),
-                CreatedBy = userId,
-                UpdatedBy = userId,
-                Content = "the reply",
-                OwningComment = comment.Id
-            };
-
-            await using var transactionScope = await this.databaseHandler.BeginTransactionAsync(TransactionMode.ReadWrite, CancellationToken.None);
-
-            await PostgreSqlTestHost.StoreAsync<IReview>(this.scope.ServiceProvider, transactionScope.Transaction, review);
-            await PostgreSqlTestHost.StoreAsync<IComment>(this.scope.ServiceProvider, transactionScope.Transaction, comment);
-            await PostgreSqlTestHost.StoreAsync<IReply>(this.scope.ServiceProvider, transactionScope.Transaction, reply);
-
-            var commit = await transactionScope.CommitAsync(CancellationToken.None);
-
-            Assert.That(commit.IsError, Is.False);
-
-            return (review, comment, reply);
         }
     }
 }
