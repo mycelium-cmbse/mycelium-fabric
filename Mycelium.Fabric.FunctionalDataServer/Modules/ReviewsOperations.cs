@@ -157,8 +157,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <exception cref="ArgumentNullException"><paramref name="review"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewAsync(Guid projectId, Guid reviewId, ThingPatch<Review> review, CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.ReviewService, this.ContainmentChainValidator, this.ThingPatcher, reviewId, review, stored => stored.OwningProject, cancellationToken,
-                projectId);
+            return PatchPartAsync(this.ReviewService, this.ThingPatcher, review,
+                token => ReadPartAsync(this.ReviewService, this.ContainmentChainValidator, reviewId, token, projectId), stored => stored.OwningProject, projectId,
+                cancellationToken);
         }
 
         /// <summary>
@@ -232,8 +233,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewCommentAsync(Guid projectId, Guid reviewId, Guid commentId, ThingPatch<Comment> comment,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.CommentService, this.ContainmentChainValidator, this.ThingPatcher, commentId, comment, stored => stored.OwningReview,
-                cancellationToken, projectId, reviewId);
+            return PatchPartAsync(this.CommentService, this.ThingPatcher, comment,
+                token => ReadPartAsync(this.CommentService, this.ContainmentChainValidator, commentId, token, projectId, reviewId), stored => stored.OwningReview, reviewId,
+                cancellationToken);
         }
 
         /// <summary>
@@ -312,8 +314,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewCommentReplyAsync(Guid projectId, Guid reviewId, Guid commentId, Guid replyId, ThingPatch<Reply> reply,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.ReplyService, this.ContainmentChainValidator, this.ThingPatcher, replyId, reply, stored => stored.OwningComment,
-                cancellationToken, projectId, reviewId, commentId);
+            return PatchPartAsync(this.ReplyService, this.ThingPatcher, reply,
+                token => ReadPartAsync(this.ReplyService, this.ContainmentChainValidator, replyId, token, projectId, reviewId, commentId),
+                stored => stored.OwningComment, commentId, cancellationToken);
         }
     }
 }

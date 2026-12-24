@@ -356,9 +356,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.SetUpCommentUpdate(updated);
 
+            Func<CancellationToken, Task<ErrorOr<IComment>>> readPart = token => ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId,
+                token, ProjectId, ReviewId);
+
             // A patch that keeps the owner reference updates the merged part; the chain validated is that of the stored part.
-            var result = await PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId,
-                Patch("""{"content":"after"}"""), OwningReview, this.cancellation.Token, ProjectId, ReviewId);
+            var result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
 
@@ -370,8 +373,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             // A patch that moves the part to another parent is refused, and nothing is updated.
             this.commentService.Invocations.Clear();
 
-            result = await PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId,
-                Patch($$"""{"owningReview":"{{OtherReviewId}}"}"""), OwningReview, this.cancellation.Token, ProjectId, ReviewId);
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch($$"""{"owningReview":"{{OtherReviewId}}"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([OperationErrors.OwnerMismatch(CommentId, OtherReviewId, ReviewId)]));
 
@@ -380,8 +383,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             // The error of a chain that does not hold is passed on unchanged, and nothing is updated.
             this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            result = await PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId,
-                Patch("""{"content":"after"}"""), OwningReview, this.cancellation.Token, ProjectId, ReviewId);
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
@@ -391,8 +394,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.containmentChainValidator.Invocations.Clear();
             this.SetUpCommentRead(NotFound);
 
-            result = await PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId,
-                Patch("""{"content":"after"}"""), OwningReview, this.cancellation.Token, ProjectId, ReviewId);
+            result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
+                this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([NotFound]));
 
@@ -403,23 +406,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             using (Assert.EnterMultipleScope())
             {
-                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(null, this.containmentChainValidator.Object, this.thingPatcher, CommentId, patch, OwningReview,
-                    this.cancellation.Token, ReviewId), Throws.TypeOf<ArgumentNullException>());
+                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(null, this.thingPatcher, patch, readPart, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
 
-                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, null, this.thingPatcher, CommentId, patch, OwningReview, this.cancellation.Token,
-                    ReviewId), Throws.TypeOf<ArgumentNullException>());
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, null, patch, readPart, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
 
-                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, null, CommentId, patch, OwningReview,
-                    this.cancellation.Token, ReviewId), Throws.TypeOf<ArgumentNullException>());
+                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(this.commentService.Object, this.thingPatcher, null, readPart, OwningReview, ReviewId,
+                    this.cancellation.Token), Throws.TypeOf<ArgumentNullException>());
 
-                await Assert.ThatAsync(() => PatchPartAsync<IComment, Comment>(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId,
-                    null, OwningReview, this.cancellation.Token, ReviewId), Throws.TypeOf<ArgumentNullException>());
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.thingPatcher, patch, null, OwningReview, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
 
-                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId, patch, null,
-                    this.cancellation.Token, ReviewId), Throws.TypeOf<ArgumentNullException>());
-
-                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.containmentChainValidator.Object, this.thingPatcher, CommentId, patch, OwningReview,
-                    this.cancellation.Token, null), Throws.TypeOf<ArgumentNullException>());
+                await Assert.ThatAsync(() => PatchPartAsync(this.commentService.Object, this.thingPatcher, patch, readPart, null, ReviewId, this.cancellation.Token),
+                    Throws.TypeOf<ArgumentNullException>());
             }
         }
 

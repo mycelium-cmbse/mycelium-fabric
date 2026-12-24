@@ -232,8 +232,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateOrganizationMemberAsync(Guid organizationId, Guid memberId, ThingPatch<OrganizationMember> organizationMember,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.OrganizationMemberService, this.ContainmentChainValidator, this.ThingPatcher, memberId, organizationMember,
-                member => member.OwningOrganization, cancellationToken, organizationId);
+            return PatchPartAsync(this.OrganizationMemberService, this.ThingPatcher, organizationMember,
+                token => ReadPartAsync(this.OrganizationMemberService, this.ContainmentChainValidator, memberId, token, organizationId),
+                member => member.OwningOrganization, organizationId, cancellationToken);
         }
 
         /// <summary>
@@ -274,8 +275,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
             ArgumentNullException.ThrowIfNull(organizationPolicy);
 
             return ReadAsync(this.OrganizationService, organizationId, cancellationToken).ThenAsync(organization => PatchPartAsync(this.OrganizationPolicyService,
-                this.ContainmentChainValidator, this.ThingPatcher, organization.Policy, organizationPolicy, policy => policy.OwningOrganization, cancellationToken,
-                organizationId));
+                this.ThingPatcher, organizationPolicy,
+                token => ReadPartAsync(this.OrganizationPolicyService, this.ContainmentChainValidator, organization.Policy, token, organizationId),
+                policy => policy.OwningOrganization, organizationId, cancellationToken));
         }
     }
 }
