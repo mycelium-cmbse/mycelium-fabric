@@ -75,11 +75,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             EndpointInvocation.VerifyFailureLogged(this.logger, "getSession", LogLevel.Warning, "actingUser.missing");
             this.operations.Verify(operations => operations.GetSessionAsync(It.IsAny<CancellationToken>()), Times.Once);
 
+            // The subject of the token the client sends reaches the resolver as the token carries it.
+            EndpointHost.ActingUserResolver.Verify(resolver => resolver.ResolveAsync("test-account", It.IsAny<CancellationToken>()), Times.Once);
+
             // A verb the route does not map is refused before any handler is invoked.
             await EndpointInvocation.VerifyRefusedAsync(EndpointHost.Client, this.logger, HttpMethod.Put, "/mycelium/session", StatusCodes.Status405MethodNotAllowed,
                 "Method Not Allowed: ");
 
             this.operations.VerifyNoOtherCalls();
+            EndpointHost.ActingUserResolver.VerifyNoOtherCalls();
         }
     }
 }

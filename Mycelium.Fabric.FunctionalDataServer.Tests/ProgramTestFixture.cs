@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
 
+    using Mycelium.Fabric.FunctionalDataServer.Identity;
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
@@ -34,14 +35,18 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
 
         private const string ConnectionStringArgument = $"--ConnectionStrings:{FunctionalDataInitializer.ConnectionStringName}=";
 
+        private const string ValidConnectionString = $"{ConnectionStringArgument}Host=localhost;Port=1;Database=mycelium_functional_data;Password={Secret}";
+
+        private static readonly string[] RequiredKeycloakSettings = ["Keycloak:BaseAddress", "Keycloak:Realm", "Keycloak:ClientId", "Keycloak:ClientSecret"];
+
         [Test]
         public void VerifyCreateHost()
         {
             Assert.That(() => Program.CreateHost(null), Throws.ArgumentNullException);
 
-            string[] blankConnectionStrings = [string.Empty, " "];
+            string[] blankValues = [string.Empty, " "];
 
-            foreach (var blankConnectionString in blankConnectionStrings)
+            foreach (var blankConnectionString in blankValues)
             {
                 Assert.That(() => Program.CreateHost([ConnectionStringArgument + blankConnectionString]),
                     Throws.TypeOf<InvalidOperationException>().With.Message.Contains($"'{FunctionalDataInitializer.ConnectionStringName}' connection string"));
@@ -51,9 +56,23 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
                 Throws.TypeOf<InvalidOperationException>().With.Message.Contains($"'{FunctionalDataInitializer.ConnectionStringName}' connection string is malformed")
                     .And.InnerException.InstanceOf<ArgumentException>().And.InnerException.Message.Not.Contains(Secret));
 
+            foreach (var rejectedSetting in RequiredKeycloakSettings)
+            {
+                string[] otherArguments = [ValidConnectionString, .. RequiredKeycloakSettings.Where(setting => setting != rejectedSetting).Select(KeycloakArgument)];
+
+                Assert.That(() => Program.CreateHost(otherArguments),
+                    Throws.TypeOf<InvalidOperationException>().With.Message.Contains($"'{rejectedSetting}'").And.Message.Not.Contains(Secret));
+
+                foreach (var blankValue in blankValues)
+                {
+                    Assert.That(() => Program.CreateHost([.. otherArguments, $"--{rejectedSetting}={blankValue}"]),
+                        Throws.TypeOf<InvalidOperationException>().With.Message.Contains($"'{rejectedSetting}'").And.Message.Not.Contains(Secret));
+                }
+            }
+
             NpgsqlDataSource dataSource;
 
-            using (var host = Program.CreateHost([$"{ConnectionStringArgument}Host=localhost;Port=1;Database=mycelium_functional_data;Password={Secret}"]))
+            using (var host = Program.CreateHost([ValidConnectionString, .. RequiredKeycloakSettings.Select(KeycloakArgument)]))
             {
                 dataSource = host.Services.GetService<NpgsqlDataSource>();
 
@@ -69,10 +88,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests
                     Assert.That(host.Services.GetService<IResponseNegotiator>(), Is.TypeOf<JsonResponseNegotiator>());
                     Assert.That(host.Services.GetServices<ICarterModule>().ToList(), Has.Count.EqualTo(7));
                     Assert.That(scope.ServiceProvider.GetService<IOrganizationsOperations>(), Is.TypeOf<OrganizationsOperations>());
+                    Assert.That(host.Services.GetService<IIdentityProviderClient>(), Is.TypeOf<KeycloakIdentityProviderClient>());
                 }
             }
 
             Assert.That(dataSource.OpenConnection, Throws.TypeOf<ObjectDisposedException>());
+        }
+
+        private static string KeycloakArgument(string setting)
+        {
+            return $"--{setting}={Secret}";
         }
     }
 }

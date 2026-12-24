@@ -56,6 +56,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
 
                 Assert.That(services.Where(descriptor => descriptor.ServiceType == typeof(IContainmentChainValidator)).Select(descriptor => descriptor.Lifetime),
                     Is.EqualTo(new[] { ServiceLifetime.Scoped }));
+
+                Assert.That(services.Where(descriptor => descriptor.ServiceType == typeof(IActingUserResolver)).Select(descriptor => descriptor.Lifetime),
+                    Is.EqualTo(new[] { ServiceLifetime.Scoped }));
             }
 
             // A data source that is never connected, so that the data access the services depend on resolves.
@@ -76,6 +79,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
                 Assert.That(thingServiceProvider, Is.TypeOf<ThingServiceProvider>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IThingChangeProcessor>(), Is.TypeOf<ThingChangeProcessor>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IContainmentChainValidator>(), Is.TypeOf<ContainmentChainValidator>());
+                Assert.That(scope.ServiceProvider.GetRequiredService<IActingUserResolver>(), Is.TypeOf<ActingUserResolver>());
                 Assert.That(managedValueProvider, Is.TypeOf<ManagedValueProvider>());
                 Assert.That(scope.ServiceProvider.GetRequiredService<IActingUserSetter>(), Is.SameAs(managedValueProvider));
             }

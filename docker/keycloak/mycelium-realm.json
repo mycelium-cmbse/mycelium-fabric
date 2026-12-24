@@ -36,7 +36,35 @@
             "attributes": {
                 "pkce.code.challenge.method": "S256",
                 "post.logout.redirect.uris": "http://localhost:5209/*"
-            }
+            },
+            "protocolMappers": [
+                {
+                    "name": "fabric-functional-data-audience",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "included.client.audience": "fabric-functional-data",
+                        "access.token.claim": "true",
+                        "id.token.claim": "false"
+                    }
+                }
+            ]
+        },
+        {
+            "clientId": "fabric-functional-data",
+            "enabled": true,
+            "publicClient": false,
+            "protocol": "openid-connect",
+            "clientAuthenticatorType": "client-secret",
+            "secret": "${FABRIC_FUNCTIONAL_DATA_CLIENT_SECRET}",
+            "standardFlowEnabled": false,
+            "directAccessGrantsEnabled": false,
+            "serviceAccountsEnabled": true,
+            "defaultClientScopes": [
+                "basic",
+                "roles",
+                "kc-admin-api"
+            ]
         }
     ],
     "users": [
@@ -54,6 +82,16 @@
                     "temporary": false
                 }
             ]
+        },
+        {
+            "username": "service-account-fabric-functional-data",
+            "enabled": true,
+            "serviceAccountClientId": "fabric-functional-data",
+            "clientRoles": {
+                "realm-management": [
+                    "manage-users"
+                ]
+            }
         }
     ]
 }
