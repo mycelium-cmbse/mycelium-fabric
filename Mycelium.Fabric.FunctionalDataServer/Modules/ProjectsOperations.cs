@@ -266,8 +266,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectMemberAsync(Guid projectId, Guid memberId, ThingPatch<ProjectMember> projectMember,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.ProjectMemberService, this.ContainmentChainValidator, this.ThingPatcher, memberId, projectMember, member => member.OwningProject,
-                cancellationToken, projectId);
+            return PatchPartAsync(this.ProjectMemberService, this.ThingPatcher, projectMember,
+                token => ReadPartAsync(this.ProjectMemberService, this.ContainmentChainValidator, memberId, token, projectId), member => member.OwningProject, projectId,
+                cancellationToken);
         }
 
         /// <summary>
@@ -333,8 +334,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectOwnershipAsync(Guid projectId, Guid ownershipId, ThingPatch<Ownership> ownership,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.OwnershipService, this.ContainmentChainValidator, this.ThingPatcher, ownershipId, ownership, stored => stored.OwningProject,
-                cancellationToken, projectId);
+            return PatchPartAsync(this.OwnershipService, this.ThingPatcher, ownership,
+                token => ReadPartAsync(this.OwnershipService, this.ContainmentChainValidator, ownershipId, token, projectId), stored => stored.OwningProject, projectId,
+                cancellationToken);
         }
     }
 }
