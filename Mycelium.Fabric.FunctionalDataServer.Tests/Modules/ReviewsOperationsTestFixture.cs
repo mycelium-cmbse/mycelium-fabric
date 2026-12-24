@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
     using Mycelium.Fabric.FunctionalDataServer.Services;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Http;
     using Mycelium.SDK.Serializer.Json;
@@ -59,6 +60,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
         private Mock<IReplyService> replyService;
 
+        private Mock<IContainmentChainValidator> containmentChainValidator;
+
         private FunctionalProject project;
 
         private Review review;
@@ -75,9 +78,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.reviewService = new Mock<IReviewService>();
             this.commentService = new Mock<ICommentService>();
             this.replyService = new Mock<IReplyService>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
 
             this.operations = new ReviewsOperations(this.functionalProjectService.Object, this.reviewService.Object, this.commentService.Object,
-                this.replyService.Object, new ThingPatcher(new Serializer(), new DeSerializer()));
+                this.replyService.Object, new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
 
             this.project = new FunctionalProject { Id = ProjectId, Reviews = [ReviewId] };
             this.review = new Review { Id = ReviewId, OwningProject = ProjectId, Title = "before", Description = "the review", Comments = [CommentId] };
@@ -95,6 +99,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.replyService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.reply]));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -111,15 +117,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             var comments = this.commentService.Object;
             var replies = this.replyService.Object;
             var thingPatcher = new Mock<IThingPatcher>().Object;
+            var validator = this.containmentChainValidator.Object;
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(() => new ReviewsOperations(null, reviews, comments, replies, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ReviewsOperations(projects, null, comments, replies, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ReviewsOperations(projects, reviews, null, replies, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ReviewsOperations(projects, reviews, comments, null, thingPatcher), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(() => new ReviewsOperations(projects, reviews, comments, replies, null), Throws.TypeOf<ArgumentNullException>());
-                Assert.That(new ReviewsOperations(projects, reviews, comments, replies, thingPatcher), Is.InstanceOf<IReviewsOperations>());
+                Assert.That(() => new ReviewsOperations(null, reviews, comments, replies, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ReviewsOperations(projects, null, comments, replies, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ReviewsOperations(projects, reviews, null, replies, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ReviewsOperations(projects, reviews, comments, null, thingPatcher, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ReviewsOperations(projects, reviews, comments, replies, null, validator), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new ReviewsOperations(projects, reviews, comments, replies, thingPatcher, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(new ReviewsOperations(projects, reviews, comments, replies, thingPatcher, validator), Is.InstanceOf<IReviewsOperations>());
             }
         }
 
@@ -199,11 +207,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.reviewService.VerifyNoOtherCalls();
             this.functionalProjectService.VerifyNoOtherCalls();
+            this.containmentChainValidator.VerifyValidated(this.review, this.cancellation.Token, ProjectId);
 
-            // A review of another project is not found.
-            result = await this.operations.GetReviewAsync(OtherProjectId, ReviewId, false, false, this.cancellation.Token);
+            // The error of a route that does not hold is passed on unchanged.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReviewId, OtherProjectId)]));
+            result = await this.operations.GetReviewAsync(ProjectId, ReviewId, false, false, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
         }
 
         [Test]
@@ -218,16 +229,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(result.Value, Is.SameAs(updated));
 
             this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
+            this.containmentChainValidator.VerifyValidated(this.review, this.cancellation.Token, ProjectId);
 
             this.reviewService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((Review)merged[0]).Title == "after" && ((Review)merged[0]).OwningProject == ProjectId), this.cancellation.Token), Times.Once);
 
             this.functionalProjectService.VerifyNoOtherCalls();
 
-            // A review of another project is not found, and nothing more is updated.
-            result = await this.operations.UpdateReviewAsync(OtherProjectId, ReviewId, Patch<Review>("""{"title":"after"}"""), this.cancellation.Token);
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReviewId, OtherProjectId)]));
+            result = await this.operations.UpdateReviewAsync(ProjectId, ReviewId, Patch<Review>("""{"title":"after"}"""), this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.reviewService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -242,15 +256,19 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
 
             this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
+            this.containmentChainValidator.VerifyValidated(this.review, this.cancellation.Token, ProjectId);
 
             this.reviewService.Verify(service => service.DeleteAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == ReviewId), this.cancellation.Token),
                 Times.Once);
 
             this.functionalProjectService.VerifyNoOtherCalls();
 
-            result = await this.operations.DeleteReviewAsync(OtherProjectId, ReviewId, this.cancellation.Token);
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReviewId, OtherProjectId)]));
+            result = await this.operations.DeleteReviewAsync(ProjectId, ReviewId, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.reviewService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
@@ -267,20 +285,22 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(comments));
 
-            // The review is read and checked against the project; the comments are those its stored list names.
+            // The review is read and validated against the route; the comments are those its stored list names.
             this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
+            this.containmentChainValidator.VerifyValidated(this.review, this.cancellation.Token, ProjectId);
 
             this.commentService.Verify(service => service.ReadByIdsAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == CommentId),
                 It.Is<QueryParameter>(query => query.IncludeReferenced && query.IncludeComposed), this.cancellation.Token), Times.Once);
 
             this.functionalProjectService.VerifyNoOtherCalls();
 
-            // A review of another project is not found, and no comment is read.
+            // The error of a route that does not hold is passed on unchanged, and no comment is read.
             this.commentService.Invocations.Clear();
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            result = await this.operations.GetReviewCommentsAsync(OtherProjectId, ReviewId, false, false, this.cancellation.Token);
+            result = await this.operations.GetReviewCommentsAsync(ProjectId, ReviewId, false, false, this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReviewId, OtherProjectId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.commentService.VerifyNoOtherCalls();
         }
@@ -298,6 +318,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(result.Value, Is.SameAs(things));
 
             this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
+            this.containmentChainValidator.VerifyValidated(this.review, this.cancellation.Token, ProjectId);
 
             this.commentService.Verify(service => service.CreateAsync(It.Is<IReadOnlyList<IThing>>(parts => parts.Count == 1 && parts[0] == added
                 && ((Comment)parts[0]).OwningReview == ReviewId), this.cancellation.Token), Times.Once);
@@ -308,6 +329,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             result = await this.operations.AddReviewCommentAsync(ProjectId, ReviewId, new Comment { Id = CommentId, OwningReview = OtherReviewId }, this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([OperationErrors.OwnerMismatch(CommentId, OtherReviewId, ReviewId)]));
+
+            // The error of a route that does not hold is passed on unchanged, and nothing is created.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.AddReviewCommentAsync(ProjectId, ReviewId, added, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.commentService.VerifyNoOtherCalls();
         }
@@ -323,34 +351,21 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(updated));
 
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
             this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
+            this.reviewService.VerifyNoOtherCalls();
 
             this.commentService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((Comment)merged[0]).Content == "after" && ((Comment)merged[0]).OwningReview == ReviewId), this.cancellation.Token), Times.Once);
 
-            // A comment on another review is not found, and nothing more is updated.
-            this.review.Id = OtherReviewId;
-            this.review.OwningProject = ProjectId;
-
-            result = await this.operations.UpdateReviewCommentAsync(ProjectId, OtherReviewId, CommentId, Patch<Comment>("""{"content":"after"}"""),
-                this.cancellation.Token);
-
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(CommentId, OtherReviewId)]));
-
-            this.commentService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
-
-            // A review that is not found ends the update before the comment is read.
-            this.commentService.Invocations.Clear();
-
-            this.reviewService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(NotFound);
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
             result = await this.operations.UpdateReviewCommentAsync(ProjectId, ReviewId, CommentId, Patch<Comment>("""{"content":"after"}"""), this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([NotFound]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
-            this.commentService.VerifyNoOtherCalls();
+            this.commentService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
 
             await Assert.ThatAsync(() => this.operations.UpdateReviewCommentAsync(ProjectId, ReviewId, CommentId, null, this.cancellation.Token),
                 Throws.TypeOf<ArgumentNullException>());
@@ -365,20 +380,21 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
 
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
             this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
+            this.reviewService.VerifyNoOtherCalls();
 
             this.commentService.Verify(service => service.DeleteAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == CommentId), this.cancellation.Token),
                 Times.Once);
 
-            // A review of another project ends the deletion before the comment is read.
-            this.commentService.Invocations.Clear();
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
-            result = await this.operations.DeleteReviewCommentAsync(OtherProjectId, ReviewId, CommentId, this.cancellation.Token);
+            result = await this.operations.DeleteReviewCommentAsync(ProjectId, ReviewId, CommentId, this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReviewId, OtherProjectId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
-            this.commentService.VerifyNoOtherCalls();
+            this.commentService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -393,16 +409,23 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(replies));
 
-            // The review and the comment are read and checked; the replies are those the stored list of the comment names.
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
+            // The comment, not the review, is read and validated against the route; the replies are those its stored list names.
             this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
+            this.reviewService.VerifyNoOtherCalls();
 
             this.replyService.Verify(service => service.ReadByIdsAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == ReplyId),
                 It.Is<QueryParameter>(query => !query.IncludeReferenced && query.IncludeComposed), this.cancellation.Token), Times.Once);
 
-            // A comment that does not exist is not found, and no reply is read.
+            // The error of a route that does not hold is passed on unchanged, and no reply is read.
             this.replyService.Invocations.Clear();
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
+            result = await this.operations.GetReviewCommentRepliesAsync(ProjectId, ReviewId, CommentId, false, false, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
+
+            // A comment that does not exist is not found, and no reply is read.
             this.commentService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(NotFound);
 
@@ -425,8 +448,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(things));
 
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
             this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
+            this.containmentChainValidator.VerifyValidated(this.comment, this.cancellation.Token, ProjectId, ReviewId);
+            this.reviewService.VerifyNoOtherCalls();
 
             this.replyService.Verify(service => service.CreateAsync(It.Is<IReadOnlyList<IThing>>(parts => parts.Count == 1 && parts[0] == added
                 && ((Reply)parts[0]).OwningComment == CommentId), this.cancellation.Token), Times.Once);
@@ -438,6 +462,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
                 this.cancellation.Token);
 
             Assert.That(result.Errors, Is.EqualTo([OperationErrors.OwnerMismatch(ReplyId, OtherCommentId, CommentId)]));
+
+            // The error of a route that does not hold is passed on unchanged, and nothing is created.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
+
+            result = await this.operations.AddReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, added, this.cancellation.Token);
+
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.replyService.VerifyNoOtherCalls();
         }
@@ -454,9 +485,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.SameAs(updated));
 
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
-            this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
             this.VerifyRead<IReplyService, IReply>(this.replyService, ReplyId);
+            this.containmentChainValidator.VerifyValidated(this.reply, this.cancellation.Token, ProjectId, ReviewId, CommentId);
+            this.reviewService.VerifyNoOtherCalls();
+            this.commentService.VerifyNoOtherCalls();
 
             this.replyService.Verify(service => service.UpdateAsync(It.Is<IReadOnlyList<IThing>>(merged => merged.Count == 1
                 && ((Reply)merged[0]).Content == "after" && ((Reply)merged[0]).OwningComment == CommentId), this.cancellation.Token), Times.Once);
@@ -469,18 +501,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.replyService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
 
-            // A comment that is not found ends the update before the reply is read.
-            this.replyService.Invocations.Clear();
-
-            this.commentService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(NotFound);
+            // The error of a route that does not hold is passed on unchanged, and nothing more is updated.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
             result = await this.operations.UpdateReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, Patch<Reply>("""{"content":"after"}"""),
                 this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([NotFound]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
-            this.replyService.VerifyNoOtherCalls();
+            this.replyService.Verify(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()), Times.Once);
 
             await Assert.ThatAsync(() => this.operations.UpdateReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, null, this.cancellation.Token),
                 Throws.TypeOf<ArgumentNullException>());
@@ -495,19 +524,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
 
-            this.VerifyRead<IReviewService, IReview>(this.reviewService, ReviewId);
-            this.VerifyRead<ICommentService, IComment>(this.commentService, CommentId);
             this.VerifyRead<IReplyService, IReply>(this.replyService, ReplyId);
+            this.containmentChainValidator.VerifyValidated(this.reply, this.cancellation.Token, ProjectId, ReviewId, CommentId);
+            this.reviewService.VerifyNoOtherCalls();
+            this.commentService.VerifyNoOtherCalls();
 
             this.replyService.Verify(service => service.DeleteAsync(It.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == ReplyId), this.cancellation.Token),
                 Times.Once);
 
-            // A reply to another comment is not found, and nothing more is deleted.
-            this.reply.OwningComment = OtherCommentId;
+            // The error of a route that does not hold is passed on unchanged, and nothing more is deleted.
+            this.containmentChainValidator.SetUpValidation(ContainmentChainValidatorMockExtensions.ContainerNotFound);
 
             result = await this.operations.DeleteReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, this.cancellation.Token);
 
-            Assert.That(result.Errors, Is.EqualTo([OperationErrors.PartNotFound(ReplyId, CommentId)]));
+            Assert.That(result.Errors, Is.EqualTo([ContainmentChainValidatorMockExtensions.ContainerNotFound]));
 
             this.replyService.Verify(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
