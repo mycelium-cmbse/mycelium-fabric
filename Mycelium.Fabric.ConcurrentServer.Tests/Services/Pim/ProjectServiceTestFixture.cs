@@ -23,8 +23,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
+    using Mycelium.SDK.Library;
 
     using SysML2.NET.PIM.DTO;
 
@@ -36,6 +38,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         private static readonly Guid BranchId = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
         private static readonly Guid ForeignBranchId = Guid.Parse("33333333-3333-3333-3333-444444444444");
+
+        private static readonly StandardLibraryProject KernelLibraries = new StandardLibraryCatalog().GetProject(StandardLibraryNames.KernelLibraries);
 
         private ServiceMocks serviceMocks;
 
@@ -62,6 +66,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.commitRepository = new Mock<ICommitRepository>(MockBehavior.Strict);
             this.headRepository = new Mock<IHeadRepository>(MockBehavior.Strict);
 
+            this.projectRepository.Setup(repository => repository.LockIdentifierAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Result.Success);
+
             this.projectRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Project>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Project created, CancellationToken _) => created);
 
@@ -78,7 +85,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 .ReturnsAsync(Result.Success);
 
             this.service = new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, this.logger.Object);
+                this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, this.logger.Object);
         }
 
         [Test]
@@ -152,10 +159,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                    this.branchRepository.Object, this.commitRepository.Object, null, this.logger.Object), Throws.TypeOf<ArgumentNullException>());
+                    this.branchRepository.Object, this.commitRepository.Object, null, this.serviceMocks.PermissionService.Object, this.logger.Object),
+                    Throws.TypeOf<ArgumentNullException>());
 
                 Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                    this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, null), Throws.TypeOf<ArgumentNullException>());
+                    this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, null, this.logger.Object),
+                    Throws.TypeOf<ArgumentNullException>());
+
+                Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
+                    this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, null),
+                    Throws.TypeOf<ArgumentNullException>());
             }
 
             this.projectRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), ProjectId, It.IsAny<CancellationToken>()))
@@ -251,6 +264,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(unknownProject.FirstError.Type, Is.EqualTo(ErrorType.NotFound));
                 this.projectRepository.Verify(repository => repository.UpdateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Project>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
             }
+
+            this.serviceMocks.PermissionService.Verify(service => service.AuthorizeAsync(ProjectId, ProjectOperation.Administer, It.IsAny<CancellationToken>()),
+                Times.AtLeastOnce);
+
+            this.DenyAdministration(KernelLibraries.Id);
+
+            var library = await this.service.UpdateProjectAsync(new Project { Id = KernelLibraries.Id, Name = "renamed library" }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(library.FirstError.Code, Is.EqualTo("project.readOnly"));
+
+                this.projectRepository.Verify(repository => repository.ReadForUpdateAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
         }
 
         [Test]
@@ -286,6 +314,83 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(used.FirstError.Type, Is.EqualTo(ErrorType.Conflict));
                 this.serviceMocks.VerifyRolledBack();
             }
+
+            this.DenyAdministration(KernelLibraries.Id);
+
+            var library = await this.service.DeleteProjectAsync(KernelLibraries.Id, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(library.FirstError.Code, Is.EqualTo("project.readOnly"));
+
+                this.projectRepository.Verify(repository => repository.DeleteAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()),
+                    Times.Never);
+            }
+        }
+
+        [Test]
+        public async Task VerifyProvisionStandardLibraryProjectAsync()
+        {
+            Assert.That(() => this.service.ProvisionStandardLibraryProjectAsync(null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+
+            this.projectRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.NotFound("project.notFound"));
+
+            var created = await this.service.ProvisionStandardLibraryProjectAsync(KernelLibraries, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(created.Value.Id, Is.EqualTo(KernelLibraries.Id));
+                Assert.That(created.Value.Name, Is.EqualTo(KernelLibraries.Name));
+                Assert.That(created.Value.DefaultBranch, Is.EqualTo(KernelLibraries.DefaultBranchId));
+                this.serviceMocks.VerifyCommitted(TransactionMode.ReadWrite);
+
+                this.projectRepository.Verify(repository => repository.LockIdentifierAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id,
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.headRepository.Verify(repository => repository.CreateHeadAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.DefaultBranchId, null,
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            this.projectRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(created.Value);
+
+            var existing = await this.service.ProvisionStandardLibraryProjectAsync(KernelLibraries, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(existing.Value, Is.SameAs(created.Value));
+
+                this.projectRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Project>(), It.IsAny<CancellationToken>()),
+                    Times.Once);
+            }
+
+            this.projectRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("store.failed"));
+
+            Assert.That((await this.service.ProvisionStandardLibraryProjectAsync(KernelLibraries, CancellationToken.None)).FirstError.Code, Is.EqualTo("store.failed"));
+
+            this.projectRepository.Setup(repository => repository.LockIdentifierAsync(It.IsAny<IDataStoreTransaction>(), KernelLibraries.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("lock.failed"));
+
+            Assert.That((await this.service.ProvisionStandardLibraryProjectAsync(KernelLibraries, CancellationToken.None)).FirstError.Code, Is.EqualTo("lock.failed"));
+
+            this.DenyAdministration(KernelLibraries.Id);
+
+            var denied = await this.service.ProvisionStandardLibraryProjectAsync(KernelLibraries, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(denied.FirstError.Code, Is.EqualTo("project.readOnly"));
+                this.projectRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Project>(), It.IsAny<CancellationToken>()),
+                    Times.Once);
+            }
+        }
+
+        private void DenyAdministration(Guid projectId)
+        {
+            this.serviceMocks.PermissionService.Setup(service => service.AuthorizeAsync(projectId, ProjectOperation.Administer, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Forbidden("project.readOnly"));
         }
     }
 }

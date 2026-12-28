@@ -38,4 +38,8 @@
       <ProjectReference Include="..\Mycelium.Fabric.Testing\Mycelium.Fabric.Testing.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <None Include="Library\Xmi\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

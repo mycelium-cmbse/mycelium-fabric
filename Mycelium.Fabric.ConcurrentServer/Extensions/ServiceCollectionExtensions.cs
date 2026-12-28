@@ -18,17 +18,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
     using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
+    using Microsoft.Extensions.Logging;
 
     using Mycelium.Fabric.Common.DependencyInjection;
+    using Mycelium.Fabric.ConcurrentServer.Library;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Core;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Data;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
+    using Mycelium.SDK.Library;
 
     using SysML2.NET.Serializer.Json;
+
+    using IModelLibraryLoader = SysML2.NET.Serializer.Xmi.IModelLibraryLoader;
+    using ModelLibraryLoader = SysML2.NET.Serializer.Xmi.ModelLibraryLoader;
 
     /// <summary>
     /// Registers the services of the concurrent server with the dependency injection container.
@@ -89,7 +96,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
             }
 
             /// <summary>
-            /// Registers per request every PIM service of Systems Modeling API and Services 1.0 §7.2, which the API modules resolve.
+            /// Registers per request every PIM service of Systems Modeling API and Services 1.0 §7.2, which the API modules resolve, with the
+            /// <see cref="IPermissionService"/> they consult, its <see cref="IActorScope"/>, every <see cref="IPermissionPolicy"/> as a singleton, and the
+            /// <see cref="IStandardLibraryCatalog"/> of the read-only library projects.
             /// </summary>
             /// <returns>The same service collection, so that registrations chain.</returns>
             /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
@@ -98,6 +107,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                 ArgumentNullException.ThrowIfNull(services);
 
                 services.AddImplementationsOf<IBaseService>();
+                services.AddScoped<IActorScope, ActorScope>();
+                services.AddScoped<IPermissionService, PermissionService>();
+                services.AddEnumerableImplementationsOf<IPermissionPolicy>(ServiceLifetime.Singleton);
+                services.AddSingleton<IStandardLibraryCatalog, StandardLibraryCatalog>();
 
                 return services;
             }
@@ -155,6 +168,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                     })
                     .Validate(_ => string.IsNullOrWhiteSpace(knownNetworkValue) || isKnownNetworkValid, "ReverseProxy:KnownNetwork must be a valid CIDR network.")
                     .ValidateOnStart();
+
+                return services;
+            }
+
+            /// <summary>
+            /// Registers the <see cref="IStandardLibraryReader"/> with the SysML2.NET <see cref="IModelLibraryLoader"/> it reads a release with; the
+            /// <see cref="IStandardLibraryCatalog"/> they rely on comes from <see cref="AddPimServices"/>.
+            /// </summary>
+            /// <returns>The same service collection, so that registrations chain.</returns>
+            /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
+            public IServiceCollection AddStandardLibraries()
+            {
+                ArgumentNullException.ThrowIfNull(services);
+
+                services.AddSingleton<IModelLibraryLoader>(serviceProvider => new ModelLibraryLoader(serviceProvider.GetRequiredService<ILoggerFactory>()));
+                services.AddSingleton<IStandardLibraryReader, StandardLibraryReader>();
 
                 return services;
             }

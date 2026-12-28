@@ -26,6 +26,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Persistence.Head;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
+    using Mycelium.SDK.Library;
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Root.Elements;
@@ -43,6 +45,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// The smallest interval the data store distinguishes between two commit timestamps.
         /// </summary>
         private static readonly TimeSpan TimestampResolution = TimeSpan.FromTicks(10);
+
+        /// <summary>
+        /// The operations that committing and tagging a standard library release performs on its project.
+        /// </summary>
+        private static readonly ProjectOperation[] ReleaseOperations = [ProjectOperation.Commit, ProjectOperation.ManageTags];
 
         /// <summary>
         /// The log template of a created commit.
@@ -78,13 +85,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="changeExpander">The <see cref="IChangeExpander"/> that adds the effects of a change to it before it is validated.</param>
         /// <param name="changeValidator">The <see cref="IChangeValidator"/> that validates a change before it is committed.</param>
         /// <param name="options">The <see cref="ProjectDataVersioningOptions"/>.</param>
+        /// <param name="permissionService">The <see cref="IPermissionService"/> that decides which operations the actor of the request may perform.</param>
         /// <param name="logger">The <see cref="ILogger{TCategoryName}"/> that records the warnings and failures of the operations.</param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ProjectDataVersioningService(IDatabaseHandler databaseHandler, IProjectScope projectScope, IProjectRepository projectRepository, IBranchRepository branchRepository,
             ITagRepository tagRepository, ICommitRepository commitRepository, IDataVersionRepository dataVersionRepository,
             ICommitGraphRepository commitGraphRepository, IDataRepository dataRepository, IHeadRepository headRepository, IReferenceCatalog referenceCatalog,
-            IChangeExpander changeExpander, IChangeValidator changeValidator, IOptions<ProjectDataVersioningOptions> options, ILogger<ProjectDataVersioningService> logger)
-            : base(databaseHandler, projectScope, projectRepository, logger)
+            IChangeExpander changeExpander, IChangeValidator changeValidator, IOptions<ProjectDataVersioningOptions> options, IPermissionService permissionService,
+            ILogger<ProjectDataVersioningService> logger)
+            : base(databaseHandler, projectScope, projectRepository, permissionService, logger)
         {
             this.Options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
             this.ChangeExpander = changeExpander ?? throw new ArgumentNullException(nameof(changeExpander));
@@ -177,7 +186,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return Error.Validation("branch.name.missing", "A branch is created with a name.");
             }
 
-            if (branch.Head == Guid.Empty)
+            if (branch.Head is not { } requestedHeadId || requestedHeadId == Guid.Empty)
             {
                 return Error.Validation("branch.head.missing", "A branch is created with a head commit.");
             }
@@ -185,9 +194,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var projectId = branch.OwningProject;
             int? builtCount = null;
 
-            var createdBranch = await this.WriteInProjectAsync<Branch>(projectId, async transaction =>
+            var createdBranch = await this.WriteInProjectAsync<Branch>(projectId, ProjectOperation.ManageBranches, async transaction =>
             {
-                var head = await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, branch.Head, cancellationToken);
+                var head = await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, requestedHeadId, cancellationToken);
 
                 if (head.IsError)
                 {
@@ -270,7 +279,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             Branch opened = null;
             var settled = false;
 
-            var created = await this.WriteInProjectAsync<Commit>(projectId, async transaction =>
+            var created = await this.WriteInProjectAsync<Commit>(projectId, ProjectOperation.Commit, async transaction =>
             {
                 var branch = await this.ReadBranchOrDefaultAsync(transaction, projectId, branchId, cancellationToken);
 
@@ -287,7 +296,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
 
                 opened = locked.Value;
-                var head = opened.Head;
+                var head = HeadOf(opened);
 
                 List<Guid> otherParents = [.. (commit.PreviousCommits ?? []).Where(parentId => parentId != Guid.Empty && parentId != head).Distinct()];
 
@@ -298,7 +307,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return fullChange.Errors;
                 }
 
-                var committed = await this.CommitChangeAsync(transaction, projectId, opened, fullChange.Value, otherParents, commit, cancellationToken);
+                var committed = await this.CommitChangeAsync(transaction, projectId, opened, fullChange.Value, otherParents, commit, Guid.CreateVersion7(), cancellationToken);
 
                 if (committed.IsError)
                 {
@@ -351,7 +360,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             var projectId = tag.OwningProject;
 
-            return await this.WriteInProjectAsync(projectId, async transaction =>
+            return await this.WriteInProjectAsync(projectId, ProjectOperation.ManageTags, async transaction =>
             {
                 var taggedCommit = await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, tag.TaggedCommit, cancellationToken);
 
@@ -395,7 +404,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </remarks>
         public Task<ErrorOr<Branch>> DeleteBranchAsync(Guid projectId, Guid branchId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync(projectId, async transaction =>
+            return this.WriteInProjectAsync(projectId, ProjectOperation.ManageBranches, async transaction =>
             {
                 var project = await this.ProjectRepository.ReadForUpdateAsync(transaction, projectId, cancellationToken);
 
@@ -430,7 +439,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
         public Task<ErrorOr<Tag>> DeleteTagAsync(Guid projectId, Guid tagId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync(projectId, async transaction =>
+            return this.WriteInProjectAsync(projectId, ProjectOperation.ManageTags, async transaction =>
             {
                 var tag = await this.ReadTagAsync(transaction, projectId, tagId, cancellationToken);
 
@@ -631,7 +640,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             {
                 var branch = await this.ReadBranchOrDefaultAsync(transaction, projectId, branchId, cancellationToken);
 
-                return branch.IsError ? branch.Errors : await this.ReadCommitAsync(transaction, projectId, branch.Value.Head, cancellationToken);
+                return branch.IsError ? branch.Errors : await this.ReadCommitAsync(transaction, projectId, HeadOf(branch.Value), cancellationToken);
             }, cancellationToken);
         }
 
@@ -719,7 +728,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var settled = false;
             var mergedCount = 0;
 
-            var merged = await this.WriteInProjectAsync<MergeResult>(projectId, async transaction =>
+            var merged = await this.WriteInProjectAsync<MergeResult>(projectId, ProjectOperation.Merge, async transaction =>
             {
                 var referenced = await this.ReadReferencedBranchAsync(transaction, projectId, baseBranchId, cancellationToken);
 
@@ -738,7 +747,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 opened = locked.Value;
                 var branch = opened;
 
-                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, branch.Head, commitsToMergeIds, cancellationToken);
+                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, HeadOf(branch), commitsToMergeIds, cancellationToken);
 
                 if (pending.IsError)
                 {
@@ -750,7 +759,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return new MergeResult { MergeCommit = branch.Head };
                 }
 
-                var plan = await this.PlanMergeAsync(transaction, branch.Head, pending.Value, cancellationToken);
+                var plan = await this.PlanMergeAsync(transaction, HeadOf(branch), pending.Value, cancellationToken);
 
                 if (plan.IsError)
                 {
@@ -779,7 +788,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 mergedCount = change.Count;
 
                 var mergeCommit = await this.CommitChangeAsync(transaction, projectId, branch, change, pending.Value, new Commit { Description = description },
-                    cancellationToken);
+                    Guid.CreateVersion7(), cancellationToken);
 
                 if (mergeCommit.IsError)
                 {
@@ -814,6 +823,106 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Commits a release of a standard library to the default branch of its project, as the commit its catalog entry names, and tags it with the release.
+        /// </summary>
+        /// <param name="library">The <see cref="StandardLibraryProject"/> of the library, whose project exists.</param>
+        /// <param name="release">The release, as the OMG <c>SysML-v2-Release</c> repository tags it.</param>
+        /// <param name="change">The <see cref="DataVersion"/>s of the release: its elements and the project usages of the libraries it uses.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>
+        /// The commit of the release, the tagged commit when the release is already committed, <see cref="ErrorType.Forbidden"/> when the actor in scope may not
+        /// commit and tag the project, <see cref="ErrorType.Conflict"/> when the project holds another release, or the errors that prevented committing it.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="library"/> or <paramref name="change"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="release"/> is <c>null</c>, empty or white space.</exception>
+        /// <remarks>
+        /// Not a PIM operation: it keeps the commit and tag identifiers of the catalog entry, which <see cref="CreateCommitAsync"/> and
+        /// <see cref="CreateTagAsync"/> generate.
+        /// </remarks>
+        public Task<ErrorOr<Commit>> ProvisionStandardLibraryReleaseAsync(StandardLibraryProject library, string release, IReadOnlyList<DataVersion> change,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(library);
+            ArgumentException.ThrowIfNullOrWhiteSpace(release);
+            ArgumentNullException.ThrowIfNull(change);
+
+            return this.WriteAsync(async transaction =>
+            {
+                foreach (var operation in ReleaseOperations)
+                {
+                    var authorized = await this.PermissionService.AuthorizeAsync(library.Id, operation, cancellationToken);
+
+                    if (authorized.IsError)
+                    {
+                        return authorized.Errors;
+                    }
+                }
+
+                var tag = await this.TagRepository.ReadByIdAsync(transaction, library.QueryTagId(release), cancellationToken);
+
+                if (!tag.IsError)
+                {
+                    return await this.ReadCommitAsync(transaction, library.Id, tag.Value.TaggedCommit, cancellationToken);
+                }
+
+                if (tag.FirstError.Type != ErrorType.NotFound)
+                {
+                    return tag.Errors;
+                }
+
+                var heldTags = await this.TagRepository.ReadByFilterAsync(transaction, SearchFilter.EqualTo(OwningProjectProperty, library.Id),
+                    new QueryParameters { PageSize = 1 }, cancellationToken);
+
+                if (heldTags.IsError)
+                {
+                    return heldTags.Errors;
+                }
+
+                if (heldTags.Value.Records is [var heldTag, ..])
+                {
+                    return Error.Conflict("standardLibrary.release.held",
+                        $"Project {library.Id} holds release '{heldTag.Name}' of the standard library '{library.Name}'; moving it to release '{release}' is not supported.");
+                }
+
+                var branch = await this.BranchRepository.ReadByIdAsync(transaction, library.DefaultBranchId, cancellationToken);
+
+                if (branch.IsError)
+                {
+                    return branch.Errors;
+                }
+
+                var opened = await this.BeginChangeAsync(transaction, branch.Value, cancellationToken);
+
+                if (opened.IsError)
+                {
+                    return opened.Errors;
+                }
+
+                var template = new Commit { Description = $"Release {release} of the standard library '{library.Name}'." };
+                var committed = await this.CommitChangeAsync(transaction, library.Id, opened.Value, change, [], template, library.QueryCommitId(release), cancellationToken);
+
+                if (committed.IsError)
+                {
+                    return committed.Errors;
+                }
+
+                var releaseTag = new Tag
+                {
+                    Id = library.QueryTagId(release),
+                    Name = release,
+                    Alias = [release],
+                    OwningProject = library.Id,
+                    TaggedCommit = committed.Value.Commit.Id,
+                    Created = DateTime.UtcNow
+                };
+
+                var createdTag = await this.TagRepository.CreateAsync(transaction, releaseTag, cancellationToken);
+
+                return createdTag.IsError ? createdTag.Errors : committed.Value.Commit;
+            }, cancellationToken);
+        }
+
+        /// <summary>
         /// Makes a branch of the project of the request its default branch.
         /// </summary>
         /// <param name="projectId">The identifier of the project.</param>
@@ -827,7 +936,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </remarks>
         public Task<ErrorOr<Project>> SetDefaultBranchAsync(Guid projectId, Guid branchId, CancellationToken cancellationToken)
         {
-            return this.WriteInProjectAsync(projectId, async transaction =>
+            return this.WriteInProjectAsync(projectId, ProjectOperation.Administer, async transaction =>
             {
                 var project = await this.ProjectRepository.ReadForUpdateAsync(transaction, projectId, cancellationToken);
 
@@ -911,6 +1020,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             return previousState.Find(identityId)?.Identity ?? new DataIdentity { Id = identityId };
         }
+
+        /// <summary>
+        /// Gives the head commit of a branch, which every branch here has: a project starts with an initial commit and a branch is created on a commit.
+        /// </summary>
+        /// <param name="branch">The <see cref="Branch"/>.</param>
+        /// <returns>The identifier of the head commit.</returns>
+        /// <exception cref="InvalidOperationException">The branch has no head commit.</exception>
+        private static Guid HeadOf(Branch branch) => branch.Head ?? throw new InvalidOperationException($"Branch {branch.Id} has no head commit.");
 
         /// <summary>
         /// Mints the identifier of a new <see cref="DataVersion"/>.
@@ -1477,7 +1594,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </remarks>
         private async Task<ErrorOr<int?>> CreateBranchHeadAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, CancellationToken cancellationToken)
         {
-            var sources = await this.CommitGraphRepository.ReadBranchesAtOrAfterAsync(transaction, branch.Head, branch.Id, cancellationToken);
+            var sources = await this.CommitGraphRepository.ReadBranchesAtOrAfterAsync(transaction, HeadOf(branch), branch.Id, cancellationToken);
 
             if (sources.IsError)
             {
@@ -1518,7 +1635,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return (int?)null;
             }
 
-            var built = await this.BuildHeadAsync(transaction, projectId, branch.Id, branch.Head, cancellationToken);
+            var built = await this.BuildHeadAsync(transaction, projectId, branch.Id, HeadOf(branch), cancellationToken);
 
             return built.IsError ? built.Errors : built.Value;
         }
@@ -1532,18 +1649,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="change">The change, including the versions that settle what the previous commits disagree on.</param>
         /// <param name="otherParentIds">The identifiers of the previous commits besides the head of the branch.</param>
         /// <param name="template">The commit whose name, aliases and description are kept.</param>
+        /// <param name="commitId">The identifier of the commit.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>
         /// The created commit with the counts of what it records, the head commit when the change leaves nothing to record, or the errors that prevented
         /// creating it.
         /// </returns>
         /// <remarks>
-        /// Annex A (PIM-PCB-010) has the service generate the identifier of the commit, so none supplied by the caller is kept.
+        /// Annex A (PIM-PCB-010) has the service generate the identifier of the commit, so a PIM operation passes a new one and never keeps the caller's.
         /// </remarks>
         private async Task<ErrorOr<CommittedChange>> CommitChangeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, IReadOnlyList<DataVersion> change,
-            IReadOnlyList<Guid> otherParentIds, Commit template, CancellationToken cancellationToken)
+            IReadOnlyList<Guid> otherParentIds, Commit template, Guid commitId, CancellationToken cancellationToken)
         {
-            IEnumerable<Guid> parentIds = [branch.Head, .. otherParentIds];
+            IEnumerable<Guid> parentIds = [HeadOf(branch), .. otherParentIds];
             List<Guid> previousIds = [.. parentIds.Where(commitId => commitId != Guid.Empty).Distinct()];
 
             var previousCommits = await this.ReadCommitsAsync(transaction, projectId, previousIds, cancellationToken);
@@ -1571,7 +1689,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             if (pending.Versions.Count == 0)
             {
-                var head = await this.ReadCommitAsync(transaction, projectId, branch.Head, cancellationToken);
+                var head = await this.ReadCommitAsync(transaction, projectId, HeadOf(branch), cancellationToken);
 
                 return head.IsError ? head.Errors : new CommittedChange(head.Value, pending.Count(), false);
             }
@@ -1586,7 +1704,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             var commit = new Commit
             {
-                Id = Guid.CreateVersion7(),
+                Id = commitId,
                 Name = template.Name,
                 Alias = AliasIncludingName(template.Alias, template.Name),
                 Description = template.Description,
@@ -1618,7 +1736,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return pointed.Errors;
             }
 
-            var moved = await this.CommitGraphRepository.MoveHeadAsync(transaction, branch.Id, branch.Head, commit.Id, cancellationToken);
+            var moved = await this.CommitGraphRepository.MoveHeadAsync(transaction, branch.Id, HeadOf(branch), commit.Id, cancellationToken);
 
             return moved.IsError ? moved.Errors : new CommittedChange(created.Value, pending.Count(), true);
         }
@@ -2304,7 +2422,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private async Task<ErrorOr<bool>> RewindStagedHeadAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, Guid sourceId, Guid sourceHeadId,
             CancellationToken cancellationToken)
         {
-            var changed = await this.CommitGraphRepository.ReadIdentitiesChangedSinceAsync(transaction, branch.Head, sourceHeadId, cancellationToken);
+            var changed = await this.CommitGraphRepository.ReadIdentitiesChangedSinceAsync(transaction, HeadOf(branch), sourceHeadId, cancellationToken);
 
             if (changed.IsError && changed.FirstError.Code == "commit.notAncestor")
             {
@@ -2323,7 +2441,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return changed.Errors;
             }
 
-            var atHead = await this.CommitGraphRepository.ReadVersionsByIdsInHistoryAsync(transaction, branch.Head, changed.Value, cancellationToken);
+            var atHead = await this.CommitGraphRepository.ReadVersionsByIdsInHistoryAsync(transaction, HeadOf(branch), changed.Value, cancellationToken);
 
             if (atHead.IsError)
             {
@@ -2582,7 +2700,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             {
                 this.ProjectId = projectId;
                 this.BranchId = branch.Id;
-                this.PreviousHeadId = branch.Head;
+                this.PreviousHeadId = HeadOf(branch);
                 this.PreviousState = previousState;
             }
 

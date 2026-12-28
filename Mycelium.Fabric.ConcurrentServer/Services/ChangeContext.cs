@@ -22,6 +22,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 
     using SysML2.NET.Common;
     using SysML2.NET.PIM.DTO;
+    using SysML2.NET.PSM;
 
     /// <summary>
     /// The <see cref="IChangeContext"/> of a change resolved against the state at the previous commits.
@@ -43,7 +44,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             this.PreviousState = previousState ?? throw new ArgumentNullException(nameof(previousState));
             this.DataRepository = dataRepository ?? throw new ArgumentNullException(nameof(dataRepository));
             this.ChangeByIdentity = change.ToDictionary(version => version.Identity.Id);
-            this.UsedProjectCommitIds = [.. this.ResultingUsages().Select(usage => usage.UsedProjectCommit).Distinct()];
+
+            List<Guid> usedProjectCommitIds = [.. this.ResultingUsages().Select(usage => usage.UsedProjectCommit).Distinct()];
+            this.UsageLevels = [usedProjectCommitIds];
+            this.VisitedCommitIds = [.. usedProjectCommitIds];
         }
 
         /// <summary>
@@ -72,9 +76,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         private IDataStoreTransaction Transaction { get; }
 
         /// <summary>
-        /// Gets the identifiers of the commits that the project usages of the committed state pin.
+        /// Gets the used commits read so far, level by level: first those the project usages of the committed state pin, then those the usages at the
+        /// previous level pin, each commit at its first level only.
         /// </summary>
-        private List<Guid> UsedProjectCommitIds { get; }
+        /// <remarks>
+        /// The usage graph of a change cannot change while it is validated, so each level is read once and kept for every later lookup.
+        /// </remarks>
+        private List<List<Guid>> UsageLevels { get; }
+
+        /// <summary>
+        /// Gets the identifiers of the used commits of every level read so far.
+        /// </summary>
+        private HashSet<Guid> VisitedCommitIds { get; }
 
         /// <summary>
         /// Gives the version the change writes for data.
@@ -93,7 +106,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// <remarks>
         /// The change prevails over the previous state, as Systems Modeling API and Services 1.0 §7.1.2 computes <c>versionedData</c>. An identity
         /// the project does not hold is looked up at the <c>usedProjectCommit</c> of each of its project usages (§7.1.2), one read per used
-        /// project; the usages of a used project are not followed, which the specification leaves open.
+        /// commit, then at the commits that the usages of those commits pin, level by level, each commit read once.
         /// </remarks>
         public async Task<ErrorOr<IReadOnlyDictionary<Guid, IData>>> GetDataAsync(IReadOnlyCollection<Guid> identityIds, CancellationToken cancellationToken)
         {
@@ -113,22 +126,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
                 .ToDictionary(local => local.identityId, local => local.data);
 
             List<Guid> unresolved = [.. requested.Where(identityId => !this.IsHeldByProject(identityId))];
+            var depth = 0;
 
-            foreach (var usedCommitId in this.UsedProjectCommitIds.TakeWhile(_ => unresolved.Count != 0))
+            while (unresolved.Count != 0)
             {
-                var used = await this.DataRepository.ReadByIdsAsync<IData>(this.Transaction, usedCommitId, unresolved, cancellationToken);
+                var level = await this.ReadUsageLevelAsync(depth, cancellationToken);
 
-                if (used.IsError)
+                if (level.IsError)
                 {
-                    return used.Errors;
+                    return level.Errors;
                 }
 
-                foreach (var data in used.Value)
+                if (level.Value.Count == 0)
                 {
-                    found[data.Id] = data;
+                    break;
                 }
 
-                unresolved.RemoveAll(found.ContainsKey);
+                var resolved = await this.ReadUsedDataAsync(level.Value, unresolved, found, cancellationToken);
+
+                if (resolved.IsError)
+                {
+                    return resolved.Errors;
+                }
+
+                depth++;
             }
 
             return await ErrorOrFactory.FromAsync<IReadOnlyDictionary<Guid, IData>>(found);
@@ -151,6 +172,88 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
             var version = this.ChangeByIdentity.TryGetValue(identityId, out var changed) ? changed : this.PreviousState.Find(identityId);
 
             return version?.Payload;
+        }
+
+        /// <summary>
+        /// Gives the used commits of a level, reading the usages at the previous level the first time the level is asked for.
+        /// </summary>
+        /// <param name="depth">The level, 0 being the commits the project usages of the committed state pin.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the used commits of the level, none past the last level, or the errors that prevented reading them.</returns>
+        private async Task<ErrorOr<List<Guid>>> ReadUsageLevelAsync(int depth, CancellationToken cancellationToken)
+        {
+            if (depth < this.UsageLevels.Count)
+            {
+                return this.UsageLevels[depth];
+            }
+
+            var pinned = await this.ReadUsedCommitIdsAsync(this.UsageLevels[depth - 1], cancellationToken);
+
+            if (pinned.IsError)
+            {
+                return pinned.Errors;
+            }
+
+            List<Guid> level = [.. pinned.Value.Where(this.VisitedCommitIds.Add)];
+            this.UsageLevels.Add(level);
+
+            return level;
+        }
+
+        /// <summary>
+        /// Reads the commits that the project usages at used commits pin.
+        /// </summary>
+        /// <param name="usedCommitIds">The identifiers of the used commits.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifiers of the pinned commits, in the order of <paramref name="usedCommitIds"/>, or the errors that prevented reading them.</returns>
+        private async Task<ErrorOr<List<Guid>>> ReadUsedCommitIdsAsync(List<Guid> usedCommitIds, CancellationToken cancellationToken)
+        {
+            List<Guid> pinnedCommitIds = [];
+
+            foreach (var usedCommitId in usedCommitIds)
+            {
+                var usages = await this.DataRepository.ReadAsync<ProjectUsage>(this.Transaction, usedCommitId, new QueryParameters(), cancellationToken);
+
+                if (usages.IsError)
+                {
+                    return usages.Errors;
+                }
+
+                pinnedCommitIds.AddRange(usages.Value.Records.Select(usage => usage.UsedProjectCommit));
+            }
+
+            return pinnedCommitIds;
+        }
+
+        /// <summary>
+        /// Reads the unresolved identities at used commits, one commit after the other until none is left unresolved.
+        /// </summary>
+        /// <param name="usedCommitIds">The identifiers of the used commits, in the order they are read.</param>
+        /// <param name="unresolved">The identifiers of the unresolved identities, from which the found ones are removed.</param>
+        /// <param name="found">The data found so far, by identity, to which the data read is added.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns><see cref="Result.Success"/>, or the errors that prevented reading the data.</returns>
+        private async Task<ErrorOr<Success>> ReadUsedDataAsync(List<Guid> usedCommitIds, List<Guid> unresolved, Dictionary<Guid, IData> found,
+            CancellationToken cancellationToken)
+        {
+            foreach (var usedCommitId in usedCommitIds.TakeWhile(_ => unresolved.Count != 0))
+            {
+                var used = await this.DataRepository.ReadByIdsAsync<IData>(this.Transaction, usedCommitId, unresolved, cancellationToken);
+
+                if (used.IsError)
+                {
+                    return used.Errors;
+                }
+
+                foreach (var data in used.Value)
+                {
+                    found[data.Id] = data;
+                }
+
+                unresolved.RemoveAll(found.ContainsKey);
+            }
+
+            return Result.Success;
         }
 
         /// <summary>

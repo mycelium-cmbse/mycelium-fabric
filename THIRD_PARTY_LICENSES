@@ -17,3 +17,14 @@ Inter typeface
                Also available at: https://openfontlicense.org
 
 ------------------------------------------------------------------------
+
+SysML v2 and KerML standard model libraries, release 2026-10
+    Location:  Fetched at build time at the commits pinned in Mycelium.Fabric.ConcurrentServer.csproj;
+               bundled in the ConcurrentServer output and image under Resources/StandardLibrary/<release>/
+    Copyright: The copyright holders listed in Mycelium.Fabric.ConcurrentServer/Library/SOURCE.md
+    Source:    https://github.com/Systems-Modeling/SysML-v2-Release
+    License:   Eclipse Public License, Version 2.0
+               Full text: Resources/StandardLibrary/<release>/LICENSE.txt in the output and image
+               Also available at: https://www.eclipse.org/legal/epl-2.0/
+
+------------------------------------------------------------------------

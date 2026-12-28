@@ -81,6 +81,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         private const string LockSql = "SELECT TRUE FROM sysml2.project WHERE id = @record_id FOR UPDATE";
 
         /// <summary>
+        /// The query that locks a project identifier until the transaction ends, before any project may have it.
+        /// </summary>
+        private const string LockIdentifierSql = "SELECT pg_advisory_xact_lock(hashtextextended('mycelium_fabric.project:' || @record_id::text, 0))";
+
+        /// <summary>
         /// The query that tells whether another project uses one of the commits of a project.
         /// </summary>
         /// <remarks>
@@ -196,6 +201,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
             var deleted = await sqlTransaction.ExecuteNonQueryAsync(DeleteSql, [CreateParameter(RecordIdParameter, NpgsqlDbType.Uuid, recordId)], cancellationToken);
 
             return deleted.IsError ? deleted.Errors : Result.Deleted;
+        }
+
+        /// <summary>
+        /// Locks a project identifier until the transaction ends, whether or not a project has it yet, so that two transactions creating the same project
+        /// apply one after the other.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>Success once the lock is held, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
+        public async Task<ErrorOr<Success>> LockIdentifierAsync(IDataStoreTransaction transaction, Guid projectId, CancellationToken cancellationToken)
+        {
+            var locked = await transaction.AsSqlTransaction()
+                .ExecuteNonQueryAsync(LockIdentifierSql, [CreateParameter(RecordIdParameter, NpgsqlDbType.Uuid, projectId)], cancellationToken);
+
+            return locked.IsError ? locked.Errors : Result.Success;
         }
 
         /// <summary>

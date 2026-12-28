@@ -27,11 +27,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM.DTO;
+    using SysML2.NET.PSM;
 
     [TestFixture]
     public class ChangeContextTestFixture
     {
         private static readonly Guid UsedCommitId = Guid.Parse("44444444-4444-4444-4444-111111111111");
+
+        private static readonly Guid TransitiveCommitId = Guid.Parse("44444444-4444-4444-4444-222222222222");
 
         private static readonly Guid UnchangedId = Guid.Parse("55555555-5555-5555-5555-000000000001");
 
@@ -47,7 +50,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
         private static readonly Guid MissingId = Guid.Parse("66666666-6666-6666-6666-000000000002");
 
-        private static readonly Guid[] UnresolvedIds = [LibraryId, MissingId];
+        private static readonly Guid TransitiveId = Guid.Parse("66666666-6666-6666-6666-000000000003");
+
+        private static readonly Guid[] UnresolvedIds = [LibraryId, TransitiveId, MissingId];
+
+        private static readonly Guid[] UnresolvedAtTransitiveIds = [TransitiveId, MissingId];
+
+        private static readonly Guid[] LibraryIds = [LibraryId];
+
+        private static readonly Guid[] MissingIds = [MissingId];
 
         private IDataStoreTransaction transaction;
 
@@ -57,17 +68,34 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
 
         private PartUsage library;
 
+        private PartUsage transitive;
+
         [SetUp]
         public void SetUp()
         {
             this.transaction = new Mock<IDataStoreTransaction>().Object;
             this.library = new PartUsage { Id = LibraryId };
+            this.transitive = new PartUsage { Id = TransitiveId };
 
             this.dataRepository = new Mock<IDataRepository>(MockBehavior.Strict);
 
             this.dataRepository.Setup(repository => repository.ReadByIdsAsync<IData>(this.transaction, UsedCommitId,
-                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(UnresolvedIds)), It.IsAny<CancellationToken>()))
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(UnresolvedIds) || identityIds.SequenceEqual(LibraryIds)
+                                                                    || identityIds.SequenceEqual(MissingIds)),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IData>>([this.library]));
+
+            this.dataRepository.Setup(repository => repository.ReadByIdsAsync<IData>(this.transaction, TransitiveCommitId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(UnresolvedAtTransitiveIds) || identityIds.SequenceEqual(MissingIds)),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IData>>([this.transitive]));
+
+            this.dataRepository.Setup(repository => repository.ReadAsync<ProjectUsage>(this.transaction, UsedCommitId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<ProjectUsage> { Records = [new ProjectUsage { Id = Guid.NewGuid(), UsedProjectCommit = TransitiveCommitId }] });
+
+            this.dataRepository.Setup(repository => repository.ReadAsync<ProjectUsage>(this.transaction, TransitiveCommitId, It.IsAny<QueryParameters>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<ProjectUsage> { Records = [new ProjectUsage { Id = Guid.NewGuid(), UsedProjectCommit = UsedCommitId }] });
 
             this.previousState = PreviousStateMocks.Of(new Dictionary<Guid, DataVersion>
             {
@@ -128,24 +156,56 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
             this.previousState.Verify(state => state.ReadAsync(It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { UnchangedId })),
                 It.IsAny<CancellationToken>()), Times.Once);
 
-            var throughUsage = await context.GetDataAsync([UnchangedId, DeletedId, LibraryId, MissingId, LibraryId], CancellationToken.None);
+            var throughUsage = await context.GetDataAsync([UnchangedId, DeletedId, LibraryId, TransitiveId, MissingId, LibraryId], CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(throughUsage.Value.Keys, Is.EquivalentTo([UnchangedId, LibraryId]));
+                Assert.That(throughUsage.Value.Keys, Is.EquivalentTo([UnchangedId, LibraryId, TransitiveId]));
                 Assert.That(throughUsage.Value[LibraryId], Is.SameAs(this.library));
+                Assert.That(throughUsage.Value[TransitiveId], Is.SameAs(this.transitive));
             }
 
-            this.dataRepository.Verify(repository => repository.ReadByIdsAsync<IData>(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
-                It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), Times.Once);
+            // The used commits are read level by level, each once, whatever the cycle between their usages.
+            this.dataRepository.Verify(repository => repository.ReadByIdsAsync<IData>(this.transaction, UsedCommitId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            this.dataRepository.Verify(repository => repository.ReadByIdsAsync<IData>(this.transaction, TransitiveCommitId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            this.dataRepository.Verify(repository => repository.ReadAsync<ProjectUsage>(this.transaction, It.IsAny<Guid>(), It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
 
             this.previousState.Verify(state => state.ReadAsync(
-                It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { UnchangedId, LibraryId, MissingId })), It.IsAny<CancellationToken>()),
-                Times.Once);
+                It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { UnchangedId, LibraryId, TransitiveId, MissingId })),
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            var atFirstLevel = await context.GetDataAsync([LibraryId], CancellationToken.None);
+            var pastFirstLevelAgain = await context.GetDataAsync([MissingId], CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(atFirstLevel.Value.Keys, Is.EquivalentTo([LibraryId]));
+                Assert.That(pastFirstLevelAgain.Value, Does.Not.ContainKey(MissingId));
+            }
+
+            // The usage levels read by the first lookup serve every later one.
+            this.dataRepository.Verify(repository => repository.ReadAsync<ProjectUsage>(this.transaction, It.IsAny<Guid>(), It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
 
             var usageDeleted = new ChangeContext(this.transaction, [Version(UsageId, null)], this.previousState.Object, this.dataRepository.Object);
 
             Assert.That((await usageDeleted.GetDataAsync([LibraryId], CancellationToken.None)).Value, Has.Count.EqualTo(0));
+
+            this.dataRepository.Setup(repository => repository.ReadByIdsAsync<IData>(this.transaction, UsedCommitId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IData>>(Array.Empty<IData>()));
+
+            this.dataRepository.Setup(repository => repository.ReadAsync<ProjectUsage>(this.transaction, UsedCommitId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("usages.failed"));
+
+            var unreadUsages = new ChangeContext(this.transaction, change, this.previousState.Object, this.dataRepository.Object);
+
+            Assert.That((await unreadUsages.GetDataAsync([MissingId], CancellationToken.None)).FirstError.Code, Is.EqualTo("usages.failed"));
 
             this.dataRepository.Setup(repository => repository.ReadByIdsAsync<IData>(It.IsAny<IDataStoreTransaction>(), UsedCommitId,
                     It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
