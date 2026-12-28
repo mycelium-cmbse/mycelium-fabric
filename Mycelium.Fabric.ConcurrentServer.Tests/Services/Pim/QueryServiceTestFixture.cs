@@ -79,7 +79,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.queryRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Query>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Query created, CancellationToken _) => created);
 
-            this.versioningService.Setup(service => service.GetHeadCommitAsync(ProjectId, null, It.IsAny<CancellationToken>())).ReturnsAsync(new Commit { Id = HeadCommitId });
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { OwningProject = ProjectId, Head = HeadCommitId });
             this.serviceMocks.AddCommit(ForeignCommitId, Guid.NewGuid());
 
             this.dataRepository.Setup(repository => repository.ReadAsync<IData>(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
@@ -144,6 +145,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 this.dataRepository.Verify(repository => repository.ReadAsync<IData>(It.IsAny<IDataStoreTransaction>(), ForeignCommitId, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()),
                     Times.Never);
             }
+
+            this.dataRepository.Invocations.Clear();
+
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { OwningProject = ProjectId });
+
+            var withoutCommit = await this.service.ExecuteQueryAsync(new Query { Project = ProjectId }, null, new QueryParameters(), CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(withoutCommit.Value.Records, Is.Empty);
+                Assert.That(this.dataRepository.Invocations, Is.Empty);
+            }
         }
 
         [Test]
@@ -157,7 +171,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(foreignQuery.FirstError.Code, Is.EqualTo("query.notFound"));
-                this.versioningService.Verify(service => service.GetHeadCommitAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+                this.versioningService.Verify(service => service.GetBranchOrDefaultAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
             }
 
             this.queryRepository.Setup(repository => repository.ReadByIdAsync(It.IsAny<IDataStoreTransaction>(), QueryId, It.IsAny<CancellationToken>()))

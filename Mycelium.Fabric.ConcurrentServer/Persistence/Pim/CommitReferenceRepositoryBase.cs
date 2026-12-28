@@ -213,7 +213,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
                 Name = name,
                 Alias = name is null ? [] : [name],
                 Description = reader.GetNullableString("description"),
-                ReferencedCommit = reader.GetGuid("referenced_commit"),
+                ReferencedCommit = reader.GetNullableGuid("referenced_commit"),
                 Created = reader.GetDateTime("created"),
                 Deleted = reader.GetNullableDateTime("deleted")
             };

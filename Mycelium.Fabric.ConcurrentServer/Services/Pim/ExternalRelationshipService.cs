@@ -10,7 +10,6 @@
 namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 {
     using System;
-    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -81,23 +80,28 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return await this.WriteInProjectAsync<Success>(projectId, ProjectOperation.ManageExternalRelationships, async transaction =>
             {
-                var head = await this.VersioningService.GetHeadCommitAsync(projectId, branchId, cancellationToken);
+                var branch = await this.VersioningService.GetBranchOrDefaultAsync(projectId, branchId, cancellationToken);
 
-                if (head.IsError)
+                if (branch.IsError)
                 {
-                    return head.Errors;
+                    return branch.Errors;
                 }
 
-                var elementEnd = await this.DataRepository.ReadByIdAsync<IElement>(transaction, head.Value.Id, externalRelationship.ElementEnd, cancellationToken);
+                if (branch.Value.Head is not { } headId)
+                {
+                    return ElementEndNotAtHead(externalRelationship.ElementEnd);
+                }
+
+                var elementEnd = await this.DataRepository.ReadByIdAsync<IElement>(transaction, headId, externalRelationship.ElementEnd, cancellationToken);
 
                 if (elementEnd.IsError)
                 {
-                    return ReferenceError(elementEnd.Errors, "externalRelationship.elementEnd", externalRelationship.ElementEnd);
+                    return elementEnd.FirstError.Type == ErrorType.NotFound ? ElementEndNotAtHead(externalRelationship.ElementEnd) : elementEnd.Errors;
                 }
 
                 if (externalRelationship.Id != Guid.Empty)
                 {
-                    var existing = await this.DataRepository.ReadByIdAsync<IData>(transaction, head.Value.Id, externalRelationship.Id, cancellationToken);
+                    var existing = await this.DataRepository.ReadByIdAsync<IData>(transaction, headId, externalRelationship.Id, cancellationToken);
 
                     if (!existing.IsError)
                     {
@@ -210,17 +214,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
-        /// Turns the failed read of an end into an invalid input when the end does not exist.
+        /// Reports an element end that does not exist at the head of the branch as an invalid input.
         /// </summary>
-        /// <param name="errors">The errors of the read.</param>
-        /// <param name="code">The code of the end.</param>
-        /// <param name="endId">The identifier of the end.</param>
-        /// <returns>The errors to report.</returns>
-        private static ErrorOr<Success> ReferenceError(List<Error> errors, string code, Guid endId)
+        /// <param name="endId">The identifier of the element end.</param>
+        /// <returns>The <see cref="ErrorType.Validation"/> error.</returns>
+        private static Error ElementEndNotAtHead(Guid endId)
         {
-            return errors[0].Type == ErrorType.NotFound
-                ? Error.Validation($"{code}.invalid", $"The end {endId} does not exist at the head of the branch.")
-                : errors;
+            return Error.Validation("externalRelationship.elementEnd.invalid", $"The end {endId} does not exist at the head of the branch.");
         }
     }
 }

@@ -22,10 +22,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
     /// <summary>
     /// Extends the ProjectDataVersioningService of Systems Modeling API and Services 1.0 §7.2.3 with the reads the REST/HTTP PSM needs to embed the records a PIM
-    /// record references, and with the commit of a standard library release.
+    /// record references, with the read of the branch the other services write on, and with the commit of a standard library release.
     /// </summary>
     public partial interface IProjectDataVersioningService
     {
+        /// <summary>
+        /// Gets a branch of a project that an operation takes as an input reference, or its default branch.
+        /// </summary>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branchId">The identifier of the branch, or <c>null</c> for the default branch of the project.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The branch, whose head is <c>null</c> while the project has no commit, or the errors that prevented reading it.</returns>
+        Task<ErrorOr<Branch>> GetBranchOrDefaultAsync(Guid projectId, Guid? branchId, CancellationToken cancellationToken);
+
         /// <summary>
         /// Gets the <see cref="DataVersion"/> records of a project with the given identifiers.
         /// </summary>

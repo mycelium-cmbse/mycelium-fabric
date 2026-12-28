@@ -245,6 +245,40 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task CreateCommitAsync_FirstOfAProject_HasNoPreviousCommitAndBecomesTheHead()
+        {
+            await using var projectScope = this.services.CreateAsyncScope();
+
+            var project = await projectScope.ServiceProvider.GetRequiredService<IProjectService>()
+                .CreateProjectAsync(new Project { Name = $"without commit {Guid.NewGuid()}" }, CancellationToken.None);
+
+            using var entered = projectScope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(project.Value.Id);
+            var versioningService = projectScope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>();
+
+            var created = await versioningService.GetDefaultBranchAsync(project.Value.Id, CancellationToken.None);
+            var commits = await versioningService.GetCommitsAsync(project.Value.Id, new QueryParameters(), CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(created.Value.Head, Is.Null);
+                Assert.That(commits.Value.Records, Is.Empty);
+            }
+
+            var first = await versioningService.CreateCommitAsync([Version(Named<Namespace>("first"))], null, new Commit { OwningProject = project.Value.Id },
+                CancellationToken.None);
+
+            Assert.That(first.IsError, Is.False, () => first.FirstError.Description);
+
+            var moved = await versioningService.GetDefaultBranchAsync(project.Value.Id, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(first.Value.PreviousCommits, Is.Empty);
+                Assert.That(moved.Value.Head, Is.EqualTo(first.Value.Id));
+            }
+        }
+
+        [Test]
         public async Task CreateCommitAsync_DeletingAPartDefinition_CascadesPerApi723()
         {
             var commit = await this.CommitAsync(null, Deletion(this.definition.Id));

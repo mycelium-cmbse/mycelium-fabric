@@ -116,10 +116,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifier of the head commit the change builds on, or <see cref="ErrorType.NotFound"/> when the branch does not exist.</returns>
-        public async Task<ErrorOr<Guid>> BeginChangeAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken)
+        /// <returns>
+        /// The identifier of the head commit the change builds on, <c>null</c> when the branch has no commit yet, or <see cref="ErrorType.NotFound"/> when the
+        /// branch does not exist.
+        /// </returns>
+        public async Task<ErrorOr<Guid?>> BeginChangeAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken)
         {
-            var head = await transaction.AsSqlTransaction().ExecuteReaderAsync(BeginChangeSql, [BranchParameter(branchId)], reader => reader.GetGuid(0), cancellationToken);
+            var head = await transaction.AsSqlTransaction().ExecuteReaderAsync(BeginChangeSql, [BranchParameter(branchId)],
+                reader => reader.IsDBNull(0) ? (Guid?)null : reader.GetGuid(0), cancellationToken);
 
             return head.IsError ? head.Errors : head.Value[0];
         }
