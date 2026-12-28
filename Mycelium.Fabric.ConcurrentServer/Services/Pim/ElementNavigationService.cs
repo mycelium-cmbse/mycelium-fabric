@@ -10,6 +10,8 @@
 namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 {
     using System;
+    using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -23,8 +25,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
     using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
 
     using SysML2.NET.Core.DTO.Root.Elements;
+    using SysML2.NET.Dal;
     using SysML2.NET.PIM;
     using SysML2.NET.PSM;
+
+    using PocoRelationship = SysML2.NET.Core.POCO.Root.Elements.IRelationship;
 
     /// <summary>
     /// The ElementNavigationService of Systems Modeling API and Services 1.0 §7.2.2, confined to the project of the request.
@@ -91,6 +96,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The page of relationships, or the errors that prevented reading it.</returns>
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
+        /// <remarks>
+        /// The ends are read from the POCOs assembled from every element of the commit, since an end redefined by a derived property is not stored.
+        /// </remarks>
         public Task<ErrorOr<PagedResult<IRelationship>>> GetRelationshipsByRelatedElementAsync(Guid projectId, Guid commitId, Guid elementId, Direction direction,
             QueryParameters queryParameters, CancellationToken cancellationToken)
         {
@@ -98,9 +106,27 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             {
                 var element = await this.DataRepository.ReadByIdAsync<IElement>(transaction, commitId, elementId, cancellationToken);
 
-                return element.IsError
-                    ? element.Errors
-                    : await this.DataRepository.ReadRelationshipsAsync(transaction, commitId, elementId, direction, queryParameters, cancellationToken);
+                if (element.IsError)
+                {
+                    return element.Errors;
+                }
+
+                var elements = await this.DataRepository.ReadAsync<IElement>(transaction, commitId, new QueryParameters(), cancellationToken);
+
+                if (elements.IsError)
+                {
+                    return elements.Errors;
+                }
+
+                var relationshipIds = SelectRelationshipIds(elements.Value.Records, elementId, direction);
+
+                if (this.Logger.IsEnabled(LogLevel.Debug))
+                {
+                    this.Logger.LogDebug("{RelationshipCount} of the {ElementCount} elements at commit {CommitId} are relationships related to element {ElementId} as {Direction}",
+                        relationshipIds.Count, elements.Value.Records.Count, commitId, elementId, direction);
+                }
+
+                return await this.DataRepository.ReadPageByIdsAsync<IRelationship>(transaction, commitId, relationshipIds, queryParameters, cancellationToken);
             }, cancellationToken);
         }
 
@@ -117,6 +143,45 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         {
             return this.ReadAtCommitAsync(projectId, commitId,
                 transaction => this.DataRepository.ReadRootElementsAsync(transaction, commitId, queryParameters, cancellationToken), cancellationToken);
+        }
+
+        /// <summary>
+        /// Selects the relationships that relate to an element by their computed ends, §7.2.2 <c>getRelationshipsByRelatedElement</c>.
+        /// </summary>
+        /// <param name="elements">Every element of the commit.</param>
+        /// <param name="elementId">The identifier of the related element.</param>
+        /// <param name="direction">The end the element is related by: <see cref="Direction.@out"/> a source, <see cref="Direction.@in"/> a target.</param>
+        /// <returns>The identifiers of the relationships.</returns>
+        private static List<Guid> SelectRelationshipIds(IEnumerable<IElement> elements, Guid elementId, Direction direction)
+        {
+            var assembler = new Assembler();
+            assembler.Synchronize(elements);
+
+            return
+            [
+                .. assembler.Cache.Values
+                    .Select(element => element.Value)
+                    .OfType<PocoRelationship>()
+                    .Where(relationship => IsRelatedBy(relationship, elementId, direction))
+                    .Select(relationship => relationship.Id)
+            ];
+        }
+
+        /// <summary>
+        /// Tells whether a relationship relates to an element by the given end.
+        /// </summary>
+        /// <param name="relationship">The assembled relationship.</param>
+        /// <param name="elementId">The identifier of the related element.</param>
+        /// <param name="direction">The end the element is related by.</param>
+        /// <returns><c>true</c> when the element is among the ends of <paramref name="relationship"/> that <paramref name="direction"/> selects.</returns>
+        private static bool IsRelatedBy(PocoRelationship relationship, Guid elementId, Direction direction)
+        {
+            return direction switch
+            {
+                Direction.@out => relationship.Source.Exists(source => source?.Id == elementId),
+                Direction.@in => relationship.Target.Exists(target => target?.Id == elementId),
+                _ => relationship.Source.Exists(source => source?.Id == elementId) || relationship.Target.Exists(target => target?.Id == elementId)
+            };
         }
     }
 }
