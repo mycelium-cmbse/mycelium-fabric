@@ -252,6 +252,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
                 return request.Headers[PreferHeader].SelectMany(Split).Select(Preference)
                     .Any(preference => preference.Equals(ReturnMinimalPreference, StringComparison.OrdinalIgnoreCase));
             }
+
+            /// <summary>
+            /// Tells whether the <c>Prefer</c> header carries the <see cref="PreferenceHeaders.IncludeDerived"/> preference, whatever follows its token (RFC 7240 §2).
+            /// </summary>
+            /// <returns><c>true</c> when the client asks for the derived properties of the returned elements.</returns>
+            public bool PrefersDerivedProperties()
+            {
+                ArgumentNullException.ThrowIfNull(request);
+
+                return request.Headers[PreferHeader].SelectMany(Split).Select(Preference)
+                    .Any(preference => preference.Split('=', 2)[0].Equals(PreferenceHeaders.IncludeDerived, StringComparison.OrdinalIgnoreCase));
+            }
         }
 
         /// <summary>

@@ -22,9 +22,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Options;
+    using Microsoft.Extensions.Primitives;
 
     using Mycelium.Fabric.ConcurrentServer.Http;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
 
+    using SysML2.NET.Common;
     using SysML2.NET.PSM;
     using SysML2.NET.PSM.DTO;
 
@@ -72,11 +75,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// The log message template of the invocation of an operation on an element.
         /// </summary>
         protected const string ElementInvokedLogTemplate = "{OperationId} invoked for project {ProjectId}, commit {CommitId} and element {ElementId}";
-
-        /// <summary>
-        /// The RFC 7240 §3 header acknowledging the preferences honoured.
-        /// </summary>
-        private const string PreferenceAppliedHeader = "Preference-Applied";
 
         /// <summary>
         /// Writes the <c>500</c> response of a route this server does not implement yet.
@@ -204,7 +202,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             }
 
             context.Response.StatusCode = StatusCodes.Status204NoContent;
-            context.Response.Headers[PreferenceAppliedHeader] = HttpRequestExtensions.ReturnMinimalPreference;
+            context.Response.Headers[PreferenceHeaders.PreferenceApplied] = HttpRequestExtensions.ReturnMinimalPreference;
 
             return Task.CompletedTask;
         }
@@ -279,6 +277,98 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             List<TModel> page = [.. (outcome.Value.Records ?? []).Select(map)];
 
             await Negotiated(context, page, StatusCodes.Status200OK);
+        }
+
+        /// <summary>
+        /// Honours the <see cref="PreferenceHeaders.IncludeDerived"/> preference on the outcome of an operation that returns elements read at a commit.
+        /// </summary>
+        /// <typeparam name="TResult">The result of the operation.</typeparam>
+        /// <param name="context">The <see cref="HttpContext" /> of the request.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that gives the graph the derived properties are computed from.</param>
+        /// <param name="projectId">The project identifier.</param>
+        /// <param name="commitId">The identifier of the commit the elements are read at.</param>
+        /// <param name="outcome">The outcome the service reported.</param>
+        /// <param name="include">The replacement of the elements of the result by those carrying their derived properties.</param>
+        /// <returns>The outcome, with derived properties when the client prefers them, or the errors that prevented computing them.</returns>
+        /// <remarks>
+        /// The response varies with the <c>Prefer</c> header and, when it honours the preference, acknowledges it in <c>Preference-Applied</c> (RFC 7240 §2, §3).
+        /// </remarks>
+        protected static async Task<ErrorOr<TResult>> WithDerivedPropertiesAsync<TResult>(HttpContext context, IElementGraphService elementGraphService, Guid projectId,
+            Guid commitId, ErrorOr<TResult> outcome, Func<ElementGraph, TResult, TResult> include)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(elementGraphService);
+            ArgumentNullException.ThrowIfNull(include);
+
+            var vary = context.Response.Headers.Vary;
+
+            if (!vary.Contains(PreferenceHeaders.Prefer, StringComparer.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.Vary = StringValues.Concat(vary, PreferenceHeaders.Prefer);
+            }
+
+            if (outcome.IsError || !context.Request.PrefersDerivedProperties())
+            {
+                return outcome;
+            }
+
+            var graph = await elementGraphService.GetElementGraphAsync(projectId, commitId, context.RequestAborted);
+
+            if (graph.IsError)
+            {
+                return graph.Errors;
+            }
+
+            context.Response.Headers[PreferenceHeaders.PreferenceApplied] = PreferenceHeaders.IncludeDerived;
+
+            return include(graph.Value, outcome.Value);
+        }
+
+        /// <summary>
+        /// Replaces the elements of a page by those carrying their derived properties.
+        /// </summary>
+        /// <typeparam name="TData">The data the page carries.</typeparam>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the page is read at.</param>
+        /// <param name="page">The page.</param>
+        /// <returns>The page, with the same cursors.</returns>
+        protected static PagedResult<TData> WithDerivedProperties<TData>(ElementGraph graph, PagedResult<TData> page) where TData : class, IData
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            ArgumentNullException.ThrowIfNull(page);
+
+            return new PagedResult<TData> { Records = [.. page.Records.Select(graph.WithDerivedProperties)], Next = page.Next, Previous = page.Previous };
+        }
+
+        /// <summary>
+        /// Replaces the element payloads of a page of versions by those carrying their derived properties.
+        /// </summary>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the versions are read at.</param>
+        /// <param name="page">The page of versions.</param>
+        /// <returns>The page, with the same cursors.</returns>
+        protected static PagedResult<SysML2.NET.PIM.DTO.DataVersion> WithDerivedProperties(ElementGraph graph, PagedResult<SysML2.NET.PIM.DTO.DataVersion> page)
+        {
+            ArgumentNullException.ThrowIfNull(page);
+
+            return new PagedResult<SysML2.NET.PIM.DTO.DataVersion>
+            {
+                Records = [.. page.Records.Select(version => WithDerivedProperties(graph, version))], Next = page.Next, Previous = page.Previous
+            };
+        }
+
+        /// <summary>
+        /// Replaces the element payload of a version by the one carrying its derived properties.
+        /// </summary>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the version is read at.</param>
+        /// <param name="version">The version, whose payload is replaced.</param>
+        /// <returns>The <paramref name="version"/>.</returns>
+        protected static SysML2.NET.PIM.DTO.DataVersion WithDerivedProperties(ElementGraph graph, SysML2.NET.PIM.DTO.DataVersion version)
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            ArgumentNullException.ThrowIfNull(version);
+
+            version.Payload = graph.WithDerivedProperties(version.Payload);
+
+            return version;
         }
 
         /// <summary>

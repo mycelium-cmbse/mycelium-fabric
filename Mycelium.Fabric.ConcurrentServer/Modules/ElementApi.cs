@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using Microsoft.Extensions.Logging;
 
     using Mycelium.Fabric.ConcurrentServer.Http;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
@@ -36,6 +37,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -45,7 +47,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetElementsByProjectCommit(HttpContext context, Guid projectId, Guid commitId, [FromServices] IElementNavigationService navigationService,
-            ILogger<ElementApi> logger)
+            [FromServices] IElementGraphService elementGraphService, ILogger<ElementApi> logger)
         {
             const string operationId = "getElementsByProjectCommit";
 
@@ -67,8 +69,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
-                await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted));
+                await PagedAsync(context, operationId, async queryParameters => await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                    await navigationService.GetElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted), WithDerivedProperties));
             }
             catch (Exception exception)
             {
@@ -84,6 +86,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="elementId">The element identifier.</param>
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -93,7 +96,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetElementByProjectCommitId(HttpContext context, Guid projectId, Guid commitId, Guid elementId,
-            [FromServices] IElementNavigationService navigationService, ILogger<ElementApi> logger)
+            [FromServices] IElementNavigationService navigationService, [FromServices] IElementGraphService elementGraphService, ILogger<ElementApi> logger)
         {
             const string operationId = "getElementByProjectCommitId";
 
@@ -115,7 +118,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
-                var outcome = await navigationService.GetElementByIdAsync(projectId, commitId, elementId, excludeUsed.Value, context.RequestAborted);
+                var outcome = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                    await navigationService.GetElementByIdAsync(projectId, commitId, elementId, excludeUsed.Value, context.RequestAborted),
+                    static (graph, element) => graph.WithDerivedProperties(element));
 
                 await WriteAsync(context, operationId, outcome, StatusCodes.Status200OK);
             }
@@ -160,6 +165,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -169,7 +175,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetRootsByProjectCommit(HttpContext context, Guid projectId, Guid commitId, [FromServices] IElementNavigationService navigationService,
-            ILogger<ElementApi> logger)
+            [FromServices] IElementGraphService elementGraphService, ILogger<ElementApi> logger)
         {
             const string operationId = "getRootsByProjectCommit";
 
@@ -191,8 +197,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
-                await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetRootElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted));
+                await PagedAsync(context, operationId, async queryParameters => await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                    await navigationService.GetRootElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted), WithDerivedProperties));
             }
             catch (Exception exception)
             {

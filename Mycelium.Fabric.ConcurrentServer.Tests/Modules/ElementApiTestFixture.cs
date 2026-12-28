@@ -22,10 +22,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
     using SysML2.NET.Core.DTO.Root.Elements;
+    using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PSM;
 
@@ -38,9 +40,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
         private static readonly Guid ElementId = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
+        private static readonly Guid PackageId = Guid.Parse("33333333-3333-3333-3333-444444444444");
+
         private Mock<ILogger<ElementApi>> logger;
 
         private Mock<IElementNavigationService> navigationService;
+
+        private Mock<IElementGraphService> elementGraphService;
 
         [SetUp]
         public void SetUp()
@@ -50,11 +56,26 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             this.logger = EndpointHost.Logger<ElementApi>();
 
             this.navigationService = EndpointHost.NavigationService;
+            this.elementGraphService = EndpointHost.ElementGraphService;
+
+            this.elementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CommitId, It.IsAny<CancellationToken>())).ReturnsAsync(Graph());
         }
 
         private static ErrorOr<IElement> Record()
         {
             return new PartDefinition { Id = ElementId, DeclaredName = "Vehicle" };
+        }
+
+        private static ElementGraph Graph()
+        {
+            var root = new Namespace { Id = Guid.NewGuid() };
+            var packageMembership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = root.Id, OwnedRelatedElement = [PackageId] };
+            var membership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = PackageId, OwnedRelatedElement = [ElementId] };
+            var package = new Namespace { Id = PackageId, DeclaredName = "Package", OwningRelationship = packageMembership.Id, OwnedRelationship = [membership.Id] };
+            var vehicle = new PartDefinition { Id = ElementId, DeclaredName = "Vehicle", OwningRelationship = membership.Id };
+            root.OwnedRelationship = [packageMembership.Id];
+
+            return ElementGraph.Assemble(CommitId, [root, packageMembership, package, membership, vehicle], LibraryGraph.Empty).Value;
         }
 
         [Test]
@@ -103,7 +124,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
 
             // §8.1.2 pairs Element with itself, so the Core serializer emits its own metaclass name.
-            Assert.That(invocation.Payload()[0].GetProperty("@type").GetString(), Is.EqualTo("PartDefinition"));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload()[0].GetProperty("@type").GetString(), Is.EqualTo("PartDefinition"));
+                Assert.That(invocation.Payload()[0].TryGetProperty("qualifiedName", out _), Is.False);
+            }
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements",
+                prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload()[0].GetProperty("qualifiedName").GetString(), Is.EqualTo("Package::Vehicle"));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+            }
 
             this.navigationService
                 .Setup(service => service.GetElementsAsync(ProjectId, CommitId, false, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
@@ -126,7 +160,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status400BadRequest, "getElementsByProjectCommit");
 
             this.navigationService.Verify(service => service.GetElementsAsync(ProjectId, CommitId, It.IsAny<bool>(), It.IsAny<QueryParameters>(),
-                It.IsAny<CancellationToken>()), Times.Exactly(3));
+                It.IsAny<CancellationToken>()), Times.Exactly(4));
         }
 
         [Test]
@@ -141,6 +175,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             EndpointInvocation.VerifyInformationLogged(this.logger, "getElementByProjectCommitId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload().TryGetProperty("qualifiedName", out _), Is.False);
+                Assert.That(invocation.PreferenceApplied, Is.Empty);
+                Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
+                this.elementGraphService.Verify(service => service.GetElementGraphAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements/{ElementId}",
+                prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.StatusCode, Is.EqualTo(StatusCodes.Status200OK));
+                Assert.That(invocation.Payload().GetProperty("qualifiedName").GetString(), Is.EqualTo("Package::Vehicle"));
+                Assert.That(invocation.Payload().GetProperty("owner").GetProperty("@id").GetString(), Is.EqualTo(PackageId.ToString()));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+                Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
+            }
+
+            this.elementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("element.graph", "The elements of the commit could not be read."));
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements/{ElementId}",
+                prefer: "include-derived");
+
+            invocation.AssertError(StatusCodes.Status500InternalServerError, "getElementByProjectCommitId");
+
+            Assert.That(invocation.PreferenceApplied, Is.Empty);
 
             this.navigationService
                 .Setup(service => service.GetElementByIdAsync(ProjectId, CommitId, ElementId, false, It.IsAny<CancellationToken>()))
@@ -175,6 +239,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             EndpointInvocation.VerifyInformationLogged(this.logger, "getRootsByProjectCommit");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ElementId.ToString());
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/roots", prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload()[0].GetProperty("qualifiedName").GetString(), Is.EqualTo("Package::Vehicle"));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+            }
 
             this.navigationService
                 .Setup(service => service.GetRootElementsAsync(ProjectId, CommitId, false, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))

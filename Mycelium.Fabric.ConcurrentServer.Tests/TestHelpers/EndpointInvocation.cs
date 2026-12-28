@@ -24,7 +24,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
     using Mycelium.Fabric.ConcurrentServer.Serialization;
 
-    internal sealed record EndpointInvocation(string Path, int StatusCode, string ContentType, string Body, string Link, string PreferenceApplied)
+    internal sealed record EndpointInvocation(string Path, int StatusCode, string ContentType, string Body, string Link, string PreferenceApplied, string Vary)
     {
         internal static async Task<EndpointInvocation> SendAsync(HttpClient client, HttpMethod method, string pathAndQuery, string requestBody = null,
             string requestContentType = JsonResponseNegotiator.MediaType, string accept = null, string prefer = null)
@@ -51,10 +51,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers
 
             var link = response.Headers.TryGetValues(Microsoft.Net.Http.Headers.HeaderNames.Link, out var values) ? string.Join(", ", values) : string.Empty;
             var preferenceApplied = response.Headers.TryGetValues("Preference-Applied", out var applied) ? string.Join(", ", applied) : string.Empty;
+            var vary = string.Join(", ", response.Headers.Vary);
 
             return new EndpointInvocation(PathString.FromUriComponent(response.RequestMessage.RequestUri).Value, (int)response.StatusCode,
                 response.Content.Headers.ContentType?.MediaType,
-                await response.Content.ReadAsStringAsync(), link, preferenceApplied);
+                await response.Content.ReadAsStringAsync(), link, preferenceApplied, vary);
         }
 
 #pragma warning disable CA1873

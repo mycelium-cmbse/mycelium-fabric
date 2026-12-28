@@ -23,6 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
     using Microsoft.Net.Http.Headers;
 
     using SysML2.NET.Common;
+    using SysML2.NET.PSM;
     using SysML2.NET.PSM.DTO;
     using SysML2.NET.Serializer.Json;
 
@@ -90,25 +91,41 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
             ArgumentNullException.ThrowIfNull(model);
 
             res.ContentType = MediaType;
+            var includeDerivedProperties = AppliesDerivedProperties(res);
 
             return model switch
             {
-                IResponse response => this.serializer.SerializeResponseAsync(response, SerializationModeKind.JSON, false, res.Body, JsonWriterOptions, cancellationToken),
-                IIdentified identified => this.serializer.SerializeAsync(identified, SerializationModeKind.JSON, false, res.Body, JsonWriterOptions, cancellationToken),
-                IEnumerable<object> items => this.SerializeManyAsync(items, res.Body, cancellationToken),
+                IResponse response => this.serializer.SerializeResponseAsync(response, SerializationModeKind.JSON, includeDerivedProperties, res.Body, JsonWriterOptions,
+                    cancellationToken),
+                IIdentified identified => this.serializer.SerializeAsync(identified, SerializationModeKind.JSON, includeDerivedProperties, res.Body, JsonWriterOptions,
+                    cancellationToken),
+                IEnumerable<object> items => this.SerializeManyAsync(items, includeDerivedProperties, res.Body, cancellationToken),
                 _ => throw new NotSupportedException($"A {model.GetType().Name} is not a payload of the REST/HTTP PSM.")
             };
+        }
+
+        /// <summary>
+        /// Tells whether a response acknowledges the <see cref="PreferenceHeaders.IncludeDerived"/> preference, so that derived properties are written.
+        /// </summary>
+        /// <param name="response">The response.</param>
+        /// <returns><c>true</c> when the <c>Preference-Applied</c> header of <paramref name="response"/> lists the preference.</returns>
+        private static bool AppliesDerivedProperties(HttpResponse response)
+        {
+            return response.Headers[PreferenceHeaders.PreferenceApplied]
+                .SelectMany(applied => (applied ?? string.Empty).Split(',', StringSplitOptions.TrimEntries))
+                .Contains(PreferenceHeaders.IncludeDerived, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>
         /// Writes a collection of API responses and SysML Core elements, which a query result may mix (Systems Modeling API and Services 1.0 §7.2.4).
         /// </summary>
         /// <param name="items">The records to write.</param>
+        /// <param name="includeDerivedProperties">Whether the derived properties of the elements are written.</param>
         /// <param name="stream">The stream the payload is written to.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>A <see cref="Task"/> that completes once the payload is written.</returns>
         /// <exception cref="NotSupportedException">Thrown when a record is neither an API response nor a SysML Core element.</exception>
-        private async Task SerializeManyAsync(IEnumerable<object> items, Stream stream, CancellationToken cancellationToken)
+        private async Task SerializeManyAsync(IEnumerable<object> items, bool includeDerivedProperties, Stream stream, CancellationToken cancellationToken)
         {
             var records = items as IReadOnlyList<object> ?? [.. items];
 
@@ -119,14 +136,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
 
             if (records.All(record => record is IResponse))
             {
-                await this.serializer.SerializeResponseAsync(records.Cast<IResponse>(), SerializationModeKind.JSON, false, stream, JsonWriterOptions, cancellationToken);
+                await this.serializer.SerializeResponseAsync(records.Cast<IResponse>(), SerializationModeKind.JSON, includeDerivedProperties, stream, JsonWriterOptions,
+                    cancellationToken);
 
                 return;
             }
 
             if (records.All(record => record is not IResponse))
             {
-                await this.serializer.SerializeAsync(records.Cast<IIdentified>(), SerializationModeKind.JSON, false, stream, JsonWriterOptions, cancellationToken);
+                await this.serializer.SerializeAsync(records.Cast<IIdentified>(), SerializationModeKind.JSON, includeDerivedProperties, stream, JsonWriterOptions,
+                    cancellationToken);
 
                 return;
             }
@@ -141,8 +160,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Serialization
                 }
 
                 await (records[recordIndex] is IResponse response
-                    ? this.serializer.SerializeResponseAsync(response, SerializationModeKind.JSON, false, stream, JsonWriterOptions, cancellationToken)
-                    : this.serializer.SerializeAsync((IIdentified)records[recordIndex], SerializationModeKind.JSON, false, stream, JsonWriterOptions, cancellationToken));
+                    ? this.serializer.SerializeResponseAsync(response, SerializationModeKind.JSON, includeDerivedProperties, stream, JsonWriterOptions, cancellationToken)
+                    : this.serializer.SerializeAsync((IIdentified)records[recordIndex], SerializationModeKind.JSON, includeDerivedProperties, stream, JsonWriterOptions,
+                        cancellationToken));
             }
 
             await stream.WriteAsync("]"u8.ToArray(), cancellationToken);

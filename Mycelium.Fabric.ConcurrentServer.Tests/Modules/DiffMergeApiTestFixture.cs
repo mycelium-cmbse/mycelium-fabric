@@ -25,6 +25,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
@@ -246,6 +247,29 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 It.Is<IReadOnlyCollection<Guid>>(versionIds => versionIds.Count == 3 && versionIds.Contains(CreatedVersionId) && versionIds.Contains(BaseVersionId)
                                                                && versionIds.Contains(CompareVersionId)), It.IsAny<CancellationToken>()), Times.Once);
 
+            // A base version is derived at the base commit, a compare version at the compare commit.
+            EndpointHost.ElementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, BaseCommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ElementGraph.Assemble(BaseCommitId, [new PartUsage { Id = UpdatedId, DeclaredName = "before" }], LibraryGraph.Empty));
+
+            EndpointHost.ElementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CompareCommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ElementGraph.Assemble(CompareCommitId,
+                    [new PartUsage { Id = UpdatedId, DeclaredName = "after" }, new PartUsage { Id = CreatedId, DeclaredName = "created" }], LibraryGraph.Empty));
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+                $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}", prefer: "include-derived");
+
+            created = invocation.Payload()[0];
+            updated = invocation.Payload()[1];
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(created.GetProperty("compareData").GetProperty("payload").GetProperty("name").GetString(), Is.EqualTo("created"));
+                Assert.That(updated.GetProperty("baseData").GetProperty("payload").GetProperty("name").GetString(), Is.EqualTo("before"));
+                Assert.That(updated.GetProperty("compareData").GetProperty("payload").GetProperty("name").GetString(), Is.EqualTo("after"));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+                Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
+            }
+
             // A referenced version the store does not hold is a server fault, not a difference without data.
             this.versioningService
                 .Setup(service => service.GetDataVersionsByIdsAsync(ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
@@ -267,7 +291,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertPayload(StatusCodes.Status200OK);
 
             this.versioningService.Verify(service => service.GetDataVersionsByIdsAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()),
-                Times.Exactly(2));
+                Times.Exactly(3));
 
             // baseCommit is a required input of diffCommits, and a change type is named, never numbered.
             foreach (var query in new[] { string.Empty, $"?baseCommitId={BaseCommitId}&changeTypes=1" })
@@ -288,7 +312,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status404NotFound, "diff");
 
             this.versioningService.Verify(service => service.DiffCommitsAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<ChangeType>>(),
-                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
         }
     }
 }

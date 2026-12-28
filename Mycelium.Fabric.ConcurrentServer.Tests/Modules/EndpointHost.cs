@@ -24,6 +24,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
@@ -45,6 +46,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
         internal static Mock<IQueryService> QueryService { get; } = new();
 
+        internal static Mock<IElementGraphService> ElementGraphService { get; } = new(MockBehavior.Strict);
+
         internal static HttpClient Client { get; private set; }
 
         internal static Mock<ILogger<TModule>> Logger<TModule>()
@@ -54,7 +57,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
         internal static void ResetMocks()
         {
-            Mock[] services = [VersioningService, NavigationService, ProjectService, QueryService];
+            Mock[] services = [VersioningService, NavigationService, ProjectService, QueryService, ElementGraphService];
 
             foreach (var mock in services.Concat(Loggers.Values))
             {
@@ -77,6 +80,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 services.AddSingleton(NavigationService.Object);
                 services.AddSingleton(ProjectService.Object);
                 services.AddSingleton(QueryService.Object);
+                services.AddSingleton(ElementGraphService.Object);
             }));
 
             Client = application.CreateClient();

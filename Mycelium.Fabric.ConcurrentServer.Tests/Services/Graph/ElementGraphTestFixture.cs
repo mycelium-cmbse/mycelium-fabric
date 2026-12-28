@@ -15,11 +15,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
 
     using Mycelium.Fabric.ConcurrentServer.Services.Graph;
 
+    using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Core.Classifiers;
     using SysML2.NET.Core.DTO.Core.Features;
     using SysML2.NET.Core.DTO.Core.Types;
     using SysML2.NET.Core.DTO.Kernel.Packages;
     using SysML2.NET.Core.DTO.Root.Elements;
+    using SysML2.NET.Core.DTO.Root.Namespaces;
+    using SysML2.NET.PIM.DTO;
 
     using PocoFeatureTyping = SysML2.NET.Core.POCO.Core.Features.IFeatureTyping;
     using PocoType = SysML2.NET.Core.POCO.Core.Types.IType;
@@ -136,6 +139,38 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
                 Assert.That(together.Holds(anything.Id), Is.True);
                 Assert.That(TypeOf(together, typing.Id).DeclaredName, Is.EqualTo("Real redefined"));
                 Assert.That(typedBy.DeclaredName, Is.EqualTo("Real"));
+            }
+        }
+
+        [Test]
+        public void VerifyWithDerivedProperties()
+        {
+            var root = new Namespace { Id = Guid.NewGuid() };
+            var membership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = root.Id };
+            var package = new Namespace { Id = Guid.NewGuid(), DeclaredName = "Package", OwningRelationship = membership.Id };
+            root.OwnedRelationship = [membership.Id];
+            membership.OwnedRelatedElement = [package.Id];
+
+            var graph = ElementGraph.Assemble(CommitId, [root, membership, package], this.library).Value;
+            var derived = graph.WithDerivedProperties<IElement>(new Namespace { Id = package.Id });
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(derived, Is.TypeOf<Namespace>());
+                Assert.That(derived.qualifiedName, Is.EqualTo("Package"));
+                Assert.That(derived.owner, Is.EqualTo(root.Id));
+                Assert.That(derived.DeclaredName, Is.EqualTo("Package"));
+                Assert.That(graph.WithDerivedProperties<IElement>(new Classifier { Id = this.real.Id }).name, Is.EqualTo("Real"));
+            }
+
+            var unknown = new Namespace { Id = Guid.NewGuid(), DeclaredName = "Unknown" };
+            IData usage = new ProjectUsage { Id = Guid.NewGuid() };
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(graph.WithDerivedProperties<IElement>(unknown), Is.SameAs(unknown));
+                Assert.That(graph.WithDerivedProperties(usage), Is.SameAs(usage));
+                Assert.That(graph.WithDerivedProperties<IData>(null), Is.Null);
             }
         }
 

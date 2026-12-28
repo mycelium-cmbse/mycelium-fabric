@@ -23,6 +23,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PIM;
@@ -159,6 +160,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="compareCommitId">The identifier of the commit compared against the base commit.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -170,7 +172,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(SysML2.NET.PSM.DTO.Error), StatusCodes.Status500InternalServerError)]
         private static async Task Diff(HttpContext context, Guid projectId, Guid compareCommitId, [FromServices] IProjectDataVersioningService versioningService,
-            ILogger<DiffMergeApi> logger)
+            [FromServices] IElementGraphService elementGraphService, ILogger<DiffMergeApi> logger)
         {
             const string operationId = "diff";
 
@@ -210,8 +212,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
-                await PagedAsync(context, operationId,
-                    queryParameters => DiffAsync(versioningService, projectId, baseCommitId.Value, compareCommitId, changeTypes.Value, queryParameters, context.RequestAborted));
+                await PagedAsync(context, operationId, queryParameters => DiffAsync(context, versioningService, elementGraphService, projectId, baseCommitId.Value,
+                    compareCommitId, changeTypes.Value, queryParameters));
             }
             catch (Exception exception)
             {
@@ -222,17 +224,23 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <summary>
         /// Reads one page of differences with the versions they reference, mapped onto the response models that embed them.
         /// </summary>
+        /// <param name="context">The <see cref="HttpContext"/> of the request.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="projectId">The project identifier.</param>
         /// <param name="baseCommitId">The identifier of the commit compared against.</param>
         /// <param name="compareCommitId">The identifier of the commit that is compared.</param>
         /// <param name="changeTypes">The kinds of difference to keep.</param>
         /// <param name="queryParameters">The paging parameters applied to the result.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
         /// <returns>The page of response models, or the errors of the first read that failed.</returns>
-        private static async Task<ErrorOr<PagedResult<DataDifference>>> DiffAsync(IProjectDataVersioningService versioningService, Guid projectId, Guid baseCommitId,
-            Guid compareCommitId, IReadOnlyList<ChangeType> changeTypes, QueryParameters queryParameters, CancellationToken cancellationToken)
+        /// <remarks>
+        /// The derived properties of a base version are computed at the base commit, those of a compare version at the compare commit.
+        /// </remarks>
+        private static async Task<ErrorOr<PagedResult<DataDifference>>> DiffAsync(HttpContext context, IProjectDataVersioningService versioningService,
+            IElementGraphService elementGraphService, Guid projectId, Guid baseCommitId, Guid compareCommitId, IReadOnlyList<ChangeType> changeTypes,
+            QueryParameters queryParameters)
         {
+            var cancellationToken = context.RequestAborted;
             var differences = await versioningService.DiffCommitsAsync(baseCommitId, compareCommitId, changeTypes, queryParameters, cancellationToken);
 
             if (differences.IsError)
@@ -249,7 +257,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 return ToPsm(differences.Value, []);
             }
 
+            HashSet<Guid> baseVersionIds = [.. records.Where(difference => difference.BaseData.HasValue).Select(difference => difference.BaseData.Value)];
             var versions = await versioningService.GetDataVersionsByIdsAsync(projectId, versionIds, cancellationToken);
+
+            versions = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, baseCommitId, versions,
+                (graph, referenced) => WithDerivedProperties(graph, referenced, baseVersionIds.Contains));
+
+            versions = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, compareCommitId, versions,
+                (graph, referenced) => WithDerivedProperties(graph, referenced, versionId => !baseVersionIds.Contains(versionId)));
 
             return versions.IsError ? versions.Errors : ToPsm(differences.Value, versions.Value);
         }
@@ -347,6 +362,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             difference.FromPim(record, versions);
 
             return difference;
+        }
+
+        /// <summary>
+        /// Replaces the element payloads of the selected versions by those carrying their derived properties.
+        /// </summary>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the selected versions are compared at.</param>
+        /// <param name="versions">The versions the differences reference.</param>
+        /// <param name="isSelected">Whether a version, by identifier, is compared at the commit of <paramref name="graph"/>.</param>
+        /// <returns>The <paramref name="versions"/>.</returns>
+        private static IReadOnlyList<SysML2.NET.PIM.DTO.DataVersion> WithDerivedProperties(ElementGraph graph, IReadOnlyList<SysML2.NET.PIM.DTO.DataVersion> versions,
+            Func<Guid, bool> isSelected)
+        {
+            foreach (var version in versions.Where(version => isSelected(version.Id)))
+            {
+                WithDerivedProperties(graph, version);
+            }
+
+            return versions;
         }
     }
 }

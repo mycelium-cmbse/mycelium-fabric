@@ -17,6 +17,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using Microsoft.Extensions.Logging;
 
     using Mycelium.Fabric.ConcurrentServer.Http;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
@@ -37,6 +38,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="relatedElementId">The identifier of the element the relationships relate to.</param>
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -47,7 +49,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetRelationshipsByProjectCommitRelatedElement(HttpContext context, Guid projectId, Guid commitId, Guid relatedElementId,
-            [FromServices] IElementNavigationService navigationService, ILogger<RelationshipApi> logger)
+            [FromServices] IElementNavigationService navigationService, [FromServices] IElementGraphService elementGraphService, ILogger<RelationshipApi> logger)
         {
             const string operationId = "getRelationshipsByProjectCommitRelatedElement";
 
@@ -79,9 +81,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
-                await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetRelationshipsByRelatedElementAsync(projectId, commitId, relatedElementId, direction.Value, excludeUsed.Value,
-                        queryParameters, context.RequestAborted));
+                await PagedAsync(context, operationId, async queryParameters => await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                    await navigationService.GetRelationshipsByRelatedElementAsync(projectId, commitId, relatedElementId, direction.Value, excludeUsed.Value,
+                        queryParameters, context.RequestAborted), WithDerivedProperties));
             }
             catch (Exception exception)
             {

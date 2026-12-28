@@ -35,8 +35,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using SysML2.NET.Core.DTO.Core.Features;
     using SysML2.NET.Core.DTO.Kernel.Connectors;
     using SysML2.NET.Core.DTO.Kernel.DataTypes;
-    using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Dependencies;
+    using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
@@ -293,6 +293,53 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Assert.That(outgoing, Does.Not.Contain(fromStart.Id).And.Not.Contain(fromLocal.Id));
                 Assert.That(incomingInCommit, Is.SupersetOf([fromStart.Id, fromLocal.Id]));
                 Assert.That(fromLibraryStart, Does.Contain(fromStart.Id));
+            }
+        }
+
+        [Test]
+        public async Task GetElementGraphAsync_TypingAFeatureByAKernelTypeThroughTheSystemsLibrary_DerivesItsTypeAndQualifiedName()
+        {
+            var systemsLibrary = this.catalog.GetProject(StandardLibraryNames.SystemsLibrary);
+
+            await using var scope = this.services.CreateAsyncScope();
+
+            var project = await scope.ServiceProvider.GetRequiredService<IProjectService>()
+                .CreateProjectAsync(new Project { Name = $"library user {Guid.NewGuid()}" }, CancellationToken.None);
+
+            using var entered = scope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(project.Value.Id);
+
+            var usage = await scope.ServiceProvider.GetRequiredService<IProjectUsageService>().CreateProjectUsageAsync(project.Value.Id, null,
+                new ProjectUsage { UsedProjectCommit = systemsLibrary.QueryCommitId(Release) }, CancellationToken.None);
+
+            Assert.That(usage.IsError, Is.False, () => usage.FirstError.Description);
+
+            var root = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
+            var packageMembership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = root.Id };
+            var package = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "Vehicle", OwningRelationship = packageMembership.Id };
+            var massMembership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = package.Id };
+            var mass = new Feature { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "mass", OwningRelationship = massMembership.Id };
+            var typing = new FeatureTyping { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = mass.Id, TypedFeature = mass.Id, Type = RealId };
+            root.OwnedRelationship = [packageMembership.Id];
+            packageMembership.OwnedRelatedElement = [package.Id];
+            package.OwnedRelationship = [massMembership.Id];
+            massMembership.OwnedRelatedElement = [mass.Id];
+            mass.OwnedRelationship = [typing.Id];
+            IElement[] elements = [root, packageMembership, package, massMembership, mass, typing];
+
+            var commit = await scope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>().CreateCommitAsync(
+                [.. elements.Select(element => new DataVersion { Payload = element })], null, new Commit { OwningProject = project.Value.Id }, CancellationToken.None);
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var graph = await scope.ServiceProvider.GetRequiredService<IElementGraphService>().GetElementGraphAsync(project.Value.Id, commit.Value.Id, CancellationToken.None);
+            var derived = (Feature)graph.Value.WithDerivedProperties<IElement>(new Feature { Id = mass.Id });
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(derived.type, Is.EqualTo([RealId]));
+                Assert.That(derived.qualifiedName, Is.EqualTo("Vehicle::mass"));
+                Assert.That(derived.owner, Is.EqualTo(package.Id));
+                Assert.That(graph.Value.CommitElementCount, Is.EqualTo(elements.Length));
             }
         }
 
