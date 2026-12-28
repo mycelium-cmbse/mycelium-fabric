@@ -38,14 +38,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="organizationMemberService">The service of the organization members.</param>
         /// <param name="organizationPolicyService">The service of the organization policies.</param>
         /// <param name="thingPatcher">The <see cref="IThingPatcher"/> that applies the patch of an update.</param>
+        /// <param name="containmentChainValidator">The <see cref="IContainmentChainValidator"/> that validates the owners a nested route names.</param>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         public OrganizationsOperations(IOrganizationService organizationService, IOrganizationMemberService organizationMemberService,
-            IOrganizationPolicyService organizationPolicyService, IThingPatcher thingPatcher)
+            IOrganizationPolicyService organizationPolicyService, IThingPatcher thingPatcher, IContainmentChainValidator containmentChainValidator)
         {
             this.OrganizationService = organizationService ?? throw new ArgumentNullException(nameof(organizationService));
             this.OrganizationMemberService = organizationMemberService ?? throw new ArgumentNullException(nameof(organizationMemberService));
             this.OrganizationPolicyService = organizationPolicyService ?? throw new ArgumentNullException(nameof(organizationPolicyService));
             this.ThingPatcher = thingPatcher ?? throw new ArgumentNullException(nameof(thingPatcher));
+            this.ContainmentChainValidator = containmentChainValidator ?? throw new ArgumentNullException(nameof(containmentChainValidator));
         }
 
         /// <summary>
@@ -67,6 +69,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// Gets the <see cref="IThingPatcher"/> that applies the patch of an update.
         /// </summary>
         private IThingPatcher ThingPatcher { get; }
+
+        /// <summary>
+        /// Gets the <see cref="IContainmentChainValidator"/> that validates the owners a nested route names.
+        /// </summary>
+        private IContainmentChainValidator ContainmentChainValidator { get; }
 
         /// <summary>
         /// Reads every organization through the organization service.
@@ -201,12 +208,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="memberId">The identifier of the member.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the member, or an <see cref="OperationErrors.PartNotFound"/> error when it is not a member of
-        /// the organization; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> RemoveOrganizationMemberAsync(Guid organizationId, Guid memberId, CancellationToken cancellationToken)
         {
-            return DeletePartAsync(this.OrganizationMemberService, memberId, member => member.OwningOrganization, organizationId, cancellationToken);
+            return DeletePartAsync(this.OrganizationMemberService, this.ContainmentChainValidator, memberId, cancellationToken, organizationId);
         }
 
         /// <summary>
@@ -217,16 +224,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="organizationMember">The patch of the membership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The organization member, as a one-element array; a not-found error of the member, or an <see cref="OperationErrors.PartNotFound"/> error
-        /// when it is not a member of the organization; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another
-        /// organization; or the errors of the patch or of the update.
+        /// The organization member, as a one-element array; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
+        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
+        /// moves it to another organization; or the errors of the patch or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="organizationMember"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateOrganizationMemberAsync(Guid organizationId, Guid memberId, ThingPatch<OrganizationMember> organizationMember,
             CancellationToken cancellationToken)
         {
-            return PatchPartAsync(this.OrganizationMemberService, this.ThingPatcher, memberId, organizationMember, member => member.OwningOrganization, organizationId,
-                cancellationToken);
+            return PatchPartAsync(this.OrganizationMemberService, this.ThingPatcher, organizationMember,
+                token => ReadPartAsync(this.OrganizationMemberService, this.ContainmentChainValidator, memberId, token, organizationId),
+                member => member.OwningOrganization, organizationId, cancellationToken);
         }
 
         /// <summary>
@@ -237,14 +245,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The organization policy, followed by the Things it includes; a not-found error of the organization or of the policy; or the errors of a
-        /// read.
+        /// The organization policy, followed by the Things it includes; a not-found error of the organization or of the policy, or the not-found error
+        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of a read.
         /// </returns>
         public Task<ErrorOr<IReadOnlyList<IThing>>> GetOrganizationPolicyAsync(Guid organizationId, bool includeReferenced, bool includeComposed,
             CancellationToken cancellationToken)
         {
             return ReadAsync(this.OrganizationService, organizationId, cancellationToken).ThenAsync(organization => GetPartAsync(this.OrganizationPolicyService,
-                organization.Policy, policy => policy.OwningOrganization, organizationId, includeReferenced, includeComposed, cancellationToken));
+                this.ContainmentChainValidator, organization.Policy, includeReferenced, includeComposed, cancellationToken, organizationId));
         }
 
         /// <summary>
@@ -255,7 +263,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="organizationPolicy">The patch of the policy the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The organization policy, as a one-element array; a not-found error of the organization or of the policy; an
+        /// The organization policy, as a one-element array; a not-found error of the organization or of the policy, or the not-found error
+        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; an
         /// <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another organization; or the errors of the patch or of the
         /// update.
         /// </returns>
@@ -266,7 +275,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
             ArgumentNullException.ThrowIfNull(organizationPolicy);
 
             return ReadAsync(this.OrganizationService, organizationId, cancellationToken).ThenAsync(organization => PatchPartAsync(this.OrganizationPolicyService,
-                this.ThingPatcher, organization.Policy, organizationPolicy, policy => policy.OwningOrganization, organizationId, cancellationToken));
+                this.ThingPatcher, organizationPolicy,
+                token => ReadPartAsync(this.OrganizationPolicyService, this.ContainmentChainValidator, organization.Policy, token, organizationId),
+                policy => policy.OwningOrganization, organizationId, cancellationToken));
         }
     }
 }

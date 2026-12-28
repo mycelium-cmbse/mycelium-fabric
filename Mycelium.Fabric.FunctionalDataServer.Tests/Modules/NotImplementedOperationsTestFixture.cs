@@ -32,16 +32,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         public async Task VerifyNotImplementedOperations()
         {
             var thingPatcher = Strict<IThingPatcher>();
+            var containmentChainValidator = Strict<IContainmentChainValidator>();
 
             (OperationsBase Operations, Type Interface, string[] Members)[] classes =
             [
                 (new InvitationsOperations(), typeof(IInvitationsOperations), Members(typeof(IInvitationsOperations))),
                 (new SessionOperations(), typeof(ISessionOperations), Members(typeof(ISessionOperations))),
-                (new OrganizationsOperations(Strict<IOrganizationService>(), Strict<IOrganizationMemberService>(), Strict<IOrganizationPolicyService>(), thingPatcher),
-                    typeof(IOrganizationsOperations),
+                (new OrganizationsOperations(Strict<IOrganizationService>(), Strict<IOrganizationMemberService>(), Strict<IOrganizationPolicyService>(), thingPatcher,
+                        containmentChainValidator), typeof(IOrganizationsOperations),
                     [nameof(IOrganizationsOperations.GetOrganizationInvitationsAsync), nameof(IOrganizationsOperations.CreateOrganizationInvitationAsync)]),
                 (new ProjectsOperations(Strict<IFunctionalProjectService>(), Strict<IProjectMemberService>(), Strict<IOwnershipService>(),
-                        Strict<IBranchProtectionRuleService>(), thingPatcher), typeof(IProjectsOperations),
+                        Strict<IBranchProtectionRuleService>(), thingPatcher, containmentChainValidator), typeof(IProjectsOperations),
                     [
                         nameof(IProjectsOperations.ReplaceBranchProtectionRulesAsync), nameof(IProjectsOperations.GetProjectInvitationsAsync),
                         nameof(IProjectsOperations.CreateProjectInvitationAsync)

@@ -35,11 +35,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public const string OwnerMismatchCode = "operation.owner.mismatch";
 
         /// <summary>
-        /// The code of the error of a route that names, as the parent of an object, another object than the one its owner reference names.
-        /// </summary>
-        public const string PartNotFoundCode = "operation.part.notFound";
-
-        /// <summary>
         /// Gives the <see cref="ErrorType.Validation"/> error of a request body that does not carry the objects the operation creates, which is
         /// answered <c>400</c>.
         /// </summary>
@@ -71,18 +66,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         public static Error OwnerMismatch(Guid partId, Guid ownerId, Guid parentId)
         {
             return Error.Validation(OwnerMismatchCode, $"The object {partId} references the owner {ownerId}, where the route names the parent {parentId}");
-        }
-
-        /// <summary>
-        /// Gives the <see cref="ErrorType.NotFound"/> error of a route that names, as the parent of an object, another object than the one its owner
-        /// reference names, which is answered <c>404</c>.
-        /// </summary>
-        /// <param name="partId">The identifier of the object the route names.</param>
-        /// <param name="parentId">The identifier of the parent the route names.</param>
-        /// <returns>The error, with the code <see cref="PartNotFoundCode"/>.</returns>
-        public static Error PartNotFound(Guid partId, Guid parentId)
-        {
-            return Error.NotFound(PartNotFoundCode, $"The object {partId} is not a part of the object {parentId}");
         }
     }
 }
