@@ -31,8 +31,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The identifier of the head commit the change builds on, or <see cref="ErrorType.NotFound"/> when the branch does not exist.</returns>
-        Task<ErrorOr<Guid>> BeginChangeAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken);
+        /// <returns>
+        /// The identifier of the head commit the change builds on, <c>null</c> when the branch has no commit yet, or <see cref="ErrorType.NotFound"/> when the
+        /// branch does not exist.
+        /// </returns>
+        Task<ErrorOr<Guid?>> BeginChangeAsync(IDataStoreTransaction transaction, Guid branchId, CancellationToken cancellationToken);
 
         /// <summary>
         /// Creates or replaces elements in the head graph of a branch, with their references to data of the project.

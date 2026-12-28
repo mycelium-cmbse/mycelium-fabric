@@ -296,11 +296,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 }
 
                 opened = locked.Value;
-                var head = HeadOf(opened);
+                var head = opened.Head;
 
                 List<Guid> otherParents = [.. (commit.PreviousCommits ?? []).Where(parentId => parentId != Guid.Empty && parentId != head).Distinct()];
 
-                var fullChange = await this.IncludeParentChangesAsync(transaction, projectId, head, otherParents, change, cancellationToken);
+                var fullChange = await this.IncludeParentChangesAsync(transaction, projectId, opened, otherParents, change, cancellationToken);
 
                 if (fullChange.IsError)
                 {
@@ -513,6 +513,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         }
 
         /// <summary>
+        /// Gets a branch of the project of the request that an operation takes as an input reference, or its default branch.
+        /// </summary>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="branchId">The identifier of the branch, or <c>null</c> for the default branch of the project.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The branch, whose head is <c>null</c> while the project has no commit, or the errors that prevented reading it.</returns>
+        /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
+        public Task<ErrorOr<Branch>> GetBranchOrDefaultAsync(Guid projectId, Guid? branchId, CancellationToken cancellationToken)
+        {
+            return this.ReadInProjectAsync(projectId, transaction => this.ReadBranchOrDefaultAsync(transaction, projectId, branchId, cancellationToken), cancellationToken);
+        }
+
+        /// <summary>
         /// Gets a commit of the project of the request.
         /// </summary>
         /// <param name="projectId">The identifier of the project.</param>
@@ -632,7 +645,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// <param name="projectId">The identifier of the project.</param>
         /// <param name="branchId">The identifier of the branch, or <c>null</c> for the default branch of the project.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The head commit, or the errors that prevented reading it.</returns>
+        /// <returns>
+        /// The head commit, <see cref="ErrorType.NotFound"/> when the project has no commit yet, or the errors that prevented reading it.
+        /// </returns>
         /// <exception cref="InvalidOperationException"><paramref name="projectId"/> is not the project of the request.</exception>
         public Task<ErrorOr<Commit>> GetHeadCommitAsync(Guid projectId, Guid? branchId, CancellationToken cancellationToken)
         {
@@ -640,7 +655,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             {
                 var branch = await this.ReadBranchOrDefaultAsync(transaction, projectId, branchId, cancellationToken);
 
-                return branch.IsError ? branch.Errors : await this.ReadCommitAsync(transaction, projectId, HeadOf(branch.Value), cancellationToken);
+                if (branch.IsError)
+                {
+                    return branch.Errors;
+                }
+
+                return branch.Value.Head is { } headId
+                    ? await this.ReadCommitAsync(transaction, projectId, headId, cancellationToken)
+                    : Error.NotFound("branch.head.none", $"Branch {branch.Value.Id} has no head commit: project {projectId} has no commit yet.");
             }, cancellationToken);
         }
 
@@ -747,7 +769,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 opened = locked.Value;
                 var branch = opened;
 
-                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, HeadOf(branch), commitsToMergeIds, cancellationToken);
+                var pending = await this.ReadCommitsToMergeAsync(transaction, projectId, branch, commitsToMergeIds, cancellationToken);
 
                 if (pending.IsError)
                 {
@@ -1645,7 +1667,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the writes take part in.</param>
         /// <param name="projectId">The identifier of the project.</param>
-        /// <param name="branch">The <see cref="Branch"/> the commit is made on, with the head the change builds on.</param>
+        /// <param name="branch">The <see cref="Branch"/> the commit is made on, with the head the change builds on, if the project has a commit.</param>
         /// <param name="change">The change, including the versions that settle what the previous commits disagree on.</param>
         /// <param name="otherParentIds">The identifiers of the previous commits besides the head of the branch.</param>
         /// <param name="template">The commit whose name, aliases and description are kept.</param>
@@ -1661,7 +1683,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         private async Task<ErrorOr<CommittedChange>> CommitChangeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, IReadOnlyList<DataVersion> change,
             IReadOnlyList<Guid> otherParentIds, Commit template, Guid commitId, CancellationToken cancellationToken)
         {
-            IEnumerable<Guid> parentIds = [HeadOf(branch), .. otherParentIds];
+            IEnumerable<Guid> parentIds = branch.Head is { } headId ? [headId, .. otherParentIds] : otherParentIds;
             List<Guid> previousIds = [.. parentIds.Where(commitId => commitId != Guid.Empty).Distinct()];
 
             var previousCommits = await this.ReadCommitsAsync(transaction, projectId, previousIds, cancellationToken);
@@ -1736,7 +1758,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return pointed.Errors;
             }
 
-            var moved = await this.CommitGraphRepository.MoveHeadAsync(transaction, branch.Id, HeadOf(branch), commit.Id, cancellationToken);
+            var moved = await this.CommitGraphRepository.MoveHeadAsync(transaction, branch.Id, branch.Head, commit.Id, cancellationToken);
 
             return moved.IsError ? moved.Errors : new CommittedChange(created.Value, pending.Count(), true);
         }
@@ -1954,7 +1976,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
         /// <param name="projectId">The identifier of the project.</param>
-        /// <param name="headId">The identifier of the head commit of the branch.</param>
+        /// <param name="branch">The <see cref="Branch"/> the commit is made on, with the head the change builds on.</param>
         /// <param name="otherParentIds">The identifiers of the other previous commits.</param>
         /// <param name="change">The requested change.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
@@ -1963,7 +1985,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// Systems Modeling API and Services 1.0 §7.1.2 requires a commit to resolve all conflicts in its parent commits; the merged
         /// versions the requested change does not name are added, as <see cref="MergeIntoBranchAsync"/> adds them.
         /// </remarks>
-        private async Task<ErrorOr<List<DataVersion>>> IncludeParentChangesAsync(IDataStoreTransaction transaction, Guid projectId, Guid headId, List<Guid> otherParentIds,
+        private async Task<ErrorOr<List<DataVersion>>> IncludeParentChangesAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, List<Guid> otherParentIds,
             IReadOnlyList<DataVersion> change, CancellationToken cancellationToken)
         {
             List<DataVersion> fullChange = [.. change];
@@ -1987,7 +2009,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return mergedIds.Errors;
             }
 
-            var plan = await this.PlanMergeAsync(transaction, headId, mergedIds.Value, cancellationToken);
+            var plan = await this.PlanMergeAsync(transaction, HeadOf(branch), mergedIds.Value, cancellationToken);
 
             if (plan.IsError)
             {
@@ -2225,11 +2247,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
         /// <param name="projectId">The identifier of the project.</param>
-        /// <param name="headId">The identifier of the head commit of the branch merged into.</param>
+        /// <param name="branch">The <see cref="Branch"/> merged into, with its head.</param>
         /// <param name="commitIds">The identifiers of the commits to merge.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The identifiers of the commits still to merge, or the errors of the first one that could not be read.</returns>
-        private async Task<ErrorOr<List<Guid>>> ReadCommitsToMergeAsync(IDataStoreTransaction transaction, Guid projectId, Guid headId, IEnumerable<Guid> commitIds,
+        private async Task<ErrorOr<List<Guid>>> ReadCommitsToMergeAsync(IDataStoreTransaction transaction, Guid projectId, Branch branch, IEnumerable<Guid> commitIds,
             CancellationToken cancellationToken)
         {
             List<Guid> distinctIds = [.. commitIds.Distinct()];
@@ -2241,7 +2263,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return commits.Errors;
             }
 
-            var ancestry = await this.CommitGraphRepository.ReadAncestryAsync(transaction, headId, cancellationToken);
+            var ancestry = await this.CommitGraphRepository.ReadAncestryAsync(transaction, HeadOf(branch), cancellationToken);
 
             if (ancestry.IsError)
             {
@@ -2251,6 +2273,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             var ancestorIds = ancestry.Value.Select(commit => commit.Id).ToHashSet();
 
             return await this.ExcludeAncestorsOfOthersAsync(transaction, [.. distinctIds.Where(commitId => !ancestorIds.Contains(commitId))], cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the last version with a payload of each given data in the history of the head commit a change builds on.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>.</param>
+        /// <param name="identityIds">The identifiers of the data identities.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The versions found, none when the branch has no commit, or the errors that prevented reading them.</returns>
+        private Task<ErrorOr<IReadOnlyList<DataVersion>>> ReadLastLiveVersionsAsync(IDataStoreTransaction transaction, PendingChange pending,
+            IReadOnlyCollection<Guid> identityIds, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<DataVersion> none = [];
+
+            return pending.PreviousHeadId is { } headId
+                ? this.CommitGraphRepository.ReadLastLiveVersionsAsync(transaction, headId, identityIds, cancellationToken)
+                : Task.FromResult(ErrorOrFactory.From(none));
         }
 
         /// <summary>
@@ -2519,7 +2559,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
                 List<Guid> missingIds = [.. unsettled.Value.Select(dependency => dependency.MissingId).Distinct()];
 
-                var found = await this.CommitGraphRepository.ReadLastLiveVersionsAsync(transaction, pending.PreviousHeadId, missingIds, cancellationToken);
+                var found = await this.ReadLastLiveVersionsAsync(transaction, pending, missingIds, cancellationToken);
 
                 if (found.IsError)
                 {
@@ -2581,7 +2621,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return Result.Success;
             }
 
-            var held = await this.CommitGraphRepository.ReadLastLiveVersionsAsync(transaction, pending.PreviousHeadId, absentIds, cancellationToken);
+            var held = await this.ReadLastLiveVersionsAsync(transaction, pending, absentIds, cancellationToken);
 
             if (held.IsError)
             {
@@ -2694,13 +2734,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             /// Initializes a new instance of the <see cref="PendingChange"/> class.
             /// </summary>
             /// <param name="projectId">The identifier of the project.</param>
-            /// <param name="branch">The <see cref="Branch"/>, with the head the change builds on.</param>
+            /// <param name="branch">The <see cref="Branch"/>, with the head the change builds on, if the project has a commit.</param>
             /// <param name="previousState">The <see cref="IPreviousState"/> of the change.</param>
             public PendingChange(Guid projectId, Branch branch, IPreviousState previousState)
             {
                 this.ProjectId = projectId;
                 this.BranchId = branch.Id;
-                this.PreviousHeadId = HeadOf(branch);
+                this.PreviousHeadId = branch.Head;
                 this.PreviousState = previousState;
             }
 
@@ -2725,9 +2765,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             public HashSet<Guid> DeletedIds { get; } = [];
 
             /// <summary>
-            /// Gets the identifier of the head commit the change builds on.
+            /// Gets the identifier of the head commit the change builds on, or <c>null</c> when the project has no commit.
             /// </summary>
-            public Guid PreviousHeadId { get; }
+            public Guid? PreviousHeadId { get; }
 
             /// <summary>
             /// Gets the state at the previous commits, by data identity.

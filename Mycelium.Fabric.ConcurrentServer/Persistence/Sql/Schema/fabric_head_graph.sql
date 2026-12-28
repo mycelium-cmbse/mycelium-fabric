@@ -229,7 +229,8 @@ CREATE TRIGGER trg_head_reference_deletion
 ------------------------------------------------------------------------------------------------
 
 -- Opens a change on a branch: queues behind any other change on the same branch until it commits,
--- makes sure the session's capture table exists, and returns the head the new commit builds on.
+-- makes sure the session's capture table exists, and returns the head the new commit builds on, null
+-- for the default branch of a project without commit.
 CREATE FUNCTION fabric.begin_head_change(p_branch_id uuid)
 RETURNS uuid
 LANGUAGE plpgsql
@@ -239,7 +240,7 @@ DECLARE
 BEGIN
     SELECT head_commit_id INTO v_head FROM sysml2.branch WHERE id = p_branch_id AND deleted IS NULL FOR UPDATE;
 
-    IF v_head IS NULL THEN
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'branch % does not exist', p_branch_id USING ERRCODE = 'no_data_found';
     END IF;
 

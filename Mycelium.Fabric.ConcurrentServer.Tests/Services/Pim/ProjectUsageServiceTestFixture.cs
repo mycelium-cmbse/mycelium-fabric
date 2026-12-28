@@ -111,7 +111,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.versioningService.Verify(service => service.CreateCommitAsync(It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<Guid?>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()),
                 Times.Never);
 
-            this.versioningService.Setup(service => service.GetHeadCommitAsync(ProjectId, null, It.IsAny<CancellationToken>())).ReturnsAsync(new Commit { Id = OwnCommitId });
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { OwningProject = ProjectId, Head = OwnCommitId });
 
             var usage = new ProjectUsage { UsedProjectCommit = UsedCommitId };
 
@@ -128,12 +129,35 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                                                                 && ((ProjectUsage)change[0].Payload).UsedProjectCommit == UsedCommitId), null,
                     It.Is<Commit>(template => template.OwningProject == ProjectId), It.IsAny<CancellationToken>()), Times.Once);
             }
+
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.NotFound("branch.notFound"));
+
+            Assert.That((await this.service.CreateProjectUsageAsync(ProjectId, null, new ProjectUsage { UsedProjectCommit = UsedCommitId }, CancellationToken.None))
+                .FirstError.Code, Is.EqualTo("branch.notFound"));
+
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { OwningProject = ProjectId });
+
+            var first = await this.service.CreateProjectUsageAsync(ProjectId, null, new ProjectUsage { Id = UsageId, UsedProjectCommit = UsedCommitId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(first.IsError, Is.False);
+
+                this.dataRepository.Verify(repository => repository.ReadByIdAsync<IData>(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), UsageId,
+                    It.IsAny<CancellationToken>()), Times.Never);
+
+                this.versioningService.Verify(service => service.CreateCommitAsync(It.Is<IReadOnlyList<DataVersion>>(change => change[0].Payload.Id == UsageId), null,
+                    It.IsAny<Commit>(), It.IsAny<CancellationToken>()), Times.Once);
+            }
         }
 
         [Test]
         public async Task CreateProjectUsageAsync_WithIdentifierTakenAtTheHead_IsAConflict()
         {
-            this.versioningService.Setup(service => service.GetHeadCommitAsync(ProjectId, null, It.IsAny<CancellationToken>())).ReturnsAsync(new Commit { Id = OwnCommitId });
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { OwningProject = ProjectId, Head = OwnCommitId });
 
             this.dataRepository.Setup(repository => repository.ReadByIdAsync<SysML2.NET.Common.IData>(It.IsAny<IDataStoreTransaction>(), OwnCommitId, UsageId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProjectUsage { Id = UsageId });

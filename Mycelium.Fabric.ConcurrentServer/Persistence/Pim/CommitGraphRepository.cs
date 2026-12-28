@@ -172,7 +172,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// </summary>
         private const string MoveHeadSql = """
             UPDATE sysml2.branch SET head_commit_id = @new_head_id
-            WHERE id = @branch_id AND deleted IS NULL AND head_commit_id = @expected_head_id;
+            WHERE id = @branch_id AND deleted IS NULL AND head_commit_id IS NOT DISTINCT FROM @expected_head_id;
             """;
 
         /// <summary>
@@ -196,7 +196,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="expectedHeadId">The identifier of the head the new commit was built on.</param>
+        /// <param name="expectedHeadId">The identifier of the head the new commit was built on, or <c>null</c> when the branch had no commit.</param>
         /// <param name="newHeadId">The identifier of the new head.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>
@@ -208,7 +208,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// <remarks>
         /// The update locks the branch row, so a concurrent move waits for this transaction and then finds the head changed.
         /// </remarks>
-        public async Task<ErrorOr<Branch>> MoveHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid expectedHeadId, Guid newHeadId,
+        public async Task<ErrorOr<Branch>> MoveHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid? expectedHeadId, Guid newHeadId,
             CancellationToken cancellationToken)
         {
             var moved = await transaction.AsSqlTransaction().ExecuteNonQueryAsync(MoveHeadSql,

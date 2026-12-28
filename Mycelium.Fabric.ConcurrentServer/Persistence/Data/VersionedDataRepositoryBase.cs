@@ -244,13 +244,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         }
 
         /// <summary>
-        /// Creates a typed parameter.
+        /// Creates a typed parameter, <c>DBNull</c> standing for a <c>null</c> value.
         /// </summary>
         /// <param name="name">The name the SQL refers to the parameter by.</param>
         /// <param name="type">The <see cref="NpgsqlDbType"/> of the parameter.</param>
         /// <param name="value">The value of the parameter.</param>
         /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
-        protected static NpgsqlParameter CreateParameter(string name, NpgsqlDbType type, object value) => new(name, type) { Value = value };
+        protected static NpgsqlParameter CreateParameter(string name, NpgsqlDbType type, object value) => new(name, type) { Value = value ?? DBNull.Value };
 
         /// <summary>
         /// Creates the error that no commit has an identifier.

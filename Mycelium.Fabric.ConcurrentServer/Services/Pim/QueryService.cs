@@ -387,13 +387,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return condition.Errors;
             }
 
-            var commit = commitId.HasValue
-                ? await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, commitId.Value, cancellationToken)
-                : await this.VersioningService.GetHeadCommitAsync(projectId, null, cancellationToken);
+            var executedAt = await this.ReadExecutionCommitAsync(transaction, projectId, commitId, cancellationToken);
 
-            if (commit.IsError)
+            if (executedAt.IsError)
             {
-                return commit.Errors;
+                return executedAt.Errors;
+            }
+
+            if (executedAt.Value is not { } executionCommitId)
+            {
+                return new PagedResult<IData> { Records = [] };
             }
 
             List<SearchFilter> filters = [.. condition.Value];
@@ -405,10 +408,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
 
             return filters.Count switch
             {
-                0 => await this.DataRepository.ReadAsync<IData>(transaction, commit.Value.Id, queryParameters, cancellationToken),
-                1 => await this.DataRepository.ReadMatchingAsync(transaction, commit.Value.Id, filters[0], queryParameters, cancellationToken),
-                _ => await this.DataRepository.ReadMatchingAsync(transaction, commit.Value.Id, SearchFilter.And([.. filters]), queryParameters, cancellationToken)
+                0 => await this.DataRepository.ReadAsync<IData>(transaction, executionCommitId, queryParameters, cancellationToken),
+                1 => await this.DataRepository.ReadMatchingAsync(transaction, executionCommitId, filters[0], queryParameters, cancellationToken),
+                _ => await this.DataRepository.ReadMatchingAsync(transaction, executionCommitId, SearchFilter.And([.. filters]), queryParameters, cancellationToken)
             };
+        }
+
+        /// <summary>
+        /// Reads the commit a query of a project is executed at.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the reads take part in.</param>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <param name="commitId">The identifier of the commit, or <c>null</c> for the head of the default branch.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The identifier of the commit, <c>null</c> when the project has no commit yet, or the errors that prevented reading it.</returns>
+        private async Task<ErrorOr<Guid?>> ReadExecutionCommitAsync(IDataStoreTransaction transaction, Guid projectId, Guid? commitId, CancellationToken cancellationToken)
+        {
+            if (commitId.HasValue)
+            {
+                var commit = await ReadReferencedCommitAsync(this.CommitRepository, transaction, projectId, commitId.Value, cancellationToken);
+
+                return commit.IsError ? commit.Errors : commit.Value.Id;
+            }
+
+            var defaultBranch = await this.VersioningService.GetBranchOrDefaultAsync(projectId, null, cancellationToken);
+
+            return defaultBranch.IsError ? defaultBranch.Errors : defaultBranch.Value.Head;
         }
 
         /// <summary>

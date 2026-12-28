@@ -100,16 +100,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                     return Error.Validation("projectUsage.usedProject.invalid", $"The used project is the owning project {usedCommit.Value.OwningProject} of the used commit.");
                 }
 
-                var head = await this.VersioningService.GetHeadCommitAsync(projectId, branchId, cancellationToken);
+                var branch = await this.VersioningService.GetBranchOrDefaultAsync(projectId, branchId, cancellationToken);
 
-                if (head.IsError)
+                if (branch.IsError)
                 {
-                    return head.Errors;
+                    return branch.Errors;
                 }
 
-                if (projectUsage.Id != Guid.Empty)
+                if (projectUsage.Id != Guid.Empty && branch.Value.Head is { } headId)
                 {
-                    var existing = await this.DataRepository.ReadByIdAsync<IData>(transaction, head.Value.Id, projectUsage.Id, cancellationToken);
+                    var existing = await this.DataRepository.ReadByIdAsync<IData>(transaction, headId, projectUsage.Id, cancellationToken);
 
                     if (!existing.IsError)
                     {

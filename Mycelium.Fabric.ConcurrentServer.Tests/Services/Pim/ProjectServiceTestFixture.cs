@@ -49,8 +49,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
         private Mock<IBranchRepository> branchRepository;
 
-        private Mock<ICommitRepository> commitRepository;
-
         private Mock<IHeadRepository> headRepository;
 
         private ProjectService service;
@@ -63,7 +61,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.logger.Setup(logger => logger.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
             this.projectRepository = new Mock<IProjectRepository>(MockBehavior.Strict);
             this.branchRepository = new Mock<IBranchRepository>(MockBehavior.Strict);
-            this.commitRepository = new Mock<ICommitRepository>(MockBehavior.Strict);
             this.headRepository = new Mock<IHeadRepository>(MockBehavior.Strict);
 
             this.projectRepository.Setup(repository => repository.LockIdentifierAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -75,9 +72,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.projectRepository.Setup(repository => repository.UpdateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Project>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Project updated, CancellationToken _) => updated);
 
-            this.commitRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IDataStoreTransaction _, Commit created, CancellationToken _) => created);
-
             this.branchRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Branch>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((IDataStoreTransaction _, Branch created, CancellationToken _) => created);
 
@@ -85,7 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 .ReturnsAsync(Result.Success);
 
             this.service = new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, this.logger.Object);
+                this.branchRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, this.logger.Object);
         }
 
         [Test]
@@ -113,11 +107,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             this.branchRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(),
                 It.Is<Branch>(branch => branch.Id == created.Value.DefaultBranch && branch.Name == ProjectService.DefaultBranchName && branch.OwningProject == created.Value.Id
-                                        && branch.Head != Guid.Empty), It.IsAny<CancellationToken>()), Times.Once);
-
-            this.commitRepository.Verify(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(),
-                It.Is<Commit>(commit => commit.OwningProject == created.Value.Id && commit.PreviousCommits.Count == 0 && commit.Change.Count == 0),
-                    It.IsAny<CancellationToken>()), Times.Once);
+                                        && branch.Head == null), It.IsAny<CancellationToken>()), Times.Once);
 
             this.headRepository.Verify(repository => repository.CreateHeadAsync(It.IsAny<IDataStoreTransaction>(), created.Value.DefaultBranch, null,
                 It.IsAny<CancellationToken>()), Times.Once);
@@ -139,7 +129,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             var storeException = new InvalidOperationException("the store failed");
 
-            this.commitRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()))
+            this.branchRepository.Setup(repository => repository.CreateAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Branch>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Unexpected("store.failed", metadata: new Dictionary<string, object> { ["exception"] = storeException }));
 
             var failed = await this.service.CreateProjectAsync(new Project { Name = "the project" }, CancellationToken.None);
@@ -159,15 +149,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                    this.branchRepository.Object, this.commitRepository.Object, null, this.serviceMocks.PermissionService.Object, this.logger.Object),
+                    this.branchRepository.Object, null, this.serviceMocks.PermissionService.Object, this.logger.Object),
                     Throws.TypeOf<ArgumentNullException>());
 
                 Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                    this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, null, this.logger.Object),
+                    this.branchRepository.Object, this.headRepository.Object, null, this.logger.Object),
                     Throws.TypeOf<ArgumentNullException>());
 
                 Assert.That(() => new ProjectService(this.serviceMocks.DatabaseHandler.Object, this.serviceMocks.ProjectScope.Object, this.projectRepository.Object,
-                    this.branchRepository.Object, this.commitRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, null),
+                    this.branchRepository.Object, this.headRepository.Object, this.serviceMocks.PermissionService.Object, null),
                     Throws.TypeOf<ArgumentNullException>());
             }
 

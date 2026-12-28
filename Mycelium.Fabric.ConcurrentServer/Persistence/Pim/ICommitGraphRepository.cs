@@ -192,7 +192,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
-        /// <param name="expectedHeadId">The identifier of the head the new commit was built on.</param>
+        /// <param name="expectedHeadId">The identifier of the head the new commit was built on, or <c>null</c> when the branch had no commit.</param>
         /// <param name="newHeadId">The identifier of the new head.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The branch with its new head, or <see cref="ErrorType.Conflict"/> when another commit moved the head first.</returns>
@@ -200,6 +200,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Pim
         /// A compare-and-swap, so that of two commits built concurrently on the same head only one becomes the head and the other is
         /// rolled back rather than left orphaned.
         /// </remarks>
-        Task<ErrorOr<Branch>> MoveHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid expectedHeadId, Guid newHeadId, CancellationToken cancellationToken);
+        Task<ErrorOr<Branch>> MoveHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid? expectedHeadId, Guid newHeadId, CancellationToken cancellationToken);
     }
 }

@@ -65,7 +65,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             this.dataRepository = new Mock<IDataRepository>();
             this.versioningService = new Mock<IProjectDataVersioningService>();
 
-            this.versioningService.Setup(service => service.GetHeadCommitAsync(ProjectId, BranchId, It.IsAny<CancellationToken>())).ReturnsAsync(new Commit { Id = HeadCommitId });
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, BranchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { Id = BranchId, OwningProject = ProjectId, Head = HeadCommitId });
 
             this.versioningService.Setup(service => service.CreateCommitAsync(It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<Guid?>(), It.IsAny<Commit>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new Commit { Id = Guid.NewGuid() });
@@ -125,6 +126,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                     It.Is<IReadOnlyList<DataVersion>>(change => change.Count == 1 && change[0].Payload != relationship && change[0].Payload.Id != Guid.Empty
                                                                 && ((ExternalRelationship)change[0].Payload).ElementEnd == ElementId),
                     BranchId, It.Is<Commit>(template => template.OwningProject == ProjectId), It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.versioningService.Setup(service => service.GetBranchOrDefaultAsync(ProjectId, BranchId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Branch { Id = BranchId, OwningProject = ProjectId });
+
+            var headless = await this.service.CreateExternalRelationshipAsync(ProjectId, BranchId, relationship, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(headless.FirstError.Code, Is.EqualTo("externalRelationship.elementEnd.invalid"));
+
+                this.versioningService.Verify(service => service.CreateCommitAsync(It.IsAny<IReadOnlyList<DataVersion>>(), It.IsAny<Guid?>(), It.IsAny<Commit>(),
+                    It.IsAny<CancellationToken>()), Times.Once);
             }
         }
 
