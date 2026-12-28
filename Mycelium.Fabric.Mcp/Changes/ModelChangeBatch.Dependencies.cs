@@ -115,9 +115,16 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// Gets the <c>Refinement</c> metadata definition of the standard library.
         /// </summary>
         /// <returns>The metadata definition.</returns>
-        /// <exception cref="InvalidChangeException">Thrown when the standard library is not loaded.</exception>
+        /// <exception cref="InvalidChangeException">
+        /// Thrown when the standard library is not loaded, or when the model cannot reference it.
+        /// </exception>
         private PocoElement GetRefinementDefinition()
         {
+            if (!this.canReferenceLibrary)
+            {
+                throw new InvalidChangeException($"A refinement is marked with {DependencyExtensions.RefinementName}, which the standard library defines, but the server of the project does not hold the standard library yet: create the Dependency without isRefinement.");
+            }
+
             return this.standardLibrary.Resolve(DependencyExtensions.RefinementName)
                 ?? throw new InvalidChangeException($"A refinement is marked with {DependencyExtensions.RefinementName}, which the standard library defines, but the standard library could not be loaded: validate_model tells why. Create the Dependency without isRefinement.");
         }

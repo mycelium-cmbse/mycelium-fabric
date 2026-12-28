@@ -44,5 +44,10 @@ namespace Mycelium.Fabric.Mcp.Changes
         /// Gets the existing elements that a change of the batch would delete.
         /// </summary>
         public IReadOnlyList<ChangedElement> DeletedElements { get; init; } = [];
+
+        /// <summary>
+        /// Gets the version of the model on which the preview has been computed, as <c>IModelProvider.ModelVersion</c> gives it.
+        /// </summary>
+        public long ModelVersion { get; init; }
     }
 }

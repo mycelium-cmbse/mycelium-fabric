@@ -11,6 +11,8 @@ namespace Mycelium.Fabric.Mcp.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     using ModelContextProtocol;
 
@@ -61,6 +63,12 @@ namespace Mycelium.Fabric.Mcp.Services
         LibraryUnits Units { get; }
 
         /// <summary>
+        /// Gets the version of the loaded model: a number that changes each time the model is replaced, by a load, a reading from
+        /// the server or a commit, so that a preview made on an older model can be told apart.
+        /// </summary>
+        long ModelVersion { get; }
+
+        /// <summary>
         /// Loads the model stored at the given location, replacing the model loaded before.
         /// </summary>
         /// <param name="modelPath">The <see cref="Uri"/> of the JSON file that contains the model.</param>
@@ -71,6 +79,17 @@ namespace Mycelium.Fabric.Mcp.Services
         /// Thrown when <paramref name="modelPath"/> is not an absolute file <see cref="Uri"/>.
         /// </exception>
         void LoadModel(Uri modelPath);
+
+        /// <summary>
+        /// Reads the model again from the project of the server when the head of its default branch has moved, or for the first
+        /// time. Does nothing for a model loaded from a file.
+        /// </summary>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the reading.</param>
+        /// <returns>A <see cref="Task"/> that completes once the model is the one of the head.</returns>
+        /// <exception cref="McpException">
+        /// Thrown when the server cannot be reached or does not give the project; the model in memory is then kept.
+        /// </exception>
+        Task RefreshAsync(CancellationToken cancellationToken);
 
         /// <summary>
         /// Gets the element of the loaded model that has the given identifier.
@@ -149,6 +168,10 @@ namespace Mycelium.Fabric.Mcp.Services
         /// <exception cref="ArgumentException">
         /// Thrown when a <see cref="DataVersionRequest"/> has no identity, or a payload that is not the element of its
         /// identity. The model is then left unchanged.
+        /// </exception>
+        /// <exception cref="McpException">
+        /// Thrown when the model is read from a server that cannot be reached or refuses the commit. The model is then left
+        /// unchanged.
         /// </exception>
         Commit CreateCommit(CommitRequest commitRequest);
     }

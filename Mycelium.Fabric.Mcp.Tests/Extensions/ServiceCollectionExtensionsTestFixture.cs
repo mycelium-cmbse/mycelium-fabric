@@ -13,6 +13,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Extensions
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Net.Http;
     using System.Text.Json;
 
     using Microsoft.Extensions.Configuration;
@@ -37,6 +38,8 @@ namespace Mycelium.Fabric.Mcp.Tests.Extensions
     using Mycelium.Fabric.Mcp.Validation.Rules;
 
     using SysML2.NET.Serializer.Json;
+
+    using SySML2.NET.REST;
 
     using IModelLibraryLoader = SysML2.NET.Serializer.Xmi.IModelLibraryLoader;
     using ModelLibraryLoader = SysML2.NET.Serializer.Xmi.ModelLibraryLoader;
@@ -272,7 +275,52 @@ namespace Mycelium.Fabric.Mcp.Tests.Extensions
                 Assert.That(decideBatch.ProtocolTool.OutputSchema, Is.Not.Null);
                 Assert.That(decideBatch.Metadata.OfType<McpAppUiAttribute>(), Is.Not.Empty);
                 Assert.That(serverOptions.Filters.Request.CallToolFilters,
-                    Is.EqualTo(new McpRequestFilter<CallToolRequestParams, CallToolResult>[] { ToolArgumentChecker.CheckArguments }));
+                    Is.EqualTo(new McpRequestFilter<CallToolRequestParams, CallToolResult>[] { ToolArgumentChecker.CheckArguments, ModelRefresher.RefreshModel }));
+            }
+        }
+
+        [Test]
+        public void VerifyAddFabricMcpServerOnProject()
+        {
+            var projectId = Guid.Parse("0193b8a2-5f4e-7c1d-9a3b-2e6f8d4c1a70");
+            var services = new ServiceCollection();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => ((IServiceCollection)null).AddFabricMcpServer(new Uri("https://fabric.example.com/"), projectId), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => services.AddFabricMcpServer(null, projectId), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => services.AddFabricMcpServer(new Uri("fabric", UriKind.Relative), projectId), Throws.TypeOf<ArgumentException>());
+                Assert.That(() => services.AddFabricMcpServer(new Uri("https://fabric.example.com/"), Guid.Empty), Throws.TypeOf<ArgumentException>());
+                Assert.That(services, Has.Count.EqualTo(0));
+            }
+
+            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            services.AddLogging();
+
+            // The address is completed with the slash that the client needs.
+            var serverBuilder = services.AddFabricMcpServer(new Uri("https://fabric.example.com/api"), projectId);
+
+            using var serviceProvider = services.BuildServiceProvider();
+
+            var options = serviceProvider.GetRequiredService<IOptions<ServerProjectOptions>>().Value;
+            var httpClient = serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient(ServerProject.HttpClientName);
+            var modelProvider = serviceProvider.GetRequiredService<IModelProvider>();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(serverBuilder, Is.Not.Null);
+                Assert.That(options.Server, Is.EqualTo(new Uri("https://fabric.example.com/api/")));
+                Assert.That(options.Project, Is.EqualTo(projectId));
+                Assert.That(httpClient.BaseAddress, Is.EqualTo(options.Server));
+                Assert.That(serviceProvider.GetRequiredService<IPsmApiClient>(), Is.InstanceOf<PsmApiClient>());
+                Assert.That(serviceProvider.GetRequiredService<IServerProject>(), Is.InstanceOf<ServerProject>());
+                Assert.That(services.Count(descriptor => descriptor.ServiceType == typeof(IModelProvider)), Is.EqualTo(1));
+                Assert.That(services.Count(descriptor => descriptor.ServiceType == typeof(IModelChangeApplier)), Is.EqualTo(1));
+                Assert.That(serviceProvider.GetRequiredService<IModelChangeApplier>(), Is.InstanceOf<ModelChangeApplier>());
+                Assert.That(modelProvider, Is.InstanceOf<InMemoryModelProvider>());
+
+                // The model is read at the first call of a tool, not at the start.
+                Assert.That(modelProvider.Elements, Is.Empty);
             }
         }
 

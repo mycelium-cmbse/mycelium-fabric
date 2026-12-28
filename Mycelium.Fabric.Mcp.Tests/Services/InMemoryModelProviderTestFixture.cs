@@ -14,6 +14,8 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
     using System.IO;
     using System.Linq;
     using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     using ErrorOr;
 
@@ -97,6 +99,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
                 Assert.That(() => new InMemoryModelProvider(null, new DeSerializer(), StandardLibraryHelper.Empty), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new InMemoryModelProvider(this.changeApplier.Object, null, StandardLibraryHelper.Empty), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(() => new InMemoryModelProvider(this.changeApplier.Object, new DeSerializer(), null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => new InMemoryModelProvider(this.changeApplier.Object, new DeSerializer(), StandardLibraryHelper.Empty, null), Throws.TypeOf<ArgumentNullException>());
                 Assert.That(this.modelProvider.Elements, Has.Count.EqualTo(0));
                 Assert.That(this.modelProvider.RootElements, Has.Count.EqualTo(0));
                 Assert.That(this.modelProvider.ElementDtos, Has.Count.EqualTo(0));
@@ -116,6 +119,85 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
                 Assert.That(() => this.modelProvider.LoadModel(new Uri("https://example.com/Satellite.json")), Throws.TypeOf<ArgumentException>());
                 Assert.That(() => this.modelProvider.LoadModel(missingModelPath), Throws.TypeOf<FileNotFoundException>());
                 Assert.That(() => this.modelProvider.LoadModel(this.satelliteModelPath), Throws.Nothing);
+            }
+        }
+
+        [Test]
+        public async Task VerifyRefresh()
+        {
+            var firstCommitId = Guid.NewGuid();
+            var secondCommitId = Guid.NewGuid();
+            var secondDtos = ModelDtoHelper.ReadSatelliteDtos();
+            var sparesPackage = ModelDtoHelper.AddPackage(secondDtos, "Spares");
+
+            var serverProject = new Mock<IServerProject>();
+
+            serverProject.SetupSequence(project => project.GetHeadCommitIdAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(firstCommitId)
+                .ReturnsAsync(firstCommitId)
+                .ReturnsAsync(secondCommitId)
+                .ReturnsAsync(Guid.Empty);
+
+            serverProject.Setup(project => project.GetElementsAsync(firstCommitId, It.IsAny<CancellationToken>())).ReturnsAsync(ModelDtoHelper.ReadSatelliteDtos());
+            serverProject.Setup(project => project.GetElementsAsync(secondCommitId, It.IsAny<CancellationToken>())).ReturnsAsync(secondDtos);
+
+            var modelProvider = new InMemoryModelProvider(this.changeApplier.Object, new DeSerializer(), StandardLibraryHelper.Empty, serverProject.Object);
+
+            await modelProvider.RefreshAsync(CancellationToken.None);
+            var firstModel = modelProvider.Elements;
+
+            await modelProvider.RefreshAsync(CancellationToken.None);
+            var modelOfSameHead = modelProvider.Elements;
+
+            await modelProvider.RefreshAsync(CancellationToken.None);
+            var secondModel = modelProvider.Elements;
+            var readSparesPackage = modelProvider.GetElementById(sparesPackage.Id);
+
+            await modelProvider.RefreshAsync(CancellationToken.None);
+
+            // A model loaded from a file is not read again.
+            await this.modelProvider.RefreshAsync(CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(firstModel, Has.Count.EqualTo(548));
+                Assert.That(modelOfSameHead, Is.SameAs(firstModel));
+                Assert.That(secondModel, Has.Count.EqualTo(secondDtos.Count));
+                Assert.That(readSparesPackage, Is.Not.Null);
+                Assert.That(modelProvider.Elements, Is.Empty);
+                Assert.That(this.modelProvider.Elements, Is.Empty);
+                serverProject.Verify(project => project.GetElementsAsync(firstCommitId, It.IsAny<CancellationToken>()), Times.Once);
+                serverProject.Verify(project => project.GetElementsAsync(Guid.Empty, It.IsAny<CancellationToken>()), Times.Never);
+            }
+        }
+
+        [Test]
+        public async Task VerifyRefreshKeepsNewerModel()
+        {
+            var commitId = Guid.NewGuid();
+            var pendingElements = new TaskCompletionSource<IReadOnlyList<DtoElement>>();
+            var serverProject = new Mock<IServerProject>();
+
+            serverProject.SetupSequence(project => project.GetHeadCommitIdAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(commitId)
+                .ThrowsAsync(new McpException("The server cannot be reached."));
+
+            serverProject.Setup(project => project.GetElementsAsync(commitId, It.IsAny<CancellationToken>())).Returns(pendingElements.Task);
+
+            var modelProvider = new InMemoryModelProvider(this.changeApplier.Object, new DeSerializer(), StandardLibraryHelper.Empty, serverProject.Object);
+
+            // The model is replaced while the elements of the head are read: the reading must not overwrite it.
+            var refresh = modelProvider.RefreshAsync(CancellationToken.None);
+            modelProvider.LoadModel(this.satelliteModelPath);
+            var loadedModel = modelProvider.Elements;
+            pendingElements.SetResult([]);
+            await refresh;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(modelProvider.Elements, Is.SameAs(loadedModel));
+                Assert.That(() => modelProvider.RefreshAsync(CancellationToken.None), Throws.TypeOf<McpException>());
+                Assert.That(modelProvider.Elements, Is.SameAs(loadedModel));
             }
         }
 
@@ -368,6 +450,74 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
         }
 
         [Test]
+        public async Task VerifyApplyChangesOnServerProject()
+        {
+            var firstCommitId = Guid.NewGuid();
+            var secondCommitId = Guid.NewGuid();
+            var thirdCommitId = Guid.NewGuid();
+            var serverProject = new Mock<IServerProject>();
+
+            serverProject.SetupSequence(project => project.GetHeadCommitIdAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(firstCommitId)
+                .ReturnsAsync(secondCommitId)
+                .ReturnsAsync(thirdCommitId);
+
+            serverProject.Setup(project => project.GetElementsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(ModelDtoHelper.ReadSatelliteDtos);
+
+            serverProject.SetupSequence(project => project.CommitAsync(It.IsAny<CommitRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new McpException("The server has refused the request on the project: 409 Conflict"))
+                .ReturnsAsync(new Commit { Id = secondCommitId, PreviousCommit = [firstCommitId] })
+                .ReturnsAsync(new Commit { Id = thirdCommitId, PreviousCommit = [Guid.NewGuid()] });
+
+            var modelProvider = new InMemoryModelProvider(this.changeApplier.Object, new DeSerializer(), StandardLibraryHelper.Empty, serverProject.Object);
+            await modelProvider.RefreshAsync(CancellationToken.None);
+
+            var model = modelProvider.Elements;
+            var modelVersion = modelProvider.ModelVersion;
+
+            IReadOnlyList<ModelChange> changes = [new ModelChange { Identity = CameraId.ToString(), Payload = new ElementPayload { Name = "mainCamera" } }];
+            this.changeApplier.Setup(applier => applier.Apply(It.IsAny<IReadOnlyCollection<DtoElement>>(), changes, It.IsAny<Dictionary<string, Guid>>())).Returns(() => CreateCommitRequest(CreateDataVersion(CameraId, ReadRenamedCamera())));
+
+            // The server refuses the first commit: nothing changes.
+            var refusal = modelProvider.ApplyChanges(changes);
+            var modelAfterRefusal = modelProvider.Elements;
+            var versionAfterRefusal = modelProvider.ModelVersion;
+
+            // The server accepts the second one, made on the head read: the next call does not read the model again.
+            var result = modelProvider.ApplyChanges(changes);
+            var renamedCamera = modelProvider.GetElementById(CameraId);
+            var committedModel = modelProvider.Elements;
+            await modelProvider.RefreshAsync(CancellationToken.None);
+            var modelAfterOwnCommit = modelProvider.Elements;
+
+            // The third one follows a commit made elsewhere, which is not in memory: the next call reads the model again.
+            modelProvider.ApplyChanges(changes);
+            await modelProvider.RefreshAsync(CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(refusal.Applied, Is.False);
+                Assert.That(refusal.Problems, Is.EqualTo(["The server has refused the request on the project: 409 Conflict"]));
+                Assert.That(modelAfterRefusal, Is.SameAs(model));
+                Assert.That(versionAfterRefusal, Is.EqualTo(modelVersion));
+
+                Assert.That(result.Applied, Is.True);
+                Assert.That(renamedCamera.DeclaredName, Is.EqualTo("mainCamera"));
+                Assert.That(modelAfterOwnCommit, Is.SameAs(committedModel));
+                Assert.That(modelProvider.ModelVersion, Is.GreaterThan(modelVersion));
+
+                serverProject.Verify(project => project.CommitAsync(It.Is<CommitRequest>(request => !string.IsNullOrEmpty(request.Description)), It.IsAny<CancellationToken>()), Times.Exactly(3));
+                serverProject.Verify(project => project.GetElementsAsync(secondCommitId, It.IsAny<CancellationToken>()), Times.Never);
+                serverProject.Verify(project => project.GetElementsAsync(thirdCommitId, It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            // A commit created directly is sent to the server too, and a refusal is not hidden.
+            serverProject.Setup(project => project.CommitAsync(It.IsAny<CommitRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new McpException("The server cannot be reached."));
+
+            Assert.That(() => modelProvider.CreateCommit(CreateCommitRequest(CreateDataVersion(CameraId, ReadRenamedCamera()))), Throws.TypeOf<McpException>());
+        }
+
+        [Test]
         public void ApplyChanges_WithTemporaryNames_GivesTheNamesOfTheAppliedBatchesToTheNextOnes()
         {
             this.modelProvider.LoadModel(this.satelliteModelPath);
@@ -440,6 +590,7 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
             provider.LoadModel(this.satelliteModelPath);
             var spare = provider.ApplyChanges([new ModelChange { Identity = "spare", Payload = new ElementPayload { Type = "Package", Name = "Spare" } }]).CreatedElements.Single();
             var elements = provider.Elements;
+            var modelVersion = provider.ModelVersion;
 
             var preview = provider.PreviewChanges(
             [
@@ -457,6 +608,9 @@ namespace Mycelium.Fabric.Mcp.Tests.Services
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(preview.Problems, Is.Empty);
+                Assert.That(preview.ModelVersion, Is.EqualTo(modelVersion));
+                Assert.That(modelVersion, Is.EqualTo(2));
+                Assert.That(provider.ModelVersion, Is.EqualTo(modelVersion));
                 Assert.That(preview.CreatedElements.Select(created => created.QualifiedName), Is.EqualTo(["EOSat1::Architecture::eosat1::aocsSubsystem::starTracker"]));
                 Assert.That(preview.ModifiedElements, Is.EqualTo(new[] { new ChangedElement(CameraId, "EOSat1::Architecture::eosat1::payloadSubsystem::camera2", "PartUsage") }));
                 Assert.That(preview.DeletedElements, Is.EqualTo(new[] { new ChangedElement(spare.Id, "Spare", "Package") }));
