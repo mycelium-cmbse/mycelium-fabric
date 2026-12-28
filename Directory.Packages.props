@@ -11,6 +11,7 @@
     <ItemGroup>
         <PackageVersion Include="AGUI.Formatting" Version="1.0.1" />
         <PackageVersion Include="AGUI.Server" Version="1.0.1" />
+        <PackageVersion Include="Aspire.Hosting.Keycloak" Version="13.6.5-preview.1.26559.7" />
         <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="13.6.5" />
         <PackageVersion Include="Carter" Version="10.0.0" />
         <PackageVersion Include="CsvHelper" Version="33.1.0" />
@@ -44,6 +45,8 @@
         <PackageVersion Include="NUnit" Version="5.0.0" />
         <PackageVersion Include="NUnit.Console" Version="3.22.0" />
         <PackageVersion Include="NUnit3TestAdapter" Version="6.3.1" />
+        <PackageVersion Include="RichardSzalay.MockHttp" Version="7.1.0" />
+        <PackageVersion Include="Testcontainers.Keycloak" Version="4.16.0" />
         <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
         <PackageVersion Include="coverlet.collector" Version="10.1.0" />
         <PackageVersion Include="coverlet.msbuild" Version="10.1.0" />

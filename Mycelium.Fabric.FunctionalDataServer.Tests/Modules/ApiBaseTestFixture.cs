@@ -12,6 +12,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Security.Claims;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
@@ -24,9 +25,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Testing;
+    using Microsoft.IdentityModel.JsonWebTokens;
+
+    using Moq;
 
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Serialization;
+    using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
     using Mycelium.SDK.Serializer.Json;
@@ -38,6 +43,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     {
         private const string OperationId = "getOrganization";
 
+        private const string Subject = "test-subject";
+
         private static readonly Guid OrganizationId = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
         private static readonly IReadOnlyList<IThing> Things = [new Organization { Id = OrganizationId, Name = "organization" }];
@@ -45,6 +52,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         private DefaultHttpContext context;
 
         private FakeLogger<ApiBaseTestFixture> logger;
+
+        private Mock<IActingUserResolver> actingUserResolver;
 
         private CancellationTokenSource requestAborted;
 
@@ -70,6 +79,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             await TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status201Created, cancellationToken =>
             {
                 receivedToken = cancellationToken;
+
+                // The acting user is recorded before the operation runs.
+                this.VerifyResolved(Subject);
 
                 return Task.FromResult(ErrorOrFactory.From(Things));
             });
@@ -102,6 +114,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             EndpointInvocation.VerifyInformationLogged(this.logger, OperationId);
             Assert.That(this.logger.LatestRecord.Message, Is.EqualTo($"{OperationId} invoked"));
+
+            // A principal without a subject is resolved as none, and the operation still runs.
+            this.ResetContext();
+            this.context.User = new ClaimsPrincipal(new ClaimsIdentity());
+
+            await TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, _ => Task.FromResult(ErrorOrFactory.From(Things)));
+
+            Assert.That(await this.ReadBodyAsync(), Is.EqualTo(EndpointInvocation.Serialized(Things)));
+            this.VerifyResolved(null);
 
             // Every error type is answered with its status code, and logged once at the level that status calls for.
             (Error Error, int StatusCode, LogLevel Level)[] expectations =
@@ -153,6 +174,49 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         }
 
         [Test]
+        public async Task HandleAsync_WithErrorsOfTheActingUserResolver_AnswersThemWithoutCallingTheOperation()
+        {
+            var called = false;
+
+            Task<ErrorOr<Deleted>> Operation()
+            {
+                called = true;
+
+                return Task.FromResult<ErrorOr<Deleted>>(Result.Deleted);
+            }
+
+            Func<Task>[] handlings =
+            [
+                () => TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, _ => Operation()),
+                () => TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, ErrorOrFactory.From(42), (_, _) => Operation()),
+                () => TestApi.HandleNoContent(this.context, OperationId, this.logger, StatusCodes.Status204NoContent, _ => Operation()),
+                () => TestApi.HandleNoContent(this.context, OperationId, this.logger, StatusCodes.Status204NoContent, ErrorOrFactory.From(42), (_, _) => Operation())
+            ];
+
+            (Error Error, int StatusCode, LogLevel Level)[] expectations =
+            [
+                (Error.Validation("index.unknown", "no such index"), StatusCodes.Status400BadRequest, LogLevel.Warning),
+                (Error.Unexpected("store.unexpected", "the store broke"), StatusCodes.Status500InternalServerError, LogLevel.Error)
+            ];
+
+            foreach (var handling in handlings)
+            {
+                foreach (var (error, statusCode, level) in expectations)
+                {
+                    this.ResetContext();
+                    this.actingUserResolver.Setup(resolver => resolver.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(error);
+
+                    await handling();
+
+                    Assert.That(called, Is.False);
+                    await this.AssertErrorAsync(statusCode, $"{OperationId}: {error.Description}");
+                    EndpointInvocation.VerifyFailureLogged(this.logger, OperationId, level, error.Code);
+                    this.VerifyResolved(Subject);
+                }
+            }
+        }
+
+        [Test]
         public async Task VerifyHandleAsyncWithBody()
         {
             var receivedBody = 0;
@@ -160,6 +224,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             await TestApi.Handle(this.context, OperationId, this.logger, StatusCodes.Status200OK, ErrorOrFactory.From(42), (body, _) =>
             {
                 receivedBody = body;
+                this.VerifyResolved(Subject);
 
                 return Task.FromResult(ErrorOrFactory.From(Things));
             });
@@ -189,6 +254,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(called, Is.False);
             await this.AssertErrorAsync(StatusCodes.Status400BadRequest, $"{OperationId}: The request carries no body");
             EndpointInvocation.VerifyFailureLogged(this.logger, OperationId, LogLevel.Warning, RequestBodyErrors.BodyMissingCode);
+            this.actingUserResolver.VerifyNoOtherCalls();
 
             await Assert.ThatAsync(() => TestApi.Handle<int, IReadOnlyList<IThing>>(this.context, OperationId, this.logger, StatusCodes.Status200OK, 42, null),
                 Throws.TypeOf<ArgumentNullException>());
@@ -202,6 +268,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             await TestApi.HandleNoContent(this.context, OperationId, this.logger, StatusCodes.Status204NoContent, cancellationToken =>
             {
                 receivedToken = cancellationToken;
+                this.VerifyResolved(Subject);
 
                 return Task.FromResult<ErrorOr<Deleted>>(Result.Deleted);
             });
@@ -236,6 +303,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             await TestApi.HandleNoContent(this.context, OperationId, this.logger, StatusCodes.Status204NoContent, ErrorOrFactory.From(42), (body, _) =>
             {
                 receivedBody = body;
+                this.VerifyResolved(Subject);
 
                 return Task.FromResult<ErrorOr<Deleted>>(Result.Deleted);
             });
@@ -265,6 +333,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Assert.That(called, Is.False);
             await this.AssertErrorAsync(StatusCodes.Status400BadRequest, $"{OperationId}: The request body is not the JSON the route expects: it carries 2 objects");
             EndpointInvocation.VerifyFailureLogged(this.logger, OperationId, LogLevel.Warning, RequestBodyErrors.BodyInvalidCode);
+            this.actingUserResolver.VerifyNoOtherCalls();
 
             await Assert.ThatAsync(() => TestApi.HandleNoContent<int, Deleted>(this.context, OperationId, this.logger, StatusCodes.Status204NoContent, 42, null),
                 Throws.TypeOf<ArgumentNullException>());
@@ -273,10 +342,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         private void ResetContext()
         {
             this.logger = new FakeLogger<ApiBaseTestFixture>();
+            this.actingUserResolver = new Mock<IActingUserResolver>();
+            this.actingUserResolver.Setup(resolver => resolver.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success);
 
             this.context = new DefaultHttpContext
             {
-                RequestServices = new ServiceCollection().AddSingleton<IResponseNegotiator>(new JsonResponseNegotiator(new Serializer())).BuildServiceProvider(),
+                RequestServices = new ServiceCollection()
+                    .AddSingleton<IResponseNegotiator>(new JsonResponseNegotiator(new Serializer()))
+                    .AddSingleton(this.actingUserResolver.Object)
+                    .BuildServiceProvider(),
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Sub, Subject)])),
                 RequestAborted = this.requestAborted.Token,
                 Response =
                 {
@@ -285,6 +360,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             };
 
             this.context.Request.RouteValues["organizationId"] = OrganizationId;
+        }
+
+        private void VerifyResolved(string externalIdentifier)
+        {
+            this.actingUserResolver.Verify(resolver => resolver.ResolveAsync(externalIdentifier, this.requestAborted.Token), Times.Once);
+            this.actingUserResolver.VerifyNoOtherCalls();
         }
 
         private async Task<string> ReadBodyAsync()

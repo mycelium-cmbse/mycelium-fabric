@@ -21,7 +21,7 @@ namespace Mycelium.Fabric.Testing
     using Testcontainers.PostgreSql;
 
     /// <summary>
-    /// Starts the PostgreSQL container of the integration fixtures: the one container start of the solution. The container runs the
+    /// Starts the PostgreSQL container of the integration fixtures: the one PostgreSQL container start of the solution. The container runs the
     /// <c>postgres:18</c> image on the container engine that <c>DOCKER_HOST</c> names or, on Windows, on the first Docker or Podman named pipe that
     /// exists, with the server settings of its caller. When no container engine is available, <see cref="StartAsync"/> calls
     /// <see cref="Assert.Ignore(string)"/>, so that the fixtures depending on the container are ignored rather than failed.
@@ -141,7 +141,7 @@ namespace Mycelium.Fabric.Testing
         /// named pipe of <see cref="ContainerEngineEndpoints"/> that exists.
         /// </summary>
         /// <returns>The endpoint, or <see langword="null"/> to let Testcontainers apply its own discovery.</returns>
-        private static string ResolveContainerEngineEndpoint()
+        internal static string ResolveContainerEngineEndpoint()
         {
             var configuredHost = Environment.GetEnvironmentVariable("DOCKER_HOST");
 

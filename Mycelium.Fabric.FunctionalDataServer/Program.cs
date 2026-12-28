@@ -11,6 +11,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
 {
     using System;
     using System.Diagnostics.CodeAnalysis;
+    using System.Linq;
     using System.Runtime.ExceptionServices;
     using System.Threading.Tasks;
 
@@ -23,8 +24,10 @@ namespace Mycelium.Fabric.FunctionalDataServer
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Hosting;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.FunctionalDataServer.Http;
+    using Mycelium.Fabric.FunctionalDataServer.Identity;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
 
@@ -42,7 +45,10 @@ namespace Mycelium.Fabric.FunctionalDataServer
         /// <param name="args">The command-line configuration arguments.</param>
         /// <returns>A task that completes when the host stops.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
-        /// <exception cref="InvalidOperationException">The connection string is missing, blank or malformed, or host construction or database initialization fails.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The connection string is missing, blank or malformed, a required Keycloak setting is missing or blank, or host construction or database
+        /// initialization fails.
+        /// </exception>
         /// <exception cref="OperationCanceledException">Startup or execution is canceled.</exception>
         public static async Task Main(string[] args)
         {
@@ -52,16 +58,19 @@ namespace Mycelium.Fabric.FunctionalDataServer
         }
 
         /// <summary>
-        /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access and service registrations and
-        /// the HTTP surface, then resolves the data source from a scope of the built host so that a rejected connection string is logged and stops startup.
-        /// Once the data source resolves, the request pipeline is configured: negotiated error answers, routing, authentication and authorization, and
+        /// Builds, without starting it, the web host with the data source, the awaited database initialization, the Functional Data access and service registrations,
+        /// the HTTP surface and the identity provider access, then resolves the data source from a scope of the built host so that a rejected connection string is
+        /// logged and stops startup, and checks the required Keycloak settings, of which a missing or blank one is logged and stops startup as well.
+        /// Once both checks pass, the request pipeline is configured: negotiated error answers, routing, authentication and authorization, and
         /// the Carter modules. A request the authorization policy rejects is answered without a body, which the status code pages fill with the
         /// interface control document <c>Error</c> model.
         /// </summary>
         /// <param name="args">The command-line configuration arguments.</param>
         /// <returns>The built host.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
-        /// <exception cref="InvalidOperationException">The connection string is missing, blank or malformed, or host construction fails.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The connection string is missing, blank or malformed, a required Keycloak setting is missing or blank, or host construction fails.
+        /// </exception>
         internal static WebApplication CreateHost(string[] args)
         {
             ArgumentNullException.ThrowIfNull(args);
@@ -74,6 +83,7 @@ namespace Mycelium.Fabric.FunctionalDataServer
             builder.Services.AddFunctionalDataAccess();
             builder.Services.AddFunctionalDataServices();
             builder.Services.AddFunctionalDataHttp();
+            builder.Services.AddFunctionalDataIdentity();
 
             var host = builder.Build();
 
@@ -85,6 +95,15 @@ namespace Mycelium.Fabric.FunctionalDataServer
                 using IHost rejectedHost = host;
 
                 rejection.Throw();
+            }
+
+            var settingRejection = CheckKeycloakSettings(host);
+
+            if (settingRejection != null)
+            {
+                using IHost rejectedHost = host;
+
+                throw settingRejection;
             }
 
             host.UseExceptionHandler(_ => { });
@@ -135,6 +154,47 @@ namespace Mycelium.Fabric.FunctionalDataServer
 
                 return ExceptionDispatchInfo.Capture(exception);
             }
+        }
+
+        /// <summary>
+        /// Resolves <see cref="KeycloakOptions"/> from a scope of the built host, checks that its required settings are given and logs, through the host's logger,
+        /// the first one that is missing or blank.
+        /// </summary>
+        /// <param name="host">The built host, not yet started.</param>
+        /// <returns>
+        /// <see langword="null"/> when every required setting is given; otherwise the rejection, which names the setting and never its value, to be thrown.
+        /// </returns>
+        private static InvalidOperationException CheckKeycloakSettings(WebApplication host)
+        {
+            using var scope = host.Services.CreateScope();
+
+            var options = scope.ServiceProvider.GetRequiredService<IOptions<KeycloakOptions>>().Value;
+
+            (string Name, string Value)[] requiredSettings =
+            [
+                (nameof(KeycloakOptions.BaseAddress), options.BaseAddress),
+                (nameof(KeycloakOptions.Realm), options.Realm),
+                (nameof(KeycloakOptions.ClientId), options.ClientId),
+                (nameof(KeycloakOptions.ClientSecret), options.ClientSecret)
+            ];
+
+            var rejectedSetting = requiredSettings.Where(setting => string.IsNullOrWhiteSpace(setting.Value))
+                .Select(setting => $"{KeycloakOptions.SectionName}:{setting.Name}")
+                .FirstOrDefault();
+
+            if (rejectedSetting == null)
+            {
+                return null;
+            }
+
+            var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Program));
+
+            if (logger.IsEnabled(LogLevel.Error))
+            {
+                logger.LogError("The Functional Data server cannot start because its {Setting} setting is missing or blank", rejectedSetting);
+            }
+
+            return new InvalidOperationException($"The '{rejectedSetting}' setting is required.");
         }
 
         /// <summary>

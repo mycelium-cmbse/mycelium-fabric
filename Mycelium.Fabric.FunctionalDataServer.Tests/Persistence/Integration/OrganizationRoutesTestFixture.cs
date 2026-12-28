@@ -23,11 +23,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
 
-    using Moq;
-
     using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
-    using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
 
@@ -96,7 +93,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyGetOrganizations()
         {
-            using var client = CreateClient(this.factory);
+            using var client = this.CreateClient();
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Get, OrganizationsPath);
 
@@ -122,7 +119,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyGetOrganization()
         {
-            using var client = CreateClient(this.factory);
+            using var client = this.CreateClient();
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Get, this.OrganizationPath());
 
@@ -153,7 +150,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyDeleteOrganization()
         {
-            using var client = CreateClient(this.factory);
+            using var client = this.CreateClient();
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Delete, this.OrganizationPath());
 
@@ -180,8 +177,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
 
             var body = EndpointInvocation.Serialized([organization, policy, member]);
 
-            // No acting user is recorded in production yet, so the creation is refused and nothing is written.
-            using (var client = CreateClient(this.factory))
+            // No stored user has the subject of the token as its external identifier, so the creation is refused and nothing is written.
+            using (var client = this.CreateClient())
             {
                 var refused = await EndpointInvocation.SendAsync(client, HttpMethod.Post, OrganizationsPath, body: body);
 
@@ -195,8 +192,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(member.Id), Is.Zero);
             }
 
-            await using var actingFactory = this.CreateActingUserFactory();
-            using var actingClient = CreateClient(actingFactory);
+            // The seeded user has the subject of this token as its external identifier, so it is the acting user.
+            using var actingClient = this.CreateClient(this.seed.User.ExternalIdentifier);
 
             var invocation = await EndpointInvocation.SendAsync(actingClient, HttpMethod.Post, OrganizationsPath, body: body);
 
@@ -215,8 +212,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         {
             const string patch = """{"name":"renamed"}""";
 
-            // No acting user is recorded in production yet, so the update is refused and the stored name is kept.
-            using (var client = CreateClient(this.factory))
+            // No stored user has the subject of the token as its external identifier, so the update is refused and the stored name is kept.
+            using (var client = this.CreateClient())
             {
                 var refused = await EndpointInvocation.SendAsync(client, HttpMethod.Patch, this.OrganizationPath(), body: patch);
 
@@ -227,8 +224,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
                 Assert.That(Name(stored), Is.EqualTo(this.seed.Organization.Name));
             }
 
-            await using var actingFactory = this.CreateActingUserFactory();
-            using var actingClient = CreateClient(actingFactory);
+            // The seeded user has the subject of this token as its external identifier, so it is the acting user.
+            using var actingClient = this.CreateClient(this.seed.User.ExternalIdentifier);
 
             var invocation = await EndpointInvocation.SendAsync(actingClient, HttpMethod.Patch, this.OrganizationPath(), body: patch);
 
@@ -252,15 +249,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             invocation.AssertError(StatusCodes.Status404NotFound, "updateOrganization: ");
         }
 
-        private static HttpClient CreateClient(WebApplicationFactory<ApiBase> webApplicationFactory)
-        {
-            var client = webApplicationFactory.CreateClient();
-
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1)));
-
-            return client;
-        }
-
         private static List<Guid> Ids(EndpointInvocation invocation)
         {
             return [.. invocation.Payload().EnumerateArray().Select(thing => thing.GetProperty("@id").GetGuid())];
@@ -271,19 +259,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             return invocation.Payload()[0].GetProperty("name").GetString();
         }
 
-        private WebApplicationFactory<ApiBase> CreateActingUserFactory()
+        private HttpClient CreateClient(string subject = FunctionalDataApplicationFactory.Subject)
         {
-            var actingUserId = this.seed.User.Id;
-            var managedValueProvider = new Mock<IManagedValueProvider>();
+            var client = this.factory.CreateClient();
 
-            managedValueProvider.Setup(provider => provider.TryQueryActingUserId(out actingUserId)).Returns(true);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1), subject: subject));
 
-            // A test double records the stored user as the acting user, which production does not do yet.
-            return this.factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IManagedValueProvider>();
-                services.AddSingleton(managedValueProvider.Object);
-            }));
+            return client;
         }
 
         private string OrganizationPath()

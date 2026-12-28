@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
 
     using Carter;
@@ -19,6 +20,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
     using Microsoft.AspNetCore.Authorization;
     using Microsoft.AspNetCore.Authorization.Infrastructure;
     using Microsoft.AspNetCore.Diagnostics;
+    using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.Options;
 
@@ -78,6 +80,49 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Http
                 Assert.That(Registration<ISessionOperations>(services), Is.EqualTo((typeof(SessionOperations), ServiceLifetime.Scoped)));
                 Assert.That(Registration<IUsersOperations>(services), Is.EqualTo((typeof(UsersOperations), ServiceLifetime.Scoped)));
             }
+
+            var settings = new Dictionary<string, string>
+            {
+                ["Authentication:Schemes:Bearer:Authority"] = "https://identity.test/realms/test-realm",
+                ["Authentication:Schemes:Bearer:ValidIssuer"] = "https://issuer.test/realms/test-realm",
+                ["Authentication:Schemes:Bearer:ValidAudiences:0"] = "test-audience"
+            };
+
+            var bearer = BearerOptions(settings);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(bearer.Authority, Is.EqualTo("https://identity.test/realms/test-realm"));
+                Assert.That(bearer.TokenValidationParameters.ValidateIssuer, Is.True);
+                Assert.That(bearer.TokenValidationParameters.ValidIssuer, Is.EqualTo("https://issuer.test/realms/test-realm"));
+                Assert.That(bearer.TokenValidationParameters.ValidateAudience, Is.True);
+                Assert.That(bearer.TokenValidationParameters.ValidAudiences, Is.EqualTo(["test-audience"]));
+                Assert.That(bearer.RequireHttpsMetadata, Is.True);
+                Assert.That(bearer.MapInboundClaims, Is.False);
+            }
+
+            settings["Authentication:Schemes:Bearer:Authority"] = "http://identity.test/realms/test-realm";
+            settings["Authentication:Schemes:Bearer:RequireHttpsMetadata"] = "false";
+
+            bearer = BearerOptions(settings);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(bearer.Authority, Is.EqualTo("http://identity.test/realms/test-realm"));
+                Assert.That(bearer.RequireHttpsMetadata, Is.False);
+            }
+        }
+
+        private static JwtBearerOptions BearerOptions(Dictionary<string, string> settings)
+        {
+            var services = new ServiceCollection();
+
+            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
+            services.AddFunctionalDataHttp();
+
+            using var serviceProvider = services.BuildServiceProvider();
+
+            return serviceProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(JwtBearerDefaults.AuthenticationScheme);
         }
 
         private static (Type ImplementationType, ServiceLifetime Lifetime) Registration<TService>(ServiceCollection services)

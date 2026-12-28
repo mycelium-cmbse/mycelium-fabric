@@ -18,9 +18,11 @@
         <UserSecretsId>mycelium-fabric-apphost</UserSecretsId>
         <AspireUseCliBundle>true</AspireUseCliBundle>
         <AspireCliInvocationMode>DnxPinned</AspireCliInvocationMode>
+        <NoWarn>$(NoWarn);ASPIRECERTIFICATES001</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="Aspire.Hosting.Keycloak" />
         <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     </ItemGroup>
 

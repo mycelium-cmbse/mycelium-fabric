@@ -47,7 +47,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Http
             /// <c>ValidIssuer</c>), naming the identity provider the deployment is configured against. The interface control document (Mycelium Functional
             /// Data Service ICD 0.4.2) requires the token to be validated by this service on every request, so the fallback policy applies to every route
             /// that declares no policy of its own — all of them — and the framework answers <c>401</c> to a request without a valid token before any
-            /// handler runs.
+            /// handler runs. The principal keeps the claim types of the token, so that <see cref="ApiBase"/> reads its subject under <c>sub</c>.
             /// </para>
             /// </remarks>
             public IServiceCollection AddFunctionalDataHttp()
@@ -58,7 +58,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Http
                 services.RemoveAll<IResponseNegotiator>();
                 services.AddSingleton<IResponseNegotiator, JsonResponseNegotiator>();
                 services.AddExceptionHandler<NegotiatedExceptionHandler>();
-                services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+                services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options => options.MapInboundClaims = false);
 
                 services.AddAuthorizationBuilder()
                     .SetFallbackPolicy(new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme).RequireAuthenticatedUser().Build());

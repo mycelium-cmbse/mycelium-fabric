@@ -23,6 +23,7 @@
         <PackageReference Include="Moq" />
         <PackageReference Include="NUnit" />
         <PackageReference Include="NUnit3TestAdapter" />
+        <PackageReference Include="RichardSzalay.MockHttp" />
         <PackageReference Include="coverlet.collector" />
         <PackageReference Include="coverlet.msbuild" />
     </ItemGroup>
@@ -30,6 +31,10 @@
     <ItemGroup>
         <ProjectReference Include="../Mycelium.Fabric.FunctionalDataServer/Mycelium.Fabric.FunctionalDataServer.csproj" />
         <ProjectReference Include="../Mycelium.Fabric.Testing/Mycelium.Fabric.Testing.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="../docker/keycloak/mycelium-realm.json" Link="docker/keycloak/mycelium-realm.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>

@@ -14,8 +14,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using System.Linq;
     using System.Net.Http;
     using System.Net.Http.Headers;
+    using System.Threading;
 
     using Carter;
+
+    using ErrorOr;
 
     using Microsoft.AspNetCore.Mvc.Testing;
     using Microsoft.AspNetCore.TestHost;
@@ -26,6 +29,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.FunctionalDataServer.Modules;
+    using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
 
     using NUnit.Framework;
@@ -55,6 +59,11 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         /// </summary>
         internal static HttpClient AnonymousClient { get; private set; }
 
+        /// <summary>
+        /// Gets the mock that the frame of every module records the acting user through, which returns success unless a test sets it up otherwise.
+        /// </summary>
+        internal static Mock<IActingUserResolver> ActingUserResolver { get; } = new();
+
         internal static IReadOnlyCollection<Type> Modules => Loggers.Keys;
 
         internal static IReadOnlyCollection<Type> OperationInterfaces => OperationMocks.Keys;
@@ -83,11 +92,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             {
                 mock.Reset();
             }
+
+            ActingUserResolver.Reset();
+            ActingUserResolver.Setup(resolver => resolver.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Success);
         }
 
         [OneTimeSetUp]
         public void Start()
         {
+            ResetMocks();
+
             application = new FunctionalDataApplicationFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(RegisterDoubles));
 
             Client = application.CreateClient();
@@ -115,6 +129,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             {
                 services.AddSingleton(operations, mock.Object);
             }
+
+            services.AddSingleton(ActingUserResolver.Object);
         }
     }
 }
