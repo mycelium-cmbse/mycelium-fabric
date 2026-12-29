@@ -46,6 +46,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
         public const string DirectionParameter = "direction";
 
         /// <summary>
+        /// The query parameter telling whether the data of the project usages is left out of a navigation result.
+        /// </summary>
+        public const string ExcludeUsedParameter = "excludeUsed";
+
+        /// <summary>
         /// The RFC 7240 §2 request header carrying the client preferences.
         /// </summary>
         public const string PreferHeader = "Prefer";
@@ -187,6 +192,24 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
                 return TryParseName<Direction>(value.ToString(), out var direction)
                     ? direction
                     : Error.Validation("direction.invalid", $"The '{DirectionParameter}' query parameter must be one of 'in', 'out' or 'both'.");
+            }
+
+            /// <summary>
+            /// Reads whether the data of the project usages is left out, defaulting to <c>false</c> when absent.
+            /// </summary>
+            /// <returns>The flag, or the read errors.</returns>
+            public ErrorOr<bool> ReadExcludeUsed()
+            {
+                ArgumentNullException.ThrowIfNull(request);
+
+                if (!request.Query.TryGetValue(ExcludeUsedParameter, out var value))
+                {
+                    return false;
+                }
+
+                return bool.TryParse(value.ToString(), out var excludeUsed)
+                    ? excludeUsed
+                    : Error.Validation("excludeUsed.invalid", $"The '{ExcludeUsedParameter}' query parameter must be 'true' or 'false'.");
             }
 
             /// <summary>

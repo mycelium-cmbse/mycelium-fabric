@@ -27,7 +27,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
 
     using SysML2.NET.Common;
     using SysML2.NET.Core.DTO.Root.Elements;
-    using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
 
@@ -35,8 +34,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
     /// Implements the <see cref="IDataRepository"/> over the state of a commit and the <see cref="IDataDao"/> of each kind of data.
     /// </summary>
     /// <remarks>
-    /// Only non-derived properties are stored: an end that a metaclass redefines with a derived property is computed from the assembled
-    /// elements, not read here, so a relationship that relates an element only through such an end is not found by its stored ends.
+    /// Only non-derived properties are stored, so no read here selects on a derived value: the services compute those from the assembled elements.
     /// </remarks>
     public sealed class DataRepository : VersionedDataRepositoryBase, IDataRepository
     {
@@ -64,26 +62,6 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
                 SELECT incoming.identity_id FROM closure JOIN incoming ON incoming.target_identity = closure.identity_id
             )
             SELECT closure.identity_id FROM closure WHERE closure.identity_id <> ALL(@element_ids);
-            """;
-
-        /// <summary>
-        /// The SQL condition that keeps the versions of a relationship whose source is <c>@related_element_id</c>.
-        /// </summary>
-        private const string OutgoingCondition = """
-            (EXISTS (SELECT 1 FROM sysml2.relationship_source AS link
-                     WHERE link.project_id = data_version.project_id AND link.version_id = data_version.version_id AND link.target_identity = @related_element_id)
-             OR EXISTS (SELECT 1 FROM sysml2.dependency_client AS link
-                        WHERE link.project_id = data_version.project_id AND link.version_id = data_version.version_id AND link.target_identity = @related_element_id))
-            """;
-
-        /// <summary>
-        /// The SQL condition that keeps the versions of a relationship whose target is <c>@related_element_id</c>.
-        /// </summary>
-        private const string IncomingCondition = """
-            (EXISTS (SELECT 1 FROM sysml2.relationship_target AS link
-                     WHERE link.project_id = data_version.project_id AND link.version_id = data_version.version_id AND link.target_identity = @related_element_id)
-             OR EXISTS (SELECT 1 FROM sysml2.dependency_supplier AS link
-                        WHERE link.project_id = data_version.project_id AND link.version_id = data_version.version_id AND link.target_identity = @related_element_id))
             """;
 
         /// <summary>
@@ -275,29 +253,74 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             throw new NotSupportedException("Evaluating a query on the properties of the data of a commit (§7.2.4 executeQuery) is not implemented.");
 
         /// <summary>
-        /// Reads one page of the relationships that relate to an element at a commit.
+        /// Reads one page of the data of a given type with any of the given identifiers as it stands at a commit, ordered by identifier.
         /// </summary>
+        /// <typeparam name="TData">The type of data that is read.</typeparam>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
-        /// <param name="commitId">The identifier of the commit the relationships are read at.</param>
-        /// <param name="relatedElementId">The identifier of the element the relationships relate to.</param>
-        /// <param name="direction">The end the element is related by: <see cref="Direction.@out"/> a source, <see cref="Direction.@in"/> a target.</param>
+        /// <param name="commitId">The identifier of the commit the data is read at.</param>
+        /// <param name="dataIds">The identifiers of the data.</param>
         /// <param name="queryParameters">The paging parameters applied to the result.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The page of relationships, <see cref="ErrorType.NotFound"/> when the commit does not exist, or the errors the store raised.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="transaction"/> or <paramref name="queryParameters"/> is <c>null</c>.</exception>
+        /// <returns>The page of data, <see cref="ErrorType.NotFound"/> when the commit does not exist, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="transaction"/>, <paramref name="dataIds"/> or <paramref name="queryParameters"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
-        public Task<ErrorOr<PagedResult<IRelationship>>> ReadRelationshipsAsync(IDataStoreTransaction transaction, Guid commitId, Guid relatedElementId, Direction direction,
-            QueryParameters queryParameters, CancellationToken cancellationToken)
+        public Task<ErrorOr<PagedResult<TData>>> ReadPageByIdsAsync<TData>(IDataStoreTransaction transaction, Guid commitId, IReadOnlyCollection<Guid> dataIds,
+            QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData
         {
-            var condition = direction switch
-            {
-                Direction.@out => OutgoingCondition,
-                Direction.@in => IncomingCondition,
-                _ => $"({OutgoingCondition} OR {IncomingCondition})"
-            };
+            ArgumentNullException.ThrowIfNull(dataIds);
 
-            return this.ReadDataPageAsync<IRelationship>(transaction, commitId, condition, [CreateParameter("related_element_id", NpgsqlDbType.Uuid, relatedElementId)],
+            return this.ReadDataPageAsync<TData>(transaction, commitId, $"{StateKeyColumn} = ANY(@data_ids)", [new NpgsqlParameter<Guid[]>("data_ids", [.. dataIds.Distinct()])],
                 queryParameters, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads one page of the data of a given type with any of the given identifiers, each as it stands at the first of the commits that holds it, ordered
+        /// by identifier.
+        /// </summary>
+        /// <typeparam name="TData">The type of data that is read.</typeparam>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitIds">The identifiers of the commits the data is read at, in the order their versions take precedence.</param>
+        /// <param name="dataIds">The identifiers of the data, each held by one of the commits.</param>
+        /// <param name="queryParameters">The paging parameters applied to the result.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The page of data, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="commitIds"/>, <paramref name="dataIds"/> or <paramref name="queryParameters"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
+        /// <remarks>
+        /// The page is selected among the identifiers, then only its data is read, one commit after the other, so its cursors keep their meaning.
+        /// </remarks>
+        public async Task<ErrorOr<PagedResult<TData>>> ReadPageByIdsAsync<TData>(IDataStoreTransaction transaction, IReadOnlyList<Guid> commitIds,
+            IReadOnlyCollection<Guid> dataIds, QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData
+        {
+            ArgumentNullException.ThrowIfNull(commitIds);
+            ArgumentNullException.ThrowIfNull(dataIds);
+
+            var page = KeysetPage.From(queryParameters);
+
+            if (page.IsError)
+            {
+                return page.Errors;
+            }
+
+            var keys = page.Value.Select(dataIds);
+            Dictionary<Guid, TData> found = [];
+
+            foreach (var commitId in commitIds.TakeWhile(_ => found.Count < keys.Records.Count))
+            {
+                var read = await this.ReadByIdsAsync<TData>(transaction, commitId, [.. keys.Records.Where(key => !found.ContainsKey(key))], cancellationToken);
+
+                if (read.IsError)
+                {
+                    return read.Errors;
+                }
+
+                foreach (var data in read.Value)
+                {
+                    found.TryAdd(data.Id, data);
+                }
+            }
+
+            return new PagedResult<TData> { Records = [.. keys.Records.Where(found.ContainsKey).Select(key => found[key])], Next = keys.Next, Previous = keys.Previous };
         }
 
         /// <summary>

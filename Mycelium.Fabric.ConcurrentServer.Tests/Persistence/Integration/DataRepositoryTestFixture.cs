@@ -204,21 +204,64 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
-        public async Task VerifyReadRelationshipsAsync()
+        public async Task VerifyReadPageByIdsAsync()
         {
-            var incoming = await this.ReadRelationshipsAsync(this.supplier.Id, Direction.@in);
-            var outgoing = await this.ReadRelationshipsAsync(this.client.Id, Direction.@out);
-            var both = await this.ReadRelationshipsAsync(this.dependency.Id, Direction.both);
-            var bothFromSource = await this.ReadRelationshipsAsync(this.client.Id, Direction.both);
-            var none = await this.ReadRelationshipsAsync(this.supplier.Id, Direction.@out);
+            Guid[] relationshipIds = [this.membership.Id, this.dependency.Id, this.dependencyOnDependency.Id, this.annotation.Id];
+            Guid[] requestedIds = [.. relationshipIds, this.client.Id, this.usage.Id, Guid.NewGuid()];
+
+            List<Guid> paged = [];
+            var queryParameters = new QueryParameters { PageSize = 3 };
+            PagedResult<IRelationship> page;
+
+            do
+            {
+                page = (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IRelationship>(transaction, this.commit.Id, requestedIds,
+                    queryParameters, CancellationToken.None))).Value;
+                paged.AddRange(page.Records.Select(relationship => relationship.Id));
+                queryParameters = new QueryParameters { PageSize = 3, PageAfter = page.Next };
+            }
+            while (page.Next.HasValue);
+
+            var previous = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IRelationship>(transaction, this.commit.Id,
+                requestedIds, new QueryParameters { PageSize = 3, PageBefore = page.Previous }, CancellationToken.None));
+            var none = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IRelationship>(transaction, this.commit.Id, [],
+                new QueryParameters(), CancellationToken.None));
+            var unknownCommit = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IRelationship>(transaction, Guid.NewGuid(),
+                relationshipIds, new QueryParameters(), CancellationToken.None));
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(incoming.Select(relationship => relationship.Id), Is.EquivalentTo([this.dependency.Id, this.annotation.Id]));
-                Assert.That(outgoing.Select(relationship => relationship.Id), Is.EquivalentTo([this.dependency.Id, this.dependencyOnDependency.Id]));
-                Assert.That(both.Select(relationship => relationship.Id), Is.EqualTo([this.dependencyOnDependency.Id]));
-                Assert.That(bothFromSource.Select(relationship => relationship.Id), Is.EquivalentTo([this.dependency.Id, this.dependencyOnDependency.Id]));
-                Assert.That(none, Is.Empty);
+                Assert.That(paged, Is.EqualTo(relationshipIds.Order()));
+                Assert.That(previous.Value.Records.Select(relationship => relationship.Id), Is.EqualTo(relationshipIds.Order().Take(3)));
+                Assert.That(none.Value.Records, Is.Empty);
+                Assert.That(unknownCommit.FirstError.Code, Is.EqualTo("commit.notFound"));
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IRelationship>(null, this.commit.Id, null, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
+            }
+
+            var (libraryProject, libraryRoot, _) = await this.context.CreateProjectAsync();
+            var libraryElement = RepositoryTestContext.CreateNamespace("library");
+            var libraryCommit = await this.context.CommitAsync(libraryProject.Id, [libraryRoot.Id], [RepositoryTestContext.Version(libraryElement)]);
+            Guid[] commitIds = [this.commit.Id, libraryCommit.Id];
+            Guid[] modelIds = [this.client.Id, this.supplier.Id, libraryElement.Id];
+
+            var firstModelPage = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, commitIds, modelIds,
+                new QueryParameters { PageSize = 2 }, CancellationToken.None));
+            var lastModelPage = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, commitIds, modelIds,
+                new QueryParameters { PageSize = 2, PageAfter = firstModelPage.Value.Next }, CancellationToken.None));
+            var localOnly = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, [this.commit.Id], modelIds,
+                new QueryParameters(), CancellationToken.None));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(firstModelPage.Value.Records.Concat(lastModelPage.Value.Records).Select(element => element.Id), Is.EqualTo(modelIds.Order()));
+                Assert.That(firstModelPage.Value.Records, Has.Count.EqualTo(2));
+                Assert.That(lastModelPage.Value.Next, Is.Null);
+                Assert.That(localOnly.Value.Records.Select(element => element.Id), Is.EquivalentTo([this.client.Id, this.supplier.Id]));
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IElement>(null, null, modelIds, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IElement>(null, commitIds, null, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
             }
         }
 
@@ -280,9 +323,5 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             return data;
         }
-
-        private async Task<IReadOnlyList<IRelationship>> ReadRelationshipsAsync(Guid elementId, Direction direction) =>
-            (await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadRelationshipsAsync(transaction, this.commit.Id, elementId, direction, new QueryParameters(),
-                CancellationToken.None))).Value.Records;
     }
 }

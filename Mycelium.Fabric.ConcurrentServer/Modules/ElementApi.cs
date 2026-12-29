@@ -16,6 +16,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using Microsoft.AspNetCore.Mvc;
     using Microsoft.Extensions.Logging;
 
+    using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
@@ -37,6 +38,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
+        /// <remarks>
+        /// The <c>excludeUsed</c> query parameter, <c>false</c> when absent, leaves out the elements of the project usages.
+        /// </remarks>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
@@ -54,8 +58,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
             try
             {
+                var excludeUsed = context.Request.ReadExcludeUsed();
+
+                if (excludeUsed.IsError)
+                {
+                    await Failed(context, operationId, excludeUsed.Errors);
+
+                    return;
+                }
+
                 await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetElementsAsync(projectId, commitId, queryParameters, context.RequestAborted));
+                    queryParameters => navigationService.GetElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted));
             }
             catch (Exception exception)
             {
@@ -73,6 +86,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
+        /// <remarks>
+        /// The <c>excludeUsed</c> query parameter, <c>false</c> when absent, leaves out the elements of the project usages.
+        /// </remarks>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
@@ -90,7 +106,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
             try
             {
-                var outcome = await navigationService.GetElementByIdAsync(projectId, commitId, elementId, context.RequestAborted);
+                var excludeUsed = context.Request.ReadExcludeUsed();
+
+                if (excludeUsed.IsError)
+                {
+                    await Failed(context, operationId, excludeUsed.Errors);
+
+                    return;
+                }
+
+                var outcome = await navigationService.GetElementByIdAsync(projectId, commitId, elementId, excludeUsed.Value, context.RequestAborted);
 
                 await WriteAsync(context, operationId, outcome, StatusCodes.Status200OK);
             }
@@ -137,6 +162,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="navigationService">The <see cref="IElementNavigationService"/>.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
+        /// <remarks>
+        /// The <c>excludeUsed</c> query parameter, <c>false</c> when absent, leaves out the elements of the project usages.
+        /// </remarks>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
@@ -154,8 +182,17 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
             try
             {
+                var excludeUsed = context.Request.ReadExcludeUsed();
+
+                if (excludeUsed.IsError)
+                {
+                    await Failed(context, operationId, excludeUsed.Errors);
+
+                    return;
+                }
+
                 await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetRootElementsAsync(projectId, commitId, queryParameters, context.RequestAborted));
+                    queryParameters => navigationService.GetRootElementsAsync(projectId, commitId, excludeUsed.Value, queryParameters, context.RequestAborted));
             }
             catch (Exception exception)
             {

@@ -79,6 +79,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 .AddRequiredServices()
                 .AddCoreDataAccess()
                 .AddCoreDataServices()
+                .AddElementGraphs()
                 .AddPimServices()
                 .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         }

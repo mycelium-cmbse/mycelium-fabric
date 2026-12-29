@@ -145,6 +145,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         }
 
         /// <summary>
+        /// Selects the page among identities held in memory, bounded, ordered and limited as <see cref="Condition"/> and <see cref="OrderAndLimit"/> do in SQL.
+        /// </summary>
+        /// <param name="keys">The identities, without creation timestamp.</param>
+        /// <returns>The <see cref="PagedResult{T}"/> of the identities, in ascending order.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="keys"/> is <c>null</c>.</exception>
+        public PagedResult<Guid> Select(IEnumerable<Guid> keys)
+        {
+            ArgumentNullException.ThrowIfNull(keys);
+
+            var bounded = keys.Distinct().Where(this.IsWithinBounds);
+            var ordered = this.IsBackward ? bounded.OrderDescending() : bounded.Order();
+
+            return this.ToResult([.. this.IsLimited ? ordered.Take(this.Size + 1) : ordered], key => (DateTime.UnixEpoch, key));
+        }
+
+        /// <summary>
         /// Turns the rows read with <see cref="OrderAndLimit"/> into the page, with the cursors of the pages around it.
         /// </summary>
         /// <typeparam name="T">The type of the records.</typeparam>
@@ -207,5 +223,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Sql
         /// <returns>The <see cref="Page"/>.</returns>
         private static Page Encode((DateTime Created, Guid Id) cursor) =>
             Page.FromCursor((cursor.Created.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerMicrosecond, cursor.Id);
+
+        /// <summary>
+        /// Tells whether an identity without creation timestamp lies strictly between the cursors of the page.
+        /// </summary>
+        /// <param name="key">The identity.</param>
+        /// <returns><c>true</c> when the identity is after the <see cref="After"/> cursor and before the <see cref="Before"/> cursor that are set.</returns>
+        private bool IsWithinBounds(Guid key) =>
+            (this.After is not { } after || (DateTime.UnixEpoch, key).CompareTo(after) > 0) && (this.Before is not { } before || (DateTime.UnixEpoch, key).CompareTo(before) < 0);
     }
 }

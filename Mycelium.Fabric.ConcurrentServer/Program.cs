@@ -26,6 +26,7 @@ namespace Mycelium.Fabric.ConcurrentServer
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Sql;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using Npgsql;
@@ -41,8 +42,8 @@ namespace Mycelium.Fabric.ConcurrentServer
         /// <param name="args">The launch arguments</param>
         /// <exception cref="InvalidOperationException">The connection string to the SysML v2 database is not configured.</exception>
         /// <exception cref="OptionsValidationException">
-        /// The <see cref="PaginationOptions"/>, the <see cref="HeadPartitionReclaimerOptions"/>, the <see cref="ProjectDataVersioningOptions"/> or the
-        /// <c>ReverseProxy:KnownNetwork</c> are not valid when the host starts.
+        /// The <see cref="PaginationOptions"/>, the <see cref="HeadPartitionReclaimerOptions"/>, the <see cref="ProjectDataVersioningOptions"/>, the
+        /// <see cref="ElementGraphOptions"/> or the <c>ReverseProxy:KnownNetwork</c> are not valid when the host starts.
         /// </exception>
         public static void Main(string[] args)
         {
@@ -50,7 +51,7 @@ namespace Mycelium.Fabric.ConcurrentServer
 
             builder.Services.AddLogging();
             builder.Services.AddExceptionHandler<NegotiatedExceptionHandler>();
-            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddPimServices().AddStandardLibraries()
+            builder.Services.AddRequiredServices().AddCoreDataAccess().AddCoreDataServices().AddElementGraphs().AddPimServices().AddStandardLibraries()
                 .AddReverseProxyOptions(builder.Configuration);
             builder.Services.AddHealthChecks();
 
@@ -59,6 +60,8 @@ namespace Mycelium.Fabric.ConcurrentServer
             builder.Services.AddOptions<HeadPartitionReclaimerOptions>().BindConfiguration(HeadPartitionReclaimerOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<HeadPartitionReclaimerOptions>, HeadPartitionReclaimerOptionsValidator>();            builder.Services.AddOptions<ProjectDataVersioningOptions>().BindConfiguration(ProjectDataVersioningOptions.SectionName).ValidateOnStart();
             builder.Services.AddSingleton<IValidateOptions<ProjectDataVersioningOptions>, ProjectDataVersioningOptionsValidator>();
+            builder.Services.AddOptions<ElementGraphOptions>().BindConfiguration(ElementGraphOptions.SectionName).ValidateOnStart();
+            builder.Services.AddSingleton<IValidateOptions<ElementGraphOptions>, ElementGraphOptionsValidator>();
 
             var schemaConnectionString = builder.Configuration.GetConnectionString(SqlSchemaMigrator.ConnectionStringName);
 
@@ -78,6 +81,7 @@ namespace Mycelium.Fabric.ConcurrentServer
             builder.Services.AddSingleton<ISqlSchemaMigrator, SqlSchemaMigrator>();
             builder.Services.AddHostedService<SqlSchemaInitializer>();
             builder.Services.AddHostedService<HeadPartitionReclaimer>();
+            builder.Services.AddHostedService<ElementGraphCacheCompactor>();
             builder.Services.AddHostedService<StandardLibraryProvisioner>();
 
             var app = builder.Build();

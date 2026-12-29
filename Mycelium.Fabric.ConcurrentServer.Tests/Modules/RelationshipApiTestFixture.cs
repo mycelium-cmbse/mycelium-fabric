@@ -85,8 +85,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         public async Task VerifyGetRelationshipsByProjectCommitRelatedElement()
         {
             this.navigationService
-                .Setup(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, It.IsAny<Direction>(), It.IsAny<QueryParameters>(),
-                    It.IsAny<CancellationToken>()))
+                .Setup(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, It.IsAny<Direction>(), It.IsAny<bool>(),
+                    It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PagedResult<IRelationship> { Records = [Record()] });
 
             var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
@@ -96,7 +96,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             invocation.AssertPayload(StatusCodes.Status200OK, RelationshipId.ToString());
 
-            this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, Direction.@out,
+            this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, Direction.@out, false,
                 It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
 
             // An absent direction is served as both, the widest of the three allowable values.
@@ -105,8 +105,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             invocation.AssertPayload(StatusCodes.Status200OK, RelationshipId.ToString());
 
-            this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, Direction.both,
+            this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, Direction.both, false,
                 It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+                $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships?direction=in&excludeUsed=true");
+
+            invocation.AssertPayload(StatusCodes.Status200OK, RelationshipId.ToString());
+
+            this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, Direction.@in, true,
+                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+                $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships?excludeUsed=1");
+
+            invocation.AssertError(StatusCodes.Status400BadRequest, "getRelationshipsByProjectCommitRelatedElement");
 
             // A direction outside {in, out, both} is rejected without reaching the service.
             invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
@@ -115,7 +128,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status400BadRequest, "getRelationshipsByProjectCommitRelatedElement");
 
             this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, It.IsAny<Direction>(),
-                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+                It.IsAny<bool>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
         }
     }
 }

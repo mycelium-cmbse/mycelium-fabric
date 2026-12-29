@@ -19,6 +19,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.Extensions.DependencyInjection.Extensions;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Options;
 
     using Mycelium.Fabric.Common.DependencyInjection;
     using Mycelium.Fabric.ConcurrentServer.Library;
@@ -28,11 +29,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
     using Mycelium.Fabric.ConcurrentServer.Services;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.SDK.Library;
 
     using SysML2.NET.Serializer.Json;
+
+    using ZiggyCreatures.Caching.Fusion;
 
     using IModelLibraryLoader = SysML2.NET.Serializer.Xmi.IModelLibraryLoader;
     using ModelLibraryLoader = SysML2.NET.Serializer.Xmi.ModelLibraryLoader;
@@ -91,6 +95,36 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                 services.AddSingleton<IChangeExpander, ChangeExpander>();
                 services.AddSingleton<IChangeValidator, ChangeValidator>();
                 services.AddSingleton<IReferenceCatalog, ReferenceCatalog>();
+
+                return services;
+            }
+
+            /// <summary>
+            /// Registers the <see cref="IFusionCache"/> of the element graphs over the size-limited <see cref="IElementGraphMemoryCache"/>, the
+            /// <see cref="ILibraryGraphRegistry"/> of the standard library graphs, and the per-request <see cref="IElementGraphProvider"/> that reads through them.
+            /// </summary>
+            /// <returns>The same service collection, so that registrations chain.</returns>
+            /// <exception cref="ArgumentNullException">The service collection is <c>null</c>.</exception>
+            /// <remarks>
+            /// A cache with a size limit refuses an entry without a size, so every default entry, the tag entries included, is given one.
+            /// </remarks>
+            public IServiceCollection AddElementGraphs()
+            {
+                ArgumentNullException.ThrowIfNull(services);
+
+                services.AddSingleton<IElementGraphMemoryCache, ElementGraphMemoryCache>();
+                services.AddSingleton<ILibraryGraphRegistry, LibraryGraphRegistry>();
+
+                services.AddFusionCache(ElementGraphProvider.CacheName)
+                    .WithMemoryCache(serviceProvider => serviceProvider.GetRequiredService<IElementGraphMemoryCache>())
+                    .WithOptions((serviceProvider, options) =>
+                    {
+                        options.DefaultEntryOptions = new FusionCacheEntryOptions(serviceProvider.GetRequiredService<IOptions<ElementGraphOptions>>().Value.Duration) { Size = 1 };
+                        options.TagsDefaultEntryOptions.Size = 1;
+                    })
+                    .AsKeyedServiceByCacheName();
+
+                services.AddScoped<IElementGraphProvider, ElementGraphProvider>();
 
                 return services;
             }
