@@ -115,6 +115,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Extensions
                 services.AddSingleton<IElementGraphMemoryCache, ElementGraphMemoryCache>();
                 services.AddSingleton<ILibraryGraphRegistry, LibraryGraphRegistry>();
 
+                services.AddFusionCache(LibraryGraphRegistry.CacheName).AsKeyedServiceByCacheName();
+
                 services.AddFusionCache(ElementGraphProvider.CacheName)
                     .WithMemoryCache(serviceProvider => serviceProvider.GetRequiredService<IElementGraphMemoryCache>())
                     .WithOptions((serviceProvider, options) =>

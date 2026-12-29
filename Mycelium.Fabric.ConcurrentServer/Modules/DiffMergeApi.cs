@@ -240,6 +240,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             IElementGraphService elementGraphService, Guid projectId, Guid baseCommitId, Guid compareCommitId, IReadOnlyList<ChangeType> changeTypes,
             QueryParameters queryParameters)
         {
+            VaryByPreference(context);
+
             var cancellationToken = context.RequestAborted;
             var differences = await versioningService.DiffCommitsAsync(baseCommitId, compareCommitId, changeTypes, queryParameters, cancellationToken);
 
@@ -261,10 +263,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
             var versions = await versioningService.GetDataVersionsByIdsAsync(projectId, versionIds, cancellationToken);
 
             versions = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, baseCommitId, versions,
-                (graph, referenced) => WithDerivedProperties(graph, referenced, baseVersionIds.Contains));
+                (graph, versionsRead, token) => WithDerivedProperties(graph, versionsRead, baseVersionIds.Contains, token));
 
             versions = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, compareCommitId, versions,
-                (graph, referenced) => WithDerivedProperties(graph, referenced, versionId => !baseVersionIds.Contains(versionId)));
+                (graph, versionsRead, token) => WithDerivedProperties(graph, versionsRead, versionId => !baseVersionIds.Contains(versionId), token));
 
             return versions.IsError ? versions.Errors : ToPsm(differences.Value, versions.Value);
         }
@@ -370,14 +372,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="graph">The <see cref="ElementGraph"/> of the commit the selected versions are compared at.</param>
         /// <param name="versions">The versions the differences reference.</param>
         /// <param name="isSelected">Whether a version, by identifier, is compared at the commit of <paramref name="graph"/>.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
         /// <returns>The <paramref name="versions"/>.</returns>
         private static IReadOnlyList<SysML2.NET.PIM.DTO.DataVersion> WithDerivedProperties(ElementGraph graph, IReadOnlyList<SysML2.NET.PIM.DTO.DataVersion> versions,
-            Func<Guid, bool> isSelected)
+            Func<Guid, bool> isSelected, CancellationToken cancellationToken)
         {
-            foreach (var version in versions.Where(version => isSelected(version.Id)))
-            {
-                WithDerivedProperties(graph, version);
-            }
+            DerivePayloads(graph, [.. versions.Where(version => isSelected(version.Id))], cancellationToken);
 
             return versions;
         }

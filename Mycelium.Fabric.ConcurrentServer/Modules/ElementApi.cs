@@ -119,8 +119,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 }
 
                 var outcome = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
-                    await navigationService.GetElementByIdAsync(projectId, commitId, elementId, excludeUsed.Value, context.RequestAborted),
-                    static (graph, element) => graph.WithDerivedProperties(element));
+                    await navigationService.GetElementByIdAsync(projectId, commitId, elementId, excludeUsed.Value, context.RequestAborted), WithDerivedProperties);
 
                 await WriteAsync(context, operationId, outcome, StatusCodes.Status200OK);
             }

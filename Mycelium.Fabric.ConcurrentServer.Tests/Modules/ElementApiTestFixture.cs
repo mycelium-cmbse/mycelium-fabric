@@ -26,6 +26,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
+    using SysML2.NET.Core.DTO.Core.Features;
+    using SysML2.NET.Core.DTO.Kernel.DataTypes;
     using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Parts;
@@ -115,7 +117,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
         {
             this.navigationService
                 .Setup(service => service.GetElementsAsync(ProjectId, CommitId, false, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new PagedResult<IElement> { Records = [Record().Value] });
+                .ReturnsAsync(new PagedResult<IElement> { Records = [Record().Value], Next = Page.FromCursor(1, ElementId), Previous = Page.FromCursor(2, ElementId) });
 
             var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements");
 
@@ -137,6 +139,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             {
                 Assert.That(invocation.Payload()[0].GetProperty("qualifiedName").GetString(), Is.EqualTo("Package::Vehicle"));
                 Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+                Assert.That(invocation.Link, Does.Contain("rel=\"next\"").And.Contain("rel=\"prev\""));
             }
 
             this.navigationService
@@ -161,6 +164,34 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             this.navigationService.Verify(service => service.GetElementsAsync(ProjectId, CommitId, It.IsAny<bool>(), It.IsAny<QueryParameters>(),
                 It.IsAny<CancellationToken>()), Times.Exactly(4));
+        }
+
+        [Test]
+        public async Task GetElementsByProjectCommit_ExcludingUsedWithDerivedProperties_DerivesFromTheUsedElements()
+        {
+            var real = new DataType { Id = Guid.NewGuid(), DeclaredName = "Real" };
+            var mass = new Feature { Id = ElementId, DeclaredName = "mass" };
+            var typing = new FeatureTyping { Id = Guid.NewGuid(), OwningRelatedElement = mass.Id, TypedFeature = mass.Id, Type = real.Id };
+            mass.OwnedRelationship = [typing.Id];
+
+            var library = LibraryGraph.Assemble([Guid.NewGuid()], [real], LibraryGraph.Empty).Value;
+
+            this.elementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ElementGraph.Assemble(CommitId, [mass, typing], library));
+
+            this.navigationService
+                .Setup(service => service.GetElementsAsync(ProjectId, CommitId, true, It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<IElement> { Records = [mass, typing] });
+
+            var invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/elements?excludeUsed=true",
+                prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload().GetArrayLength(), Is.EqualTo(2));
+                Assert.That(invocation.Payload()[0].GetProperty("type")[0].GetProperty("@id").GetString(), Is.EqualTo(real.Id.ToString()));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+            }
         }
 
         [Test]

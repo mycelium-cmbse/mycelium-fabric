@@ -12,6 +12,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     using Mycelium.Fabric.ConcurrentServer.Services.Graph;
 
@@ -143,7 +145,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
         }
 
         [Test]
-        public void VerifyWithDerivedProperties()
+        public async Task VerifyWithDerivedProperties()
         {
             var root = new Namespace { Id = Guid.NewGuid() };
             var membership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = root.Id };
@@ -152,25 +154,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
             membership.OwnedRelatedElement = [package.Id];
 
             var graph = ElementGraph.Assemble(CommitId, [root, membership, package], this.library).Value;
-            var derived = graph.WithDerivedProperties<IElement>(new Namespace { Id = package.Id });
+            var unknown = new Namespace { Id = Guid.NewGuid(), DeclaredName = "Unknown" };
+            IElement[] elements = [new Namespace { Id = package.Id }, unknown, new Classifier { Id = this.real.Id }];
+            var derived = graph.WithDerivedProperties(elements, CancellationToken.None);
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(derived, Is.TypeOf<Namespace>());
-                Assert.That(derived.qualifiedName, Is.EqualTo("Package"));
-                Assert.That(derived.owner, Is.EqualTo(root.Id));
-                Assert.That(derived.DeclaredName, Is.EqualTo("Package"));
-                Assert.That(graph.WithDerivedProperties<IElement>(new Classifier { Id = this.real.Id }).name, Is.EqualTo("Real"));
+                Assert.That(derived, Has.Count.EqualTo(3));
+                Assert.That(derived[0], Is.TypeOf<Namespace>());
+                Assert.That(derived[0].qualifiedName, Is.EqualTo("Package"));
+                Assert.That(derived[0].owner, Is.EqualTo(root.Id));
+                Assert.That(derived[0].DeclaredName, Is.EqualTo("Package"));
+                Assert.That(derived[1], Is.SameAs(unknown));
+                Assert.That(derived[2].name, Is.EqualTo("Real"));
             }
 
-            var unknown = new Namespace { Id = Guid.NewGuid(), DeclaredName = "Unknown" };
+            var concurrent = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => graph.WithDerivedProperties(elements, CancellationToken.None))));
+
+            Assert.That(concurrent.Select(result => (result[0].qualifiedName, result[0].owner, result[2].name)), Is.All.EqualTo(("Package", (Guid?)root.Id, "Real")));
+
             IData usage = new ProjectUsage { Id = Guid.NewGuid() };
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(graph.WithDerivedProperties<IElement>(unknown), Is.SameAs(unknown));
-                Assert.That(graph.WithDerivedProperties(usage), Is.SameAs(usage));
-                Assert.That(graph.WithDerivedProperties<IData>(null), Is.Null);
+                Assert.That(graph.WithDerivedProperties([usage, null], CancellationToken.None), Is.EqualTo([usage, null]));
+                Assert.That(() => graph.WithDerivedProperties<IData>(null, CancellationToken.None), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => graph.WithDerivedProperties(elements, new CancellationToken(true)), Throws.TypeOf<OperationCanceledException>());
             }
         }
 

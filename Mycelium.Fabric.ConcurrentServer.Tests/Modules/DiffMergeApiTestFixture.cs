@@ -270,6 +270,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
             }
 
+            EndpointHost.ElementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CompareCommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("elementGraph.referenceUnresolved", "The elements of the compare commit could not be assembled."));
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+                $"/projects/{ProjectId}/commits/{CompareCommitId}/diff?baseCommitId={BaseCommitId}", prefer: "include-derived");
+
+            invocation.AssertError(StatusCodes.Status500InternalServerError, "diff");
+
+            Assert.That(invocation.PreferenceApplied, Is.Empty);
+
             // A referenced version the store does not hold is a server fault, not a difference without data.
             this.versioningService
                 .Setup(service => service.GetDataVersionsByIdsAsync(ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
@@ -290,8 +300,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             invocation.AssertPayload(StatusCodes.Status200OK);
 
+            Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
+
             this.versioningService.Verify(service => service.GetDataVersionsByIdsAsync(It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()),
-                Times.Exactly(3));
+                Times.Exactly(4));
 
             // baseCommit is a required input of diffCommits, and a change type is named, never numbered.
             foreach (var query in new[] { string.Empty, $"?baseCommitId={BaseCommitId}&changeTypes=1" })
@@ -312,7 +324,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status404NotFound, "diff");
 
             this.versioningService.Verify(service => service.DiffCommitsAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<ChangeType>>(),
-                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+                It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(5));
         }
     }
 }

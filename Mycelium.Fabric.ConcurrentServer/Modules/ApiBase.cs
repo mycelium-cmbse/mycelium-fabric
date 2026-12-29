@@ -12,6 +12,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
 
     using Carter.Response;
@@ -294,18 +295,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// The response varies with the <c>Prefer</c> header and, when it honours the preference, acknowledges it in <c>Preference-Applied</c> (RFC 7240 §2, §3).
         /// </remarks>
         protected static async Task<ErrorOr<TResult>> WithDerivedPropertiesAsync<TResult>(HttpContext context, IElementGraphService elementGraphService, Guid projectId,
-            Guid commitId, ErrorOr<TResult> outcome, Func<ElementGraph, TResult, TResult> include)
+            Guid commitId, ErrorOr<TResult> outcome, Func<ElementGraph, TResult, CancellationToken, TResult> include)
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(elementGraphService);
             ArgumentNullException.ThrowIfNull(include);
 
-            var vary = context.Response.Headers.Vary;
-
-            if (!vary.Contains(PreferenceHeaders.Prefer, StringComparer.OrdinalIgnoreCase))
-            {
-                context.Response.Headers.Vary = StringValues.Concat(vary, PreferenceHeaders.Prefer);
-            }
+            VaryByPreference(context);
 
             if (outcome.IsError || !context.Request.PrefersDerivedProperties())
             {
@@ -319,9 +315,41 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 return graph.Errors;
             }
 
+            var derived = include(graph.Value, outcome.Value, context.RequestAborted);
             context.Response.Headers[PreferenceHeaders.PreferenceApplied] = PreferenceHeaders.IncludeDerived;
 
-            return include(graph.Value, outcome.Value);
+            return derived;
+        }
+
+        /// <summary>
+        /// Tells caches that the response varies with the <c>Prefer</c> header of the request (RFC 7240 §2).
+        /// </summary>
+        /// <param name="context">The <see cref="HttpContext" /> of the request.</param>
+        protected static void VaryByPreference(HttpContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            var vary = context.Response.Headers.Vary;
+
+            if (!vary.Contains(PreferenceHeaders.Prefer, StringComparer.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.Vary = StringValues.Concat(vary, PreferenceHeaders.Prefer);
+            }
+        }
+
+        /// <summary>
+        /// Replaces an element by the one carrying its derived properties.
+        /// </summary>
+        /// <typeparam name="TData">The type of the element.</typeparam>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the element is read at.</param>
+        /// <param name="data">The element.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
+        /// <returns>The element with its derived properties.</returns>
+        protected static TData WithDerivedProperties<TData>(ElementGraph graph, TData data, CancellationToken cancellationToken) where TData : class, IData
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+
+            return graph.WithDerivedProperties([data], cancellationToken)[0];
         }
 
         /// <summary>
@@ -330,29 +358,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <typeparam name="TData">The data the page carries.</typeparam>
         /// <param name="graph">The <see cref="ElementGraph"/> of the commit the page is read at.</param>
         /// <param name="page">The page.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
         /// <returns>The page, with the same cursors.</returns>
-        protected static PagedResult<TData> WithDerivedProperties<TData>(ElementGraph graph, PagedResult<TData> page) where TData : class, IData
+        protected static PagedResult<TData> WithDerivedProperties<TData>(ElementGraph graph, PagedResult<TData> page, CancellationToken cancellationToken)
+            where TData : class, IData
         {
             ArgumentNullException.ThrowIfNull(graph);
             ArgumentNullException.ThrowIfNull(page);
 
-            return new PagedResult<TData> { Records = [.. page.Records.Select(graph.WithDerivedProperties)], Next = page.Next, Previous = page.Previous };
+            return new PagedResult<TData> { Records = graph.WithDerivedProperties(page.Records ?? [], cancellationToken), Next = page.Next, Previous = page.Previous };
         }
 
         /// <summary>
         /// Replaces the element payloads of a page of versions by those carrying their derived properties.
         /// </summary>
         /// <param name="graph">The <see cref="ElementGraph"/> of the commit the versions are read at.</param>
-        /// <param name="page">The page of versions.</param>
-        /// <returns>The page, with the same cursors.</returns>
-        protected static PagedResult<SysML2.NET.PIM.DTO.DataVersion> WithDerivedProperties(ElementGraph graph, PagedResult<SysML2.NET.PIM.DTO.DataVersion> page)
+        /// <param name="page">The page of versions, whose payloads are replaced.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
+        /// <returns>The <paramref name="page"/>.</returns>
+        protected static PagedResult<SysML2.NET.PIM.DTO.DataVersion> WithDerivedProperties(ElementGraph graph, PagedResult<SysML2.NET.PIM.DTO.DataVersion> page,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(page);
 
-            return new PagedResult<SysML2.NET.PIM.DTO.DataVersion>
-            {
-                Records = [.. page.Records.Select(version => WithDerivedProperties(graph, version))], Next = page.Next, Previous = page.Previous
-            };
+            DerivePayloads(graph, page.Records ?? [], cancellationToken);
+
+            return page;
         }
 
         /// <summary>
@@ -360,15 +391,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// </summary>
         /// <param name="graph">The <see cref="ElementGraph"/> of the commit the version is read at.</param>
         /// <param name="version">The version, whose payload is replaced.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
         /// <returns>The <paramref name="version"/>.</returns>
-        protected static SysML2.NET.PIM.DTO.DataVersion WithDerivedProperties(ElementGraph graph, SysML2.NET.PIM.DTO.DataVersion version)
+        protected static SysML2.NET.PIM.DTO.DataVersion WithDerivedProperties(ElementGraph graph, SysML2.NET.PIM.DTO.DataVersion version, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(graph);
             ArgumentNullException.ThrowIfNull(version);
 
-            version.Payload = graph.WithDerivedProperties(version.Payload);
+            DerivePayloads(graph, [version], cancellationToken);
 
             return version;
+        }
+
+        /// <summary>
+        /// Replaces the element payloads of versions by those carrying their derived properties.
+        /// </summary>
+        /// <param name="graph">The <see cref="ElementGraph"/> of the commit the versions are read at.</param>
+        /// <param name="versions">The versions, whose payloads are replaced.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> of the request.</param>
+        protected static void DerivePayloads(ElementGraph graph, IReadOnlyCollection<SysML2.NET.PIM.DTO.DataVersion> versions, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            ArgumentNullException.ThrowIfNull(versions);
+
+            foreach (var (version, payload) in versions.Zip(graph.WithDerivedProperties(versions.Select(version => version.Payload), cancellationToken)))
+            {
+                version.Payload = payload;
+            }
         }
 
         /// <summary>

@@ -135,7 +135,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
             var membership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = root.Id, OwnedRelatedElement = [Identifier] };
             root.OwnedRelationship = [membership.Id];
             var part = new PartDefinition { Id = Identifier, DeclaredName = "Part", OwningRelationship = membership.Id };
-            var derived = ElementGraph.Assemble(Guid.Empty, [root, membership, part], LibraryGraph.Empty).Value.WithDerivedProperties<IElement>(part);
+            var derived = ElementGraph.Assemble(Guid.Empty, [root, membership, part], LibraryGraph.Empty).Value.WithDerivedProperties<IElement>([part], CancellationToken.None)[0];
             response = Response();
 
             await this.negotiator.Handle<IElement>(null, response, derived, CancellationToken.None);
