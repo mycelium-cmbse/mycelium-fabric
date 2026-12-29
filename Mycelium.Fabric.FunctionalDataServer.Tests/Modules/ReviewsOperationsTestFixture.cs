@@ -78,7 +78,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.reviewService = new Mock<IReviewService>();
             this.commentService = new Mock<ICommentService>();
             this.replyService = new Mock<IReplyService>();
-            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>(MockBehavior.Strict);
 
             this.operations = new ReviewsOperations(this.functionalProjectService.Object, this.reviewService.Object, this.commentService.Object,
                 this.replyService.Object, new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
@@ -99,8 +99,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.replyService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.reply]));
-
-            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -197,6 +195,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.reviewService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(things));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.GetReviewAsync(ProjectId, ReviewId, false, true, this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(things));
@@ -224,6 +224,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.reviewService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From(updated));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.UpdateReviewAsync(ProjectId, ReviewId, Patch<Review>("""{"title":"after"}"""), this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
@@ -250,6 +252,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         public async Task VerifyDeleteReviewAsync()
         {
             this.reviewService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.DeleteReviewAsync(ProjectId, ReviewId, this.cancellation.Token);
 
@@ -280,6 +284,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.commentService.Setup(service => service.ReadByIdsAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(comments));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.GetReviewCommentsAsync(ProjectId, ReviewId, true, true, this.cancellation.Token);
 
@@ -312,6 +318,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             IReadOnlyList<IThing> things = [added];
 
             this.commentService.Setup(service => service.CreateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From(things));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.AddReviewCommentAsync(ProjectId, ReviewId, added, this.cancellation.Token);
 
@@ -347,6 +355,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.commentService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From(updated));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.UpdateReviewCommentAsync(ProjectId, ReviewId, CommentId, Patch<Comment>("""{"content":"after"}"""), this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
@@ -376,6 +386,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         {
             this.commentService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.DeleteReviewCommentAsync(ProjectId, ReviewId, CommentId, this.cancellation.Token);
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
@@ -404,6 +416,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.replyService.Setup(service => service.ReadByIdsAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(replies));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.GetReviewCommentRepliesAsync(ProjectId, ReviewId, CommentId, false, true, this.cancellation.Token);
 
@@ -444,6 +458,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.replyService.Setup(service => service.CreateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From(things));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.AddReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, added, this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(things));
@@ -479,6 +495,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             IReadOnlyList<IThing> updated = [this.reply];
 
             this.replyService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>())).ReturnsAsync(ErrorOrFactory.From(updated));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.UpdateReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, Patch<Reply>("""{"content":"after"}"""),
                 this.cancellation.Token);
@@ -519,6 +537,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         public async Task VerifyDeleteReviewCommentReplyAsync()
         {
             this.replyService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.DeleteReviewCommentReplyAsync(ProjectId, ReviewId, CommentId, ReplyId, this.cancellation.Token);
 

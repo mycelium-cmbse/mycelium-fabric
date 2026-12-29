@@ -65,13 +65,12 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         {
             this.cancellation = new CancellationTokenSource();
             this.commentService = new Mock<ICommentService>();
-            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>(MockBehavior.Strict);
             this.thingPatcher = new ThingPatcher(new Serializer(), new DeSerializer());
             this.review = new Review { Id = ReviewId, Comments = [.. CommentIds] };
             this.comment = new Comment { Id = CommentId, OwningReview = ReviewId, Content = "before" };
 
             this.SetUpCommentRead(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.comment]));
-            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -137,6 +136,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         [Test]
         public async Task VerifyReadPartAsync()
         {
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 
             Assert.That(result.Value, Is.SameAs(this.comment));
@@ -184,6 +185,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             IReadOnlyList<IThing> things = [this.review, new Comment { Id = OtherCommentId }, this.comment];
 
             this.SetUpCommentRead(ErrorOrFactory.From(things));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await GetPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, true, false, this.cancellation.Token, ProjectId,
                 ReviewId);
@@ -359,6 +362,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             Func<CancellationToken, Task<ErrorOr<IComment>>> readPart = token => ReadPartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId,
                 token, ProjectId, ReviewId);
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             // A patch that keeps the owner reference updates the merged part; the chain validated is that of the stored part.
             var result = await PatchPartAsync(this.commentService.Object, this.thingPatcher, Patch("""{"content":"after"}"""), readPart, OwningReview, ReviewId,
                 this.cancellation.Token);
@@ -427,6 +432,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
         public async Task VerifyDeletePartAsync()
         {
             this.commentService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await DeletePartAsync(this.commentService.Object, this.containmentChainValidator.Object, CommentId, this.cancellation.Token, ProjectId, ReviewId);
 

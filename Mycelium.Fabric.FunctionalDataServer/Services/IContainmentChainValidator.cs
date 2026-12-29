@@ -23,8 +23,14 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     public interface IContainmentChainValidator
     {
         /// <summary>
+        /// The code of the not-found error of an object whose owner is not the one a chain names.
+        /// </summary>
+        const string ContainerNotFoundCode = "thing.container.notFound";
+
+        /// <summary>
         /// Validates that each identifier of a chain names the owner of the level below it, from the direct owner of the object outwards. It is called
-        /// between service operations, never inside one, because operations do not nest.
+        /// between service operations, never inside one, because operations do not nest. Every owner the chain names is read, in one read-only
+        /// transaction, through the service of its class.
         /// </summary>
         /// <param name="thing">The stored object, as its service returned it.</param>
         /// <param name="cancellationToken">The token canceling the operation.</param>
@@ -33,13 +39,13 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// not name an object without owner.
         /// </param>
         /// <returns>
-        /// <see cref="Success"/>; or the not-found error <c>thing.container.notFound</c> of the first level that fails, because its owner reference
-        /// names another object than the chain or because it is no longer stored.
+        /// <see cref="Success"/>; or the errors of the first level that fails: the not-found error <see cref="ContainerNotFoundCode"/> when the object
+        /// of that level is not owned by the one the chain names, or the errors of the read of its owner.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> or <paramref name="ownerIds"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="ownerIds"/> is empty.</exception>
         /// <exception cref="InvalidOperationException">
-        /// A level must be read while a transaction is already open in the same dependency injection scope.
+        /// A transaction is already open in the same dependency injection scope.
         /// </exception>
         Task<ErrorOr<Success>> ValidateAsync(IThing thing, CancellationToken cancellationToken, params Guid[] ownerIds);
     }

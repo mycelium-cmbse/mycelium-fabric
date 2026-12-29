@@ -76,7 +76,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.projectMemberService = new Mock<IProjectMemberService>();
             this.ownershipService = new Mock<IOwnershipService>();
             this.branchProtectionRuleService = new Mock<IBranchProtectionRuleService>();
-            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>(MockBehavior.Strict);
 
             this.operations = new ProjectsOperations(this.functionalProjectService.Object, this.projectMemberService.Object, this.ownershipService.Object,
                 this.branchProtectionRuleService.Object, new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
@@ -87,8 +87,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.functionalProjectService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.project]));
-
-            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -349,6 +347,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.projectMemberService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(updated));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.UpdateProjectMemberAsync(ProjectId, MemberId, Patch<ProjectMember>($$"""{"user":"{{UserId}}"}"""), this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
@@ -379,6 +379,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.member]));
 
             this.projectMemberService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.RemoveProjectMemberAsync(ProjectId, MemberId, this.cancellation.Token);
 
@@ -471,6 +473,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.ownershipService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(updated));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.UpdateProjectOwnershipAsync(ProjectId, OwnershipId, Patch<Ownership>("""{"name":"after"}"""), this.cancellation.Token);
 
             Assert.That(result.Value, Is.SameAs(updated));
@@ -505,6 +509,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<IThing>>([this.ownership]));
 
             this.ownershipService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>())).ReturnsAsync(Result.Deleted);
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.DeleteProjectOwnershipAsync(ProjectId, OwnershipId, this.cancellation.Token);
 

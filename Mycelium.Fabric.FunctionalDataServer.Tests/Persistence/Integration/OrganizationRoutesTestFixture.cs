@@ -13,7 +13,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using System.Collections.Generic;
     using System.Linq;
     using System.Net.Http;
-    using System.Net.Http.Headers;
     using System.Threading;
     using System.Threading.Tasks;
 
@@ -30,8 +29,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using Mycelium.Fabric.FunctionalDataServer.Services;
     using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.SDK.DTO;
-
-    using Npgsql;
 
     using NUnit.Framework;
 
@@ -56,14 +53,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public void StartHost()
         {
             this.applicationFactory = new FunctionalDataApplicationFactory();
-
-            // The instance is registered, so that the host does not dispose the data source the PostgreSqlTestHost owns.
-            this.factory = this.applicationFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<NpgsqlDataSource>();
-                services.AddSingleton(PostgreSqlTestHost.DataSource);
-            }));
-
+            this.factory = PostgreSqlTestHost.ServeDataStore(this.applicationFactory);
             this.serviceProvider = PostgreSqlTestHost.CreateServiceProvider();
         }
 
@@ -96,7 +86,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyGetOrganizations()
         {
-            using var client = CreateClient(this.factory);
+            using var client = FunctionalDataApplicationFactory.CreateAuthorizedClient(this.factory);
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Get, OrganizationsPath);
 
@@ -122,7 +112,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyGetOrganization()
         {
-            using var client = CreateClient(this.factory);
+            using var client = FunctionalDataApplicationFactory.CreateAuthorizedClient(this.factory);
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Get, this.OrganizationPath());
 
@@ -153,7 +143,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         [Test]
         public async Task VerifyDeleteOrganization()
         {
-            using var client = CreateClient(this.factory);
+            using var client = FunctionalDataApplicationFactory.CreateAuthorizedClient(this.factory);
 
             var invocation = await EndpointInvocation.SendAsync(client, HttpMethod.Delete, this.OrganizationPath());
 
@@ -181,7 +171,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             var body = EndpointInvocation.Serialized([organization, policy, member]);
 
             // No acting user is recorded in production yet, so the creation is refused and nothing is written.
-            using (var client = CreateClient(this.factory))
+            using (var client = FunctionalDataApplicationFactory.CreateAuthorizedClient(this.factory))
             {
                 var refused = await EndpointInvocation.SendAsync(client, HttpMethod.Post, OrganizationsPath, body: body);
 
@@ -196,7 +186,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             }
 
             await using var actingFactory = this.CreateActingUserFactory();
-            using var actingClient = CreateClient(actingFactory);
+            using var actingClient = FunctionalDataApplicationFactory.CreateAuthorizedClient(actingFactory);
 
             var invocation = await EndpointInvocation.SendAsync(actingClient, HttpMethod.Post, OrganizationsPath, body: body);
 
@@ -216,7 +206,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             const string patch = """{"name":"renamed"}""";
 
             // No acting user is recorded in production yet, so the update is refused and the stored name is kept.
-            using (var client = CreateClient(this.factory))
+            using (var client = FunctionalDataApplicationFactory.CreateAuthorizedClient(this.factory))
             {
                 var refused = await EndpointInvocation.SendAsync(client, HttpMethod.Patch, this.OrganizationPath(), body: patch);
 
@@ -228,7 +218,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             }
 
             await using var actingFactory = this.CreateActingUserFactory();
-            using var actingClient = CreateClient(actingFactory);
+            using var actingClient = FunctionalDataApplicationFactory.CreateAuthorizedClient(actingFactory);
 
             var invocation = await EndpointInvocation.SendAsync(actingClient, HttpMethod.Patch, this.OrganizationPath(), body: patch);
 
@@ -250,15 +240,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             invocation = await EndpointInvocation.SendAsync(actingClient, HttpMethod.Patch, $"{OrganizationsPath}/{Guid.NewGuid()}", body: patch);
 
             invocation.AssertError(StatusCodes.Status404NotFound, "updateOrganization: ");
-        }
-
-        private static HttpClient CreateClient(WebApplicationFactory<ApiBase> webApplicationFactory)
-        {
-            var client = webApplicationFactory.CreateClient();
-
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FunctionalDataApplicationFactory.IssueToken(DateTime.UtcNow.AddHours(1)));
-
-            return client;
         }
 
         private static List<Guid> Ids(EndpointInvocation invocation)

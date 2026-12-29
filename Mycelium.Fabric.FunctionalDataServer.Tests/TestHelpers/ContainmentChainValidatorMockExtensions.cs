@@ -21,7 +21,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
 
     public static class ContainmentChainValidatorMockExtensions
     {
-        public static readonly Error ContainerNotFound = Error.NotFound("thing.container.notFound", "the data store holds no such object under that owner");
+        public static readonly Error ContainerNotFound = Error.NotFound(IContainmentChainValidator.ContainerNotFoundCode,
+            "the data store holds no such object under that owner");
 
         extension(Mock<IContainmentChainValidator> containmentChainValidator)
         {

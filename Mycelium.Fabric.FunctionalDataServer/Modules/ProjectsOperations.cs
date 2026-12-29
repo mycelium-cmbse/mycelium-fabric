@@ -242,8 +242,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="memberId">The identifier of the member.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> RemoveProjectMemberAsync(Guid projectId, Guid memberId, CancellationToken cancellationToken)
         {
@@ -258,9 +259,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="projectMember">The patch of the membership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The project member, as a one-element array; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another project; or the errors of the patch or of the update.
+        /// The project member, as a one-element array; a not-found error of the member, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another project; or the errors of the patch
+        /// or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="projectMember"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectMemberAsync(Guid projectId, Guid memberId, ThingPatch<ProjectMember> projectMember,
@@ -310,8 +312,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownershipId">The identifier of the ownership.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the ownership, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the ownership, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> DeleteProjectOwnershipAsync(Guid projectId, Guid ownershipId, CancellationToken cancellationToken)
         {
@@ -326,9 +329,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownership">The patch of the ownership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The ownership, as a one-element array; a not-found error of the ownership, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another project; or the errors of the patch or of the update.
+        /// The ownership, as a one-element array; a not-found error of the ownership, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another project; or the errors of the patch
+        /// or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="ownership"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateProjectOwnershipAsync(Guid projectId, Guid ownershipId, ThingPatch<Ownership> ownership,

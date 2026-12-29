@@ -10,6 +10,8 @@
 namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
 {
     using System;
+    using System.Net.Http;
+    using System.Net.Http.Headers;
     using System.Security.Claims;
     using System.Security.Cryptography;
     using System.Threading;
@@ -58,6 +60,15 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers
             };
 
             return new JsonWebTokenHandler().CreateToken(descriptor);
+        }
+
+        internal static HttpClient CreateAuthorizedClient(WebApplicationFactory<ApiBase> applicationFactory)
+        {
+            var client = applicationFactory.CreateClient();
+
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", IssueToken(DateTime.UtcNow.AddHours(1)));
+
+            return client;
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

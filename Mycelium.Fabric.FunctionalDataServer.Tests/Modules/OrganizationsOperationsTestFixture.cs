@@ -73,7 +73,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.organizationService = new Mock<IOrganizationService>();
             this.organizationMemberService = new Mock<IOrganizationMemberService>();
             this.organizationPolicyService = new Mock<IOrganizationPolicyService>();
-            this.containmentChainValidator = new Mock<IContainmentChainValidator>();
+            this.containmentChainValidator = new Mock<IContainmentChainValidator>(MockBehavior.Strict);
 
             this.operations = new OrganizationsOperations(this.organizationService.Object, this.organizationMemberService.Object, this.organizationPolicyService.Object,
                 new ThingPatcher(new Serializer(), new DeSerializer()), this.containmentChainValidator.Object);
@@ -90,8 +90,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.storedMember = new OrganizationMember { Id = MemberId, OwningOrganization = OrganizationId };
             this.storedPolicy = new OrganizationPolicy { Id = PolicyId, OwningOrganization = OrganizationId };
             this.things = [this.stored];
-
-            this.containmentChainValidator.SetUpValidation(Result.Success);
         }
 
         [TearDown]
@@ -385,6 +383,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.organizationMemberService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(updated));
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.UpdateOrganizationMemberAsync(OrganizationId, MemberId, Patch<OrganizationMember>($$"""{"user":"{{UserId}}"}"""),
                 this.cancellation.Token);
 
@@ -420,6 +420,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
             this.organizationMemberService.Setup(service => service.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Result.Deleted);
 
+            this.containmentChainValidator.SetUpValidation(Result.Success);
+
             var result = await this.operations.RemoveOrganizationMemberAsync(OrganizationId, MemberId, this.cancellation.Token);
 
             Assert.That(result.Value, Is.EqualTo(Result.Deleted));
@@ -452,6 +454,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationPolicyService.Setup(service => service.ReadByIdAsync(It.IsAny<Guid>(), It.IsAny<QueryParameter>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(policies));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.GetOrganizationPolicyAsync(OrganizationId, false, true, this.cancellation.Token);
 
@@ -495,6 +499,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Modules
 
             this.organizationPolicyService.Setup(service => service.UpdateAsync(It.IsAny<IReadOnlyList<IThing>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From(updated));
+
+            this.containmentChainValidator.SetUpValidation(Result.Success);
 
             var result = await this.operations.UpdateOrganizationPolicyAsync(OrganizationId, Patch<OrganizationPolicy>("""{"allowProjectCreation":true}"""),
                 this.cancellation.Token);

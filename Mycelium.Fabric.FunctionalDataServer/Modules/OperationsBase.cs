@@ -32,7 +32,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
     /// A route that names a part under its owners is served only when the whole chain holds. A flow reads the stored part, then gives it, with the
     /// identifiers the route names before it, in route order, to <see cref="IContainmentChainValidator"/>; no flow compares the owner reference of a
     /// stored object itself. The parent is read only when its list, or its existence before a creation, is needed. Each read, each write and each
-    /// validation that reads has its own transaction.
+    /// validation has its own transaction.
     /// </remarks>
     public abstract class OperationsBase
     {
@@ -140,8 +140,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
         /// <see cref="Deleted"/>; the errors of the read of the part, which include its not-found error, or the not-found error
-        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold, in which cases nothing is
-        /// deleted; or the errors of the deletion.
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names, in which cases nothing is deleted; or the errors of the deletion.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.
@@ -175,7 +175,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
         /// The part, followed by the Things it includes; the errors of the read, which include its not-found error; or the not-found error
-        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold.
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.
@@ -283,9 +284,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="expectedOwnerId">The identifier of the direct parent of the part, from the route.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>
-        /// The updated part, as the service returns it; the errors of <paramref name="readPart"/>, which include the not-found error of the part and
-        /// the not-found error <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; the errors
-        /// of the patch; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of the update.
+        /// The updated part, as the service returns it; the errors of <paramref name="readPart"/>, which include the not-found error of the part, the
+        /// not-found error <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold and the errors of the read of
+        /// an owner the route names; the errors of the patch; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException">An argument of a reference type is null.</exception>
         /// <exception cref="InvalidCastException">The stored part is not of the class <typeparamref name="TThing"/>.</exception>
@@ -333,8 +334,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <param name="ownerIds">The identifiers the route names before the part, in route order, its direct parent last.</param>
         /// <returns>
-        /// The part; the errors of the read, which include its not-found error; or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold.
+        /// The part; the errors of the read, which include its not-found error; or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// <paramref name="service"/>, <paramref name="containmentChainValidator"/> or <paramref name="ownerIds"/> is null.

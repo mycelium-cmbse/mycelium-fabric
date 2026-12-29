@@ -208,8 +208,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="memberId">The identifier of the member.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the member, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> RemoveOrganizationMemberAsync(Guid organizationId, Guid memberId, CancellationToken cancellationToken)
         {
@@ -224,9 +225,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="organizationMember">The patch of the membership the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The organization member, as a one-element array; a not-found error of the member, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another organization; or the errors of the patch or of the update.
+        /// The organization member, as a one-element array; a not-found error of the member, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another organization; or the errors of the
+        /// patch or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="organizationMember"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateOrganizationMemberAsync(Guid organizationId, Guid memberId, ThingPatch<OrganizationMember> organizationMember,
@@ -245,8 +247,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The organization policy, followed by the Things it includes; a not-found error of the organization or of the policy, or the not-found error
-        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of a read.
+        /// The organization policy, followed by the Things it includes; a not-found error of the organization or of the policy, or the not-found
+        /// error <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner
+        /// the route names; or the errors of a read.
         /// </returns>
         public Task<ErrorOr<IReadOnlyList<IThing>>> GetOrganizationPolicyAsync(Guid organizationId, bool includeReferenced, bool includeComposed,
             CancellationToken cancellationToken)
@@ -264,9 +267,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
         /// The organization policy, as a one-element array; a not-found error of the organization or of the policy, or the not-found error
-        /// <c>thing.container.notFound</c> of <see cref="IContainmentChainValidator"/> when the route does not hold; an
-        /// <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another organization; or the errors of the patch or of the
-        /// update.
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another organization; or the errors of the
+        /// patch or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="organizationPolicy"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateOrganizationPolicyAsync(Guid organizationId, ThingPatch<OrganizationPolicy> organizationPolicy,

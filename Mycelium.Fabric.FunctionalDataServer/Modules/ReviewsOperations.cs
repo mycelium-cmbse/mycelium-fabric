@@ -118,8 +118,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The review, followed by the Things it includes; a not-found error of the review, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the read.
+        /// The review, followed by the Things it includes; a not-found error of the review, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the read.
         /// </returns>
         public Task<ErrorOr<IReadOnlyList<IThing>>> GetReviewAsync(Guid projectId, Guid reviewId, bool includeReferenced, bool includeComposed,
             CancellationToken cancellationToken)
@@ -134,8 +135,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="reviewId">The identifier of the review.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the review, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the review, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> DeleteReviewAsync(Guid projectId, Guid reviewId, CancellationToken cancellationToken)
         {
@@ -150,9 +152,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="review">The patch of the review the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The review, as a one-element array; a not-found error of the review, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another project; or the errors of the patch or of the update.
+        /// The review, as a one-element array; a not-found error of the review, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another project; or the errors of the patch
+        /// or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="review"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewAsync(Guid projectId, Guid reviewId, ThingPatch<Review> review, CancellationToken cancellationToken)
@@ -171,8 +174,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The comments, followed by the Things they include; a not-found error of the review, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of a read.
+        /// The comments, followed by the Things they include; a not-found error of the review, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of a read.
         /// </returns>
         public Task<ErrorOr<IReadOnlyList<IThing>>> GetReviewCommentsAsync(Guid projectId, Guid reviewId, bool includeReferenced, bool includeComposed,
             CancellationToken cancellationToken)
@@ -189,9 +193,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="comment">The comment the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The comment, as a one-element array; a not-found error of the review, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of
-        /// the creation.
+        /// The comment, as a one-element array; a not-found error of the review, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of the creation.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="comment"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> AddReviewCommentAsync(Guid projectId, Guid reviewId, Comment comment, CancellationToken cancellationToken)
@@ -208,8 +212,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="commentId">The identifier of the comment.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the comment, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the comment, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> DeleteReviewCommentAsync(Guid projectId, Guid reviewId, Guid commentId, CancellationToken cancellationToken)
         {
@@ -225,9 +230,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="comment">The patch of the comment the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The comment, as a one-element array; a not-found error of the comment, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another review; or the errors of the patch or of the update.
+        /// The comment, as a one-element array; a not-found error of the comment, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another review; or the errors of the patch or
+        /// of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="comment"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewCommentAsync(Guid projectId, Guid reviewId, Guid commentId, ThingPatch<Comment> comment,
@@ -248,8 +254,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="includeComposed">Adds every Thing composed, directly or transitively, into a returned Thing.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The replies, followed by the Things they include; a not-found error of the comment, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of a read.
+        /// The replies, followed by the Things they include; a not-found error of the comment, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of a read.
         /// </returns>
         public Task<ErrorOr<IReadOnlyList<IThing>>> GetReviewCommentRepliesAsync(Guid projectId, Guid reviewId, Guid commentId, bool includeReferenced,
             bool includeComposed, CancellationToken cancellationToken)
@@ -267,9 +274,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="reply">The reply the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The reply, as a one-element array; a not-found error of the comment, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of
-        /// the creation.
+        /// The reply, as a one-element array; a not-found error of the comment, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error; or the errors of the creation.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="reply"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> AddReviewCommentReplyAsync(Guid projectId, Guid reviewId, Guid commentId, Reply reply, CancellationToken cancellationToken)
@@ -287,8 +294,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="replyId">The identifier of the reply.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// <see cref="Deleted"/>; a not-found error of the reply, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; or the errors of the deletion.
+        /// <see cref="Deleted"/>; a not-found error of the reply, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; or the errors of the deletion.
         /// </returns>
         public Task<ErrorOr<Deleted>> DeleteReviewCommentReplyAsync(Guid projectId, Guid reviewId, Guid commentId, Guid replyId, CancellationToken cancellationToken)
         {
@@ -306,9 +314,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Modules
         /// <param name="reply">The patch of the reply the request body carries.</param>
         /// <param name="cancellationToken">The token that cancels the operation.</param>
         /// <returns>
-        /// The reply, as a one-element array; a not-found error of the reply, or the not-found error <c>thing.container.notFound</c> of
-        /// <see cref="IContainmentChainValidator"/> when the route does not hold; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch
-        /// moves it to another comment; or the errors of the patch or of the update.
+        /// The reply, as a one-element array; a not-found error of the reply, or the not-found error
+        /// <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> when the route does not hold, or the errors of the read of an owner the
+        /// route names; an <see cref="OperationErrors.OwnerMismatch"/> error when the patch moves it to another comment; or the errors of the patch
+        /// or of the update.
         /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="reply"/> is null.</exception>
         public Task<ErrorOr<IReadOnlyList<IThing>>> UpdateReviewCommentReplyAsync(Guid projectId, Guid reviewId, Guid commentId, Guid replyId, ThingPatch<Reply> reply,

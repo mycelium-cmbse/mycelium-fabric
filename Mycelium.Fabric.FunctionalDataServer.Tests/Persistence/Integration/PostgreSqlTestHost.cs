@@ -13,12 +13,17 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
     using System.Threading;
     using System.Threading.Tasks;
 
+    using Microsoft.AspNetCore.Mvc.Testing;
+    using Microsoft.AspNetCore.TestHost;
     using Microsoft.Extensions.Configuration;
     using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.Extensions.DependencyInjection.Extensions;
     using Microsoft.Extensions.Logging.Testing;
 
+    using Mycelium.Fabric.FunctionalDataServer.Modules;
     using Mycelium.Fabric.FunctionalDataServer.Persistence;
     using Mycelium.Fabric.FunctionalDataServer.Services;
+    using Mycelium.Fabric.FunctionalDataServer.Tests.TestHelpers;
     using Mycelium.Fabric.Testing;
     using Mycelium.SDK.DTO;
 
@@ -71,6 +76,16 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             services.AddFunctionalDataServices();
 
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        }
+
+        // The application host serving the data store of this host. The instance is registered, so that the application does not dispose the data source.
+        public static WebApplicationFactory<ApiBase> ServeDataStore(FunctionalDataApplicationFactory applicationFactory)
+        {
+            return applicationFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<NpgsqlDataSource>();
+                services.AddSingleton(DataSource);
+            }));
         }
 
         public static async Task<T> ReadValueAsync<T>(string sql, params NpgsqlParameter[] parameters)
@@ -163,6 +178,33 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             project.Policy = policy.Id;
 
             return (project, policy);
+        }
+
+        public static Ownership BuildOwnership(Guid projectId, Guid userId)
+        {
+            return new Ownership
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                Name = $"ownership-{Guid.NewGuid()}",
+                ShortName = "own",
+                Description = "the ownership",
+                OwningProject = projectId
+            };
+        }
+
+        public static ProjectMember BuildProjectMember(Guid projectId, Guid userId, Guid[] owns)
+        {
+            return new ProjectMember
+            {
+                Id = Guid.NewGuid(),
+                CreatedBy = userId,
+                UpdatedBy = userId,
+                OwningProject = projectId,
+                User = userId,
+                Owns = [.. owns]
+            };
         }
 
         public static async Task<TDto> StoreAsync<TDto>(IServiceProvider serviceProvider, IDataStoreTransaction transaction, TDto dto) where TDto : class, IThing
