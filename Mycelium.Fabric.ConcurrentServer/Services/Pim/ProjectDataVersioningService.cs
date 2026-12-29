@@ -1716,6 +1716,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 return head.IsError ? head.Errors : new CommittedChange(head.Value, pending.Count(), false);
             }
 
+            var owned = await this.VerifyOwnershipAcyclicAsync(transaction, pending, cancellationToken);
+
+            if (owned.IsError)
+            {
+                return owned.Errors;
+            }
+
             var validated = await this.ChangeValidator.ValidateAsync(new ChangeContext(transaction, pending.Versions, pending.PreviousState, this.DataRepository),
                 cancellationToken);
 
@@ -2536,7 +2543,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                         $"Restoring what the change on branch {pending.BranchId} depends on did not settle in {this.Options.MaxSettleRounds} rounds.");
                 }
 
-                var unsettled = await this.HeadRepository.ReadUnsettledAsync(transaction, pending.BranchId, dependentIds, cancellationToken);
+                var unsettled = await this.HeadRepository.ReadUnsettledAsync(transaction, pending.BranchId, pending.ProjectId, dependentIds, cancellationToken);
 
                 if (unsettled.IsError)
                 {
@@ -2546,6 +2553,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
                 if (unsettled.Value.Count == 0)
                 {
                     break;
+                }
+
+                List<Error> foreign =
+                [
+                    .. unsettled.Value.Where(dependency => dependency.Kind == UnsettledKind.ForeignOwner)
+                        .Select(dependency => Error.Validation(OwnershipError.ForeignCode,
+                            $"{dependency.IdentityId} names {dependency.MissingId} as its owner, which is data of another project: a project owns only its own data."))
+                ];
+
+                if (foreign.Count > 0)
+                {
+                    return foreign;
                 }
 
                 List<UnsettledDependency> deleted = [.. unsettled.Value.Where(dependency => pending.DeletedIds.Contains(dependency.MissingId))];
@@ -2634,6 +2653,54 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Pim
             return unknownIds.Count == 0
                 ? Result.Success
                 : Error.Validation("change.identity.unknown", $"The data {string.Join(", ", unknownIds)} does not exist at the previous commits, so it cannot be deleted.");
+        }
+
+        /// <summary>
+        /// Verifies that no data whose owner a change sets or changes owns itself, directly or through its owners.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="pending">The <see cref="PendingChange"/>, applied to the head graph of its branch.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>Success, an <see cref="OwnershipError.CycleCode"/> error per cycle naming its data, or the errors of the reads.</returns>
+        /// <remarks>
+        /// KerML §10.1: a project is a set of root namespaces with all the elements in their ownership trees. A new cycle runs through moved data, so only
+        /// the ownership above moved data is walked.
+        /// </remarks>
+        private async Task<ErrorOr<Success>> VerifyOwnershipAcyclicAsync(IDataStoreTransaction transaction, PendingChange pending, CancellationToken cancellationToken)
+        {
+            var read = await pending.PreviousState.ReadAsync([.. pending.ByIdentity.Keys], cancellationToken);
+
+            if (read.IsError)
+            {
+                return read.Errors;
+            }
+
+            List<Guid> movedIds =
+            [
+                .. pending.Versions.Where(version => version.Payload is IElement element
+                                                     && Ownership.ChangesOwner(pending.PreviousState.Find(version.Identity.Id)?.Payload as IElement, element))
+                    .Select(version => version.Identity.Id)
+            ];
+
+            if (movedIds.Count == 0)
+            {
+                return Result.Success;
+            }
+
+            var cycles = await this.HeadRepository.ReadOwnershipCyclesAsync(transaction, pending.BranchId, movedIds, cancellationToken);
+
+            if (cycles.IsError)
+            {
+                return cycles.Errors;
+            }
+
+            List<Error> errors =
+            [
+                .. cycles.Value.Select(cycle => Error.Validation(OwnershipError.CycleCode,
+                    $"The change makes {cycle.IdentityId} own itself: its owners up from it are {string.Join(", ", cycle.Owners)}."))
+            ];
+
+            return errors.Count == 0 ? Result.Success : errors;
         }
 
         /// <summary>

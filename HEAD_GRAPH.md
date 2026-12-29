@@ -46,7 +46,9 @@ never have their changes rejected.
      end typed by a class and its subclass is over-deleted when one is deleted; client edits that break coherence are not
      repaired; inheritance is judged by end count, not position, when implied redefinitions are absent.
 5. **Update wins**: data a stale change depends on is restored from its last live version. A deletion of data
-   already deleted is a no-op that stays out of the commit (§7.1.2).
+   already deleted is a no-op that stays out of the commit (§7.1.2). An owner that is data of another project, a used
+   project included, can never be restored: `fabric.unsettled` tells it apart and the change fails with
+   `change.ownership.foreign`.
 6. Owner lists are reconciled, never applied as sent: the client's order is kept, and children added
    concurrently are kept. Each ownership (`ownedRelationship`/`owningRelatedElement`,
    `ownedRelatedElement`/`owningRelationship`) is reconciled on its own. Before the change is applied,
@@ -55,7 +57,11 @@ never have their changes rejected.
    The server cannot tell a move from a list the client has not refreshed, so an out-of-date owner list moves back data
    moved elsewhere since, as an out-of-date version of the owned data does (update wins). Absence from a list still
    removes nothing.
-7. Effects and validation run. The versions are written, the head points at them, and the branch head moves.
+7. Effects run. Ownership must then form trees rooted in namespaces (KerML §10.1): `fabric.ownership_cycles` walks the
+   head upwards from every element the change creates or moves, through both ownerships, and a cycle fails the change
+   with `change.ownership.cycle`. Validation follows; `RootNamespaceRule` refuses with `change.ownership.root` an element
+   other than a namespace that the change creates or moves without owner. The versions are written, the head points at
+   them, and the branch head moves.
    When nothing is left to record, no commit is written and the current head is returned.
 
 ## Reads

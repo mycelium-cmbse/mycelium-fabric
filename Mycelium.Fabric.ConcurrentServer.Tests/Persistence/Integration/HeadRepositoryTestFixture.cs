@@ -191,6 +191,47 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task VerifyReadOwnershipCyclesAsync()
+        {
+            var relationship = Guid.NewGuid();
+            var owningRelationship = Guid.NewGuid();
+            await PostgreSqlTestHost.SeedIdentitiesAsync(this.projectId, ClassKind.OwningMembership, [relationship, owningRelationship]);
+
+            await RepositoryTestContext.WriteAsync(async transaction =>
+            {
+                var acyclic = await this.head.ReadOwnershipCyclesAsync(transaction, this.branchId, [this.usage, this.typing], CancellationToken.None);
+
+                Succeeded(await this.head.PutAsync(transaction, this.branchId, this.projectId,
+                    [new HeadElement(this.definitionMembership, this.definitionMembership, ClassKind.OwningMembership, this.definition, false, true, false, [])],
+                    CancellationToken.None));
+
+                var underDescendant = await this.head.ReadOwnershipCyclesAsync(transaction, this.branchId, [this.definitionMembership, this.definition],
+                    CancellationToken.None);
+
+                Succeeded(await this.head.PutAsync(transaction, this.branchId, this.projectId,
+                [
+                    new HeadElement(relationship, relationship, ClassKind.OwningMembership, this.package, false, true, false,
+                        [new HeadReference("owningRelationship", owningRelationship, false, true)]),
+                    new HeadElement(owningRelationship, owningRelationship, ClassKind.OwningMembership, relationship, false, true, false, [])
+                ], CancellationToken.None));
+
+                var throughOwningRelationship = await this.head.ReadOwnershipCyclesAsync(transaction, this.branchId, [relationship, owningRelationship],
+                    CancellationToken.None);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(acyclic.IsError, Is.False, () => acyclic.FirstError.Description);
+                    Assert.That(acyclic.Value, Is.Empty);
+                    Assert.That(underDescendant.Value, Has.Count.EqualTo(1));
+                    Assert.That(underDescendant.Value[0].Owners, Is.EquivalentTo([this.definitionMembership, this.definition]));
+                    Assert.That(underDescendant.Value[0].Owners[^1], Is.EqualTo(underDescendant.Value[0].IdentityId));
+                    Assert.That(throughOwningRelationship.Value, Has.Count.EqualTo(1));
+                    Assert.That(throughOwningRelationship.Value[0].Owners, Is.EquivalentTo([relationship, owningRelationship]));
+                }
+            });
+        }
+
+        [Test]
         public async Task VerifyResetStagedHeadAsync()
         {
             var stagedId = Guid.NewGuid();

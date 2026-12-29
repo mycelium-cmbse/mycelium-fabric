@@ -83,7 +83,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
         [
             nameof(IHeadRepository.BeginChangeAsync), nameof(ICommitGraphRepository.ReadHeadVersionsByIdsAsync), nameof(IDataVersionRepository.CreateIdentitiesAsync),
             nameof(IHeadRepository.PutAsync),
-            nameof(IHeadRepository.ReadChangesAsync), nameof(IHeadRepository.ReadUnsettledAsync), nameof(IChangeValidator.ValidateAsync),
+            nameof(IHeadRepository.ReadChangesAsync), nameof(IHeadRepository.ReadUnsettledAsync), nameof(IHeadRepository.ReadOwnershipCyclesAsync),
+            nameof(IChangeValidator.ValidateAsync),
             nameof(ICommitRepository.CreateAsync), nameof(IDataVersionRepository.CreateChangeAsync), nameof(IHeadRepository.SetVersionsAsync),
             nameof(ICommitGraphRepository.MoveHeadAsync)
         ];
@@ -1083,8 +1084,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
             UnsettledDependency[] ownerMissing = [new UnsettledDependency(ElementZId, RelationshipId, UnsettledKind.Owner)];
             this.states[HeadCommitId] = [new DataVersion { Id = Guid.NewGuid(), Identity = new DataIdentity { Id = ElementXId }, Payload = owner }, this.states[BaseCommitId][1]];
 
-            this.headRepository.SetupSequence(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
-                    It.IsAny<CancellationToken>()))
+            this.headRepository.SetupSequence(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId,
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(ownerMissing))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
 
@@ -1112,15 +1113,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 this.headRepository.Verify(repository => repository.PutAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId,
                     It.Is<IReadOnlyList<HeadElement>>(elements => elements.Count == 1 && elements[0].IdentityId == RelationshipId), It.IsAny<CancellationToken>()), Times.Once);
 
-                this.headRepository.Verify(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                this.headRepository.Verify(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId,
                     It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { RelationshipId })), It.IsAny<CancellationToken>()), Times.Once);
             }
 
             this.branch.Head = HeadCommitId;
 
-            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync((IDataStoreTransaction _, Guid _, IReadOnlyCollection<Guid> writtenIds, CancellationToken _) =>
+                .ReturnsAsync((IDataStoreTransaction _, Guid _, Guid _, IReadOnlyCollection<Guid> writtenIds, CancellationToken _) =>
                     ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>([new UnsettledDependency(writtenIds.First(), Guid.NewGuid(), UnsettledKind.Owner)]));
 
             this.commitGraphRepository.Setup(repository => repository.ReadLastLiveVersionsAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
@@ -1135,7 +1136,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                     It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<DataVersion>>(Array.Empty<DataVersion>()));
 
-            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(ownerMissing));
 
@@ -1150,7 +1151,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
             }
 
-            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>([new UnsettledDependency(ElementZId, RelationshipId, UnsettledKind.ForeignOwner)]));
+
+            var foreignOwner = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(foreignOwner.FirstError.Code, Is.EqualTo(OwnershipError.ForeignCode));
+                Assert.That(foreignOwner.FirstError.Description, Does.Contain(ElementZId.ToString()).And.Contain(RelationshipId.ToString()));
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+            }
+
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>([new UnsettledDependency(ElementZId, ElementYId, UnsettledKind.End)]));
 
@@ -1160,7 +1175,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
 
             Assert.That(deletedByTheChange.FirstError.Code, Is.EqualTo(DependentUpdatedError.Code));
 
-            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), BranchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Error.Unexpected("head.unsettled"));
 
@@ -1174,6 +1189,56 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 Assert.That(unreadable.FirstError.Code, Is.EqualTo("head.unsettled"));
                 this.serviceMocks.VerifyRolledBack();
             }
+        }
+
+        [Test]
+        public async Task CreateCommitAsync_MakingOwnershipCircular_IsRefused()
+        {
+            var created = new PartUsage { Id = ElementZId, OwningRelationship = RelationshipId };
+            var renamed = new PartUsage { Id = ElementXId, DeclaredName = "renamed" };
+            OwnershipCycle[] cycles = [new OwnershipCycle(ElementZId, [RelationshipId, ElementZId])];
+
+            this.headRepository.Setup(repository => repository.ReadOwnershipCyclesAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<OwnershipCycle>>(cycles));
+
+            var circular = await this.service.CreateCommitAsync([new DataVersion { Payload = created }, new DataVersion { Payload = renamed }], BranchId,
+                new Commit { OwningProject = ProjectId }, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(circular.FirstError.Code, Is.EqualTo(OwnershipError.CycleCode));
+                Assert.That(circular.FirstError.Description, Does.Contain(ElementZId.ToString()).And.Contain(RelationshipId.ToString()));
+                Assert.That(this.calls, Does.Not.Contain(nameof(IChangeValidator.ValidateAsync)));
+                Assert.That(this.branch.Head, Is.EqualTo(HeadCommitId));
+
+                this.headRepository.Verify(repository => repository.ReadOwnershipCyclesAsync(It.IsAny<IDataStoreTransaction>(), BranchId,
+                    It.Is<IReadOnlyCollection<Guid>>(identityIds => identityIds.SequenceEqual(new[] { ElementZId })), It.IsAny<CancellationToken>()), Times.Once);
+            }
+
+            this.headRepository.Invocations.Clear();
+
+            var unmoved = await this.service.CreateCommitAsync([new DataVersion { Payload = renamed }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(unmoved.IsError, Is.False, () => unmoved.FirstError.Description);
+
+                this.headRepository.Verify(repository => repository.ReadOwnershipCyclesAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+
+            this.headRepository.Setup(repository => repository.ReadOwnershipCyclesAsync(It.IsAny<IDataStoreTransaction>(), BranchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Error.Unexpected("head.cycles"));
+
+            this.branch.Head = HeadCommitId;
+
+            var unreadable = await this.service.CreateCommitAsync([new DataVersion { Payload = created }], BranchId, new Commit { OwningProject = ProjectId },
+                CancellationToken.None);
+
+            Assert.That(unreadable.FirstError.Code, Is.EqualTo("head.cycles"));
         }
 
         [Test]
@@ -1729,10 +1794,15 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                 .Callback(() => this.Called(nameof(IHeadRepository.DeleteAsync)))
                 .ReturnsAsync((IDataStoreTransaction _, Guid _, Guid identityId, CancellationToken _) => this.DeleteFromHead(identityId));
 
-            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<Guid>>(),
-                    It.IsAny<CancellationToken>()))
+            this.headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
                 .Callback(() => this.Called(nameof(IHeadRepository.ReadUnsettledAsync)))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
+
+            this.headRepository.Setup(repository => repository.ReadOwnershipCyclesAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(),
+                    It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .Callback(() => this.Called(nameof(IHeadRepository.ReadOwnershipCyclesAsync)))
+                .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<OwnershipCycle>>(Array.Empty<OwnershipCycle>()));
 
             this.headRepository.Setup(repository => repository.ReadChangesAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Callback(() => this.Called(nameof(IHeadRepository.ReadChangesAsync)))

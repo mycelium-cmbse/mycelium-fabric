@@ -36,6 +36,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services
         }
 
         [Test]
+        public void VerifyChangesOwner()
+        {
+            var membership = new OwningMembership { OwningRelatedElement = OwnerId, OwningRelationship = OwnedId };
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => Ownership.ChangesOwner(membership, null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(Ownership.ChangesOwner(null, membership), Is.True);
+                Assert.That(Ownership.ChangesOwner(new OwningMembership { OwningRelatedElement = OwnerId, OwningRelationship = OwnedId }, membership), Is.False);
+                Assert.That(Ownership.ChangesOwner(new OwningMembership { OwningRelatedElement = OwnerId }, membership), Is.True);
+                Assert.That(Ownership.ChangesOwner(new OwningMembership { OwningRelationship = OwnedId }, membership), Is.True);
+            }
+        }
+
+        [Test]
         public void VerifyGetOwned()
         {
             var membership = new OwningMembership { OwnedRelationship = [OwnerId], OwnedRelatedElement = [OwnedId] };

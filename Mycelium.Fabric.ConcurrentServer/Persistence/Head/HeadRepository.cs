@@ -70,7 +70,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <summary>
         /// Reads the dependencies of the written elements on missing data.
         /// </summary>
-        private const string UnsettledSql = "SELECT identity_id, missing_id, kind FROM fabric.unsettled(@branch_id, @written_ids)";
+        private const string UnsettledSql = "SELECT identity_id, missing_id, kind FROM fabric.unsettled(@branch_id, @project_id, @written_ids)";
+
+        /// <summary>
+        /// Reads the ownership cycles through the moved data.
+        /// </summary>
+        private const string OwnershipCyclesSql = "SELECT identity_id, cycle FROM fabric.ownership_cycles(@branch_id, @moved_ids)";
 
         /// <summary>
         /// Reads what the cascade touched.
@@ -153,7 +158,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             }
 
             var put = await sqlTransaction.ExecuteNonQueryAsync(PutSql,
-                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), .. ElementParameters(elements)], cancellationToken);
+                [BranchParameter(branchId), ProjectParameter(projectId), .. ElementParameters(elements)], cancellationToken);
 
             return put.IsError ? put.Errors : Result.Success;
         }
@@ -179,18 +184,39 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="projectId">The identifier of the project, an owner outside which is <see cref="UnsettledKind.ForeignOwner"/>.</param>
         /// <param name="writtenIds">The identifiers of the written elements.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The unsettled dependencies, or the errors that prevented reading them.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="writtenIds"/> is <c>null</c>.</exception>
-        public Task<ErrorOr<IReadOnlyList<UnsettledDependency>>> ReadUnsettledAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> writtenIds,
-            CancellationToken cancellationToken)
+        public Task<ErrorOr<IReadOnlyList<UnsettledDependency>>> ReadUnsettledAsync(IDataStoreTransaction transaction, Guid branchId, Guid projectId,
+            IReadOnlyCollection<Guid> writtenIds, CancellationToken cancellationToken)
         {
             var sqlTransaction = transaction.AsSqlTransaction();
             ArgumentNullException.ThrowIfNull(writtenIds);
 
-            return sqlTransaction.ExecuteReaderAsync(UnsettledSql, [BranchParameter(branchId), new NpgsqlParameter<Guid[]>("written_ids", [.. writtenIds])],
+            return sqlTransaction.ExecuteReaderAsync(UnsettledSql,
+                [BranchParameter(branchId), ProjectParameter(projectId), new NpgsqlParameter<Guid[]>("written_ids", [.. writtenIds])],
                 reader => new UnsettledDependency(reader.GetGuid(0), reader.GetGuid(1), Enum.Parse<UnsettledKind>(reader.GetString(2), true)), cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads the cycles of composite ownership in the head graph of a branch that pass through data whose owner a change set or changed.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="movedIds">The identifiers of the data whose owner the change set or changed.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The <see cref="OwnershipCycle"/>s, one per cycle, or the errors that prevented reading them.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="movedIds"/> is <c>null</c>.</exception>
+        public Task<ErrorOr<IReadOnlyList<OwnershipCycle>>> ReadOwnershipCyclesAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> movedIds,
+            CancellationToken cancellationToken)
+        {
+            var sqlTransaction = transaction.AsSqlTransaction();
+            ArgumentNullException.ThrowIfNull(movedIds);
+
+            return sqlTransaction.ExecuteReaderAsync(OwnershipCyclesSql, [BranchParameter(branchId), new NpgsqlParameter<Guid[]>("moved_ids", [.. movedIds])],
+                reader => new OwnershipCycle(reader.GetGuid(0), reader.GetFieldValue<Guid[]>(1)), cancellationToken);
         }
 
         /// <summary>
@@ -330,7 +356,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             var rewound = await sqlTransaction.ExecuteNonQueryAsync(RewindStagedHeadSql,
             [
                 BranchParameter(branchId),
-                new NpgsqlParameter<Guid>("project_id", projectId),
+                ProjectParameter(projectId),
                 new NpgsqlParameter<Guid[]>("changed_ids", [.. changedIds]),
                 .. ElementParameters(restored)
             ], cancellationToken);
@@ -364,7 +390,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         public async Task<ErrorOr<long>> LoadHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid projectId, Guid commitId, CancellationToken cancellationToken)
         {
             var loaded = await transaction.AsSqlTransaction().ExecuteReaderAsync(LoadHeadSql,
-                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), new NpgsqlParameter<Guid>("commit_id", commitId)],
+                [BranchParameter(branchId), ProjectParameter(projectId), new NpgsqlParameter<Guid>("commit_id", commitId)],
                 reader => reader.GetInt64(0), cancellationToken);
 
             return loaded.IsError ? loaded.Errors : loaded.Value[0];
@@ -394,6 +420,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <param name="branchId">The identifier of the branch.</param>
         /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
         private static NpgsqlParameter<Guid> BranchParameter(Guid branchId) => new("branch_id", branchId);
+
+        /// <summary>
+        /// Creates the parameter that names the project.
+        /// </summary>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
+        private static NpgsqlParameter<Guid> ProjectParameter(Guid projectId) => new("project_id", projectId);
 
         /// <summary>
         /// Creates the parameter that carries a set of metaclasses, as the store identifies them.
