@@ -154,7 +154,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             }
 
             var put = await sqlTransaction.ExecuteNonQueryAsync(PutSql,
-                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), .. ElementParameters(elements)], cancellationToken);
+                [BranchParameter(branchId), ProjectParameter(projectId), .. ElementParameters(elements)], cancellationToken);
 
             return put.IsError ? put.Errors : Result.Success;
         }
@@ -192,7 +192,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             ArgumentNullException.ThrowIfNull(writtenIds);
 
             return sqlTransaction.ExecuteReaderAsync(UnsettledSql,
-                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), new NpgsqlParameter<Guid[]>("written_ids", [.. writtenIds])],
+                [BranchParameter(branchId), ProjectParameter(projectId), new NpgsqlParameter<Guid[]>("written_ids", [.. writtenIds])],
                 reader => new UnsettledDependency(reader.GetGuid(0), reader.GetGuid(1), Enum.Parse<UnsettledKind>(reader.GetString(2), true)), cancellationToken);
         }
 
@@ -352,7 +352,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
             var rewound = await sqlTransaction.ExecuteNonQueryAsync(RewindStagedHeadSql,
             [
                 BranchParameter(branchId),
-                new NpgsqlParameter<Guid>("project_id", projectId),
+                ProjectParameter(projectId),
                 new NpgsqlParameter<Guid[]>("changed_ids", [.. changedIds]),
                 .. ElementParameters(restored)
             ], cancellationToken);
@@ -386,7 +386,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         public async Task<ErrorOr<long>> LoadHeadAsync(IDataStoreTransaction transaction, Guid branchId, Guid projectId, Guid commitId, CancellationToken cancellationToken)
         {
             var loaded = await transaction.AsSqlTransaction().ExecuteReaderAsync(LoadHeadSql,
-                [BranchParameter(branchId), new NpgsqlParameter<Guid>("project_id", projectId), new NpgsqlParameter<Guid>("commit_id", commitId)],
+                [BranchParameter(branchId), ProjectParameter(projectId), new NpgsqlParameter<Guid>("commit_id", commitId)],
                 reader => reader.GetInt64(0), cancellationToken);
 
             return loaded.IsError ? loaded.Errors : loaded.Value[0];
@@ -416,6 +416,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// <param name="branchId">The identifier of the branch.</param>
         /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
         private static NpgsqlParameter<Guid> BranchParameter(Guid branchId) => new("branch_id", branchId);
+
+        /// <summary>
+        /// Creates the parameter that names the project.
+        /// </summary>
+        /// <param name="projectId">The identifier of the project.</param>
+        /// <returns>The <see cref="NpgsqlParameter"/>.</returns>
+        private static NpgsqlParameter<Guid> ProjectParameter(Guid projectId) => new("project_id", projectId);
 
         /// <summary>
         /// Creates the parameter that carries a set of metaclasses, as the store identifies them.

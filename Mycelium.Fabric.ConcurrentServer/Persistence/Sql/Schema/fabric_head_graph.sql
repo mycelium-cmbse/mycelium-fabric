@@ -324,8 +324,7 @@ BEGIN
         || 'FROM fabric.%I AS element '
         || 'WHERE element.identity_id = ANY ($1) AND element.owner_id IS NOT NULL '
         || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS owner WHERE owner.identity_id = element.owner_id) '
-        || 'UNION ALL '
-        || 'SELECT reference.source_id, reference.target_id, CASE WHEN reference.is_relationship_end THEN ''end'' ELSE ''reference'' END '
+        || 'UNION ALL SELECT reference.source_id, reference.target_id, CASE WHEN reference.is_relationship_end THEN ''end'' ELSE ''reference'' END '
         || 'FROM fabric.%I AS reference '
         || 'WHERE reference.source_id = ANY ($1) '
         || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = reference.target_id)',
@@ -346,21 +345,19 @@ DECLARE
 BEGIN
     PERFORM fabric.ensure_head_change();
 
-    DELETE FROM pg_temp.head_moved;
+    TRUNCATE pg_temp.head_moved;
     INSERT INTO pg_temp.head_moved (identity_id) SELECT DISTINCT moved_id FROM unnest(p_moved_ids) AS moved_id;
     ANALYZE pg_temp.head_moved;
 
     v_owners := format('SELECT owned.owner_id FROM fabric.%I AS owned WHERE owned.branch_id = $1 AND owned.identity_id = %%1$s AND owned.owner_id IS NOT NULL '
-                       || 'UNION ALL '
-                       || 'SELECT owning.target_id FROM fabric.%I AS owning WHERE owning.branch_id = $1 AND owning.source_id = %%1$s AND owning.is_owning_relationship',
+                       || 'UNION ALL SELECT owning.target_id FROM fabric.%I AS owning WHERE owning.branch_id = $1 AND owning.source_id = %%1$s AND owning.is_owning_relationship',
                        fabric.head_element_partition(p_branch_id), fabric.head_reference_partition(p_branch_id));
 
     RETURN QUERY EXECUTE
         'WITH RECURSIVE walk (start_id, node_id, path) AS ('
         || 'SELECT moved.identity_id, owner.owner_id, ARRAY[owner.owner_id] FROM pg_temp.head_moved AS moved '
         || 'CROSS JOIN LATERAL (' || format(v_owners, 'moved.identity_id') || ') AS owner (owner_id) '
-        || 'UNION ALL '
-        || 'SELECT walk.start_id, owner.owner_id, walk.path || owner.owner_id FROM walk '
+        || 'UNION ALL SELECT walk.start_id, owner.owner_id, walk.path || owner.owner_id FROM walk '
         || 'CROSS JOIN LATERAL (' || format(v_owners, 'walk.node_id') || ') AS owner (owner_id) '
         || 'WHERE walk.node_id <> walk.start_id AND owner.owner_id <> ALL (walk.path) '
         || 'AND NOT EXISTS (SELECT 1 FROM pg_temp.head_moved AS moved WHERE moved.identity_id = walk.node_id AND moved.identity_id < walk.start_id)'
