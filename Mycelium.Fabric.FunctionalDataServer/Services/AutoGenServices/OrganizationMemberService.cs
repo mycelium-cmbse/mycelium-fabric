@@ -19,6 +19,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     using System.CodeDom.Compiler;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Threading;
+    using System.Threading.Tasks;
+
+    using ErrorOr;
 
     using FluentValidation;
 
@@ -90,6 +94,61 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             {
                 idsByClassKind.AddId("Organization", thing.OwningOrganization);
             }
+        }
+
+        /// <summary>
+        /// Validates that a chain of identifiers names the owners of a stored object of this class: the owner reference that the object holds must
+        /// name the last identifier of the chain, and the service of that owner validates the rest of the chain. An object that holds none of the
+        /// owner references of this class is validated by its ancestors.
+        /// </summary>
+        /// <param name="thing">
+        /// The stored object whose owners are validated.
+        /// </param>
+        /// <param name="ownerIds">
+        /// The identifiers of the owners, the direct owner last; an empty chain is valid.
+        /// </param>
+        /// <param name="thingServiceProvider">
+        /// The provider that resolves the service of the owner's class when the owner is read.
+        /// </param>
+        /// <param name="transaction">
+        /// The transaction in which every owner is read.
+        /// </param>
+        /// <param name="cancellationToken">
+        /// The token that cancels the validation.
+        /// </param>
+        /// <returns>
+        /// Success when the chain names the owners of the object; otherwise the not-found error of the first identifier that does not, or the
+        /// errors of reading an owner.
+        /// </returns>
+        protected override async Task<ErrorOr<Success>> ValidateOwnersAsync(IOrganizationMember thing, ReadOnlyMemory<Guid> ownerIds,
+            IThingServiceProvider thingServiceProvider, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            if (ownerIds.IsEmpty)
+            {
+                return Result.Success;
+            }
+
+            var ownerId = ownerIds.Span[^1];
+
+            if (thing.OwningOrganization != Guid.Empty)
+            {
+                if (thing.OwningOrganization != ownerId)
+                {
+                    return this.CreateContainerNotFoundError(thing, ownerId);
+                }
+
+                var ownerService = thingServiceProvider.Resolve("Organization");
+                var owner = await ownerService.ReadThingAsync(ownerId, transaction, cancellationToken);
+
+                if (owner.IsError)
+                {
+                    return owner.Errors;
+                }
+
+                return await ownerService.ValidateOwnersAsync(owner.Value, ownerIds[..^1], thingServiceProvider, transaction, cancellationToken);
+            }
+
+            return await base.ValidateOwnersAsync(thing, ownerIds, thingServiceProvider, transaction, cancellationToken);
         }
 
         /// <summary>

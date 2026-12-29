@@ -167,5 +167,38 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
         Task<ErrorOr<Success>> CheckReadAsync(IThing thing, IDataStoreTransaction transaction, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads an object through the data access object of the class, then runs the after-read hook on it.
+        /// </summary>
+        /// <param name="id">The identifier of the object to read, of the class of this service.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// The object read; a not-found error naming the class kind and <paramref name="id"/> when no object of the class has it; or the errors of
+        /// the hook.
+        /// </returns>
+        Task<ErrorOr<IThing>> ReadThingAsync(Guid id, IDataStoreTransaction transaction, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Validates that a chain of identifiers names the owners of a stored object, from its direct owner outwards. Each owner the chain names is
+        /// read through the service of its class.
+        /// </summary>
+        /// <param name="thing">The stored object, of the class of this service.</param>
+        /// <param name="ownerIds">
+        /// The identifiers of the owners, the direct owner of <paramref name="thing"/> last and the owner of each owner before it; an empty chain is
+        /// valid.
+        /// </param>
+        /// <param name="thingServiceProvider">The provider of the service of each owner.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// <see cref="Success"/>; the not-found error <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> of the first object whose owner
+        /// is not the one the chain names; or the errors of the read of an owner.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
+        Task<ErrorOr<Success>> ValidateOwnersAsync(IThing thing, ReadOnlyMemory<Guid> ownerIds, IThingServiceProvider thingServiceProvider,
+            IDataStoreTransaction transaction, CancellationToken cancellationToken);
     }
 }

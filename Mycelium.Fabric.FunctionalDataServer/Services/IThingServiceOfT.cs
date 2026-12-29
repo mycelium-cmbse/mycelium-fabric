@@ -15,8 +15,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
 
     /// <summary>
     /// The contract under which the service of one concrete model class is registered for its steps, so that <see cref="ThingServiceProvider"/>
-    /// resolves the steps through a registration that no <c>I&lt;ConcreteClass&gt;Service</c> leads to; only the
-    /// <see cref="ThingChangeProcessor"/> calls them, through <see cref="IThingServiceProvider"/>. It declares no member: the steps are the ones of
+    /// resolves the steps through a registration that no <c>I&lt;ConcreteClass&gt;Service</c> leads to. Only the <see cref="ThingChangeProcessor"/>
+    /// calls them, through <see cref="IThingServiceProvider"/>, except for the validation of a containment chain, which the
+    /// <see cref="ContainmentChainValidator"/> starts and the service of each owner continues. It declares no member: the steps are the ones of
     /// <see cref="IThingService"/>.
     /// </summary>
     /// <typeparam name="TThing">The DTO interface of the concrete model class the service is for.</typeparam>

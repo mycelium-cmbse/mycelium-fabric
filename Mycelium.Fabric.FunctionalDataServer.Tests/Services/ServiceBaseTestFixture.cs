@@ -37,6 +37,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
     {
         private const string ClassKind = "FunctionalProject";
 
+        private const string OwnerClassKind = "Organization";
+
         private static readonly string[] CollectedOwnerClassKinds = ["Organization"];
 
         private readonly Guid organizationId = Guid.NewGuid();
@@ -302,6 +304,203 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
         }
 
         [Test]
+        public async Task VerifyReadThingAsync()
+        {
+            var project = this.CreateProject();
+            var missingId = Guid.NewGuid();
+            using var cancellation = new CancellationTokenSource();
+            var afterRead = new Mock<Func<IFunctionalProject, IDataStoreTransaction, CancellationToken, Task<ErrorOr<Success>>>>(MockBehavior.Strict);
+
+            IThingService thingService = new AfterReadProjectService(this.dao.Object, this.validator.Object, this.thingChangeProcessor.Object, this.logger,
+                afterRead.Object);
+
+            this.dao.Setup(dao => dao.ReadByIdAsync(this.transaction.Object, project.Id, cancellation.Token)).ReturnsAsync(project);
+            this.dao.Setup(dao => dao.ReadByIdAsync(this.transaction.Object, missingId, cancellation.Token)).ReturnsAsync((IFunctionalProject)null);
+            afterRead.Setup(hook => hook(project, this.transaction.Object, cancellation.Token)).ReturnsAsync(Result.Success);
+
+            var read = await thingService.ReadThingAsync(project.Id, this.transaction.Object, cancellation.Token);
+
+            Assert.That(read.Value, Is.SameAs(project));
+            afterRead.Verify(hook => hook(project, this.transaction.Object, cancellation.Token), Times.Once);
+
+            // An object that is not stored reaches no hook.
+            var missing = await thingService.ReadThingAsync(missingId, this.transaction.Object, cancellation.Token);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(missing.Errors, Has.Count.EqualTo(1));
+                Assert.That(missing.FirstError.Type, Is.EqualTo(ErrorType.NotFound));
+                Assert.That(missing.FirstError.Code, Is.EqualTo("thing.notFound"));
+                Assert.That(missing.FirstError.Description, Does.Contain($"{ClassKind} {missingId}"));
+            }
+
+            afterRead.VerifyNoOtherCalls();
+
+            // The error of the hook is returned instead of the object read.
+            var refusal = Error.Forbidden("read.refused", "the hook refuses the object");
+            afterRead.Setup(hook => hook(project, this.transaction.Object, cancellation.Token)).ReturnsAsync(refusal);
+
+            var refused = await thingService.ReadThingAsync(project.Id, this.transaction.Object, cancellation.Token);
+
+            Assert.That(refused.Errors, Is.EqualTo([refusal]));
+
+            // The read runs in the transaction it is given, so the processor opens none.
+            this.thingChangeProcessor.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public async Task VerifyValidateOwnersAsync()
+        {
+            IThingService thingService = this.service;
+            var project = this.CreateProject();
+            var organization = new Organization { Id = this.organizationId };
+            var otherId = Guid.NewGuid();
+            using var cancellation = new CancellationTokenSource();
+            var ownerService = new Mock<IThingService>(MockBehavior.Strict);
+            var thingServiceProvider = new Mock<IThingServiceProvider>(MockBehavior.Strict);
+
+            // An empty chain names no owner, so nothing is resolved or read.
+            var empty = await thingService.ValidateOwnersAsync(project, ReadOnlyMemory<Guid>.Empty, thingServiceProvider.Object, this.transaction.Object,
+                cancellation.Token);
+
+            Assert.That(empty.IsError, Is.False);
+
+            // Only the last identifier is compared with the owner reference, so the owner named at another place of the chain is refused.
+            var otherOwner = await thingService.ValidateOwnersAsync(project, new[] { this.organizationId, otherId }, thingServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            AssertContainerNotFound(otherOwner, project.Id, otherId);
+
+            // An object that holds no owner reference has no owner a chain could name.
+            var ownerless = new FunctionalProject { Id = Guid.NewGuid() };
+
+            var noOwner = await thingService.ValidateOwnersAsync(ownerless, new[] { otherId }, thingServiceProvider.Object, this.transaction.Object,
+                cancellation.Token);
+
+            AssertContainerNotFound(noOwner, ownerless.Id, otherId);
+            thingServiceProvider.VerifyNoOtherCalls();
+
+            // The owner is read through its own service, which validates the rest of the chain.
+            thingServiceProvider.Setup(provider => provider.Resolve(OwnerClassKind)).Returns(ownerService.Object);
+            ownerService.Setup(service => service.ReadThingAsync(this.organizationId, this.transaction.Object, cancellation.Token)).ReturnsAsync(organization);
+
+            ownerService.Setup(service => service.ValidateOwnersAsync(organization, It.Is<ReadOnlyMemory<Guid>>(ownerIds => ownerIds.ToArray().SequenceEqual(new[] { otherId })),
+                    thingServiceProvider.Object, this.transaction.Object, cancellation.Token))
+                .ReturnsAsync(Result.Success);
+
+            var validated = await thingService.ValidateOwnersAsync(project, new[] { otherId, this.organizationId }, thingServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(validated.IsError, Is.False);
+            ownerService.Verify(service => service.ReadThingAsync(this.organizationId, this.transaction.Object, cancellation.Token), Times.Once);
+
+            ownerService.Verify(service => service.ValidateOwnersAsync(organization, It.IsAny<ReadOnlyMemory<Guid>>(), thingServiceProvider.Object,
+                this.transaction.Object, cancellation.Token), Times.Once);
+
+            // What the service of the owner answers for the rest of the chain is returned unchanged.
+            var ownerError = Error.NotFound(IContainmentChainValidator.ContainerNotFoundCode, "the owner has another owner");
+
+            ownerService.Setup(service => service.ValidateOwnersAsync(organization, It.IsAny<ReadOnlyMemory<Guid>>(), thingServiceProvider.Object,
+                    this.transaction.Object, cancellation.Token))
+                .ReturnsAsync(ownerError);
+
+            var refusedByOwner = await thingService.ValidateOwnersAsync(project, new[] { otherId, this.organizationId }, thingServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(refusedByOwner.Errors, Is.EqualTo([ownerError]));
+
+            // An error of the read of the owner, such as that of its after-read hook, ends the walk.
+            var refusal = Error.Forbidden("read.refused", "the hook refuses the owner");
+            ownerService.Setup(service => service.ReadThingAsync(this.organizationId, this.transaction.Object, cancellation.Token)).ReturnsAsync(refusal);
+            ownerService.Invocations.Clear();
+
+            var refusedRead = await thingService.ValidateOwnersAsync(project, new[] { otherId, this.organizationId }, thingServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(refusedRead.Errors, Is.EqualTo([refusal]));
+            ownerService.Verify(service => service.ReadThingAsync(this.organizationId, this.transaction.Object, cancellation.Token), Times.Once);
+            ownerService.VerifyNoOtherCalls();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => thingService.ValidateOwnersAsync(null, new[] { otherId }, thingServiceProvider.Object, this.transaction.Object, cancellation.Token),
+                    Throws.ArgumentNullException);
+
+                Assert.That(() => thingService.ValidateOwnersAsync(new User { Id = Guid.NewGuid() }, new[] { otherId }, thingServiceProvider.Object,
+                    this.transaction.Object, cancellation.Token), Throws.ArgumentException.With.Message.Contains(ClassKind));
+            }
+        }
+
+        [Test]
+        public async Task ValidateOwnersAsync_ThroughTheServicesOfTwoOwners_RunsTheAfterReadHookOfEachOwner()
+        {
+            var project = this.CreateProject();
+            var organization = new Organization { Id = this.organizationId };
+            var otherId = Guid.NewGuid();
+            using var cancellation = new CancellationTokenSource();
+
+            // Through the generated services of two owners, each owner is read once and passes the after-read hook of its own service.
+            var policy = new FunctionalProjectPolicy { Id = Guid.NewGuid(), OwningProject = project.Id };
+            var organizationDao = new Mock<IDao<IOrganization>>(MockBehavior.Strict);
+            var afterProjectRead = new Mock<Func<IFunctionalProject, IDataStoreTransaction, CancellationToken, Task<ErrorOr<Success>>>>(MockBehavior.Strict);
+            var afterOrganizationRead = new Mock<Func<IOrganization, IDataStoreTransaction, CancellationToken, Task<ErrorOr<Success>>>>(MockBehavior.Strict);
+            var ownerServiceProvider = new Mock<IThingServiceProvider>(MockBehavior.Strict);
+
+            IThingService policyService = new FunctionalProjectPolicyService(new Mock<IDao<IFunctionalProjectPolicy>>(MockBehavior.Strict).Object,
+                new Mock<IValidator<IFunctionalProjectPolicy>>().Object, this.thingChangeProcessor.Object, new FakeLogger<FunctionalProjectPolicyService>());
+
+            ownerServiceProvider.Setup(provider => provider.Resolve(ClassKind)).Returns(new AfterReadProjectService(this.dao.Object, this.validator.Object,
+                this.thingChangeProcessor.Object, this.logger, afterProjectRead.Object));
+
+            ownerServiceProvider.Setup(provider => provider.Resolve(OwnerClassKind)).Returns(new AfterReadOrganizationService(organizationDao.Object,
+                new Mock<IValidator<IOrganization>>().Object, this.thingChangeProcessor.Object, new FakeLogger<OrganizationService>(), afterOrganizationRead.Object));
+
+            this.dao.Setup(dao => dao.ReadByIdAsync(this.transaction.Object, project.Id, cancellation.Token)).ReturnsAsync(project);
+            organizationDao.Setup(dao => dao.ReadByIdAsync(this.transaction.Object, this.organizationId, cancellation.Token)).ReturnsAsync(organization);
+            afterProjectRead.Setup(hook => hook(project, this.transaction.Object, cancellation.Token)).ReturnsAsync(Result.Success);
+            afterOrganizationRead.Setup(hook => hook(organization, this.transaction.Object, cancellation.Token)).ReturnsAsync(Result.Success);
+
+            var twoOwners = await policyService.ValidateOwnersAsync(policy, new[] { this.organizationId, project.Id }, ownerServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(twoOwners.IsError, Is.False);
+            this.dao.Verify(dao => dao.ReadByIdAsync(this.transaction.Object, project.Id, cancellation.Token), Times.Once);
+            this.dao.VerifyNoOtherCalls();
+            afterProjectRead.Verify(hook => hook(project, this.transaction.Object, cancellation.Token), Times.Once);
+            afterProjectRead.VerifyNoOtherCalls();
+            organizationDao.Verify(dao => dao.ReadByIdAsync(this.transaction.Object, this.organizationId, cancellation.Token), Times.Once);
+            organizationDao.VerifyNoOtherCalls();
+            afterOrganizationRead.Verify(hook => hook(organization, this.transaction.Object, cancellation.Token), Times.Once);
+            afterOrganizationRead.VerifyNoOtherCalls();
+
+            // The hook of the second owner ends the walk: the identifier above it, which names no owner of the organization, is not reached.
+            var secondRefusal = Error.Forbidden("read.refused", "the hook refuses the organization");
+            afterOrganizationRead.Setup(hook => hook(organization, this.transaction.Object, cancellation.Token)).ReturnsAsync(secondRefusal);
+            ownerServiceProvider.Invocations.Clear();
+
+            var refusedSecondOwner = await policyService.ValidateOwnersAsync(policy, new[] { otherId, this.organizationId, project.Id }, ownerServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(refusedSecondOwner.Errors, Is.EqualTo([secondRefusal]));
+            ownerServiceProvider.Verify(provider => provider.Resolve(ClassKind), Times.Once);
+            ownerServiceProvider.Verify(provider => provider.Resolve(OwnerClassKind), Times.Once);
+            ownerServiceProvider.VerifyNoOtherCalls();
+
+            // The hook of the first owner ends the walk before the second owner is read.
+            var firstRefusal = Error.Forbidden("read.refused", "the hook refuses the project");
+            afterProjectRead.Setup(hook => hook(project, this.transaction.Object, cancellation.Token)).ReturnsAsync(firstRefusal);
+            organizationDao.Invocations.Clear();
+            afterOrganizationRead.Invocations.Clear();
+
+            var refusedFirstOwner = await policyService.ValidateOwnersAsync(policy, new[] { this.organizationId, project.Id }, ownerServiceProvider.Object,
+                this.transaction.Object, cancellation.Token);
+
+            Assert.That(refusedFirstOwner.Errors, Is.EqualTo([firstRefusal]));
+            organizationDao.VerifyNoOtherCalls();
+            afterOrganizationRead.VerifyNoOtherCalls();
+        }
+
+        [Test]
         public async Task VerifyReadByIdAsync()
         {
             var project = this.CreateProject();
@@ -457,9 +656,44 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Services
             this.dao.Verify(dao => dao.DeleteAsync(It.IsAny<IDataStoreTransaction>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        private static void AssertContainerNotFound(ErrorOr<Success> result, Guid id, Guid ownerId)
+        {
+            Assert.That(result.IsError, Is.True);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result.Errors, Has.Count.EqualTo(1));
+                Assert.That(result.FirstError.Type, Is.EqualTo(ErrorType.NotFound));
+                Assert.That(result.FirstError.Code, Is.EqualTo(IContainmentChainValidator.ContainerNotFoundCode));
+                Assert.That(result.FirstError.Description, Is.EqualTo($"The data store holds no {ClassKind} {id} owned by {ownerId}"));
+            }
+        }
+
         private FunctionalProject CreateProject()
         {
             return new FunctionalProject { Id = Guid.NewGuid(), Name = "Project", OwningOrganization = this.organizationId };
+        }
+
+        // Overrides the after-read hook as a handwritten partial of a generated service does, and passes it to a mock.
+        private sealed class AfterReadProjectService(IDao<IFunctionalProject> dao, IValidator<IFunctionalProject> validator, IThingChangeProcessor thingChangeProcessor,
+            ILogger<FunctionalProjectService> logger, Func<IFunctionalProject, IDataStoreTransaction, CancellationToken, Task<ErrorOr<Success>>> afterRead)
+            : FunctionalProjectService(dao, validator, thingChangeProcessor, logger)
+        {
+            protected override Task<ErrorOr<Success>> OnAfterReadAsync(IFunctionalProject thing, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+            {
+                return afterRead(thing, transaction, cancellationToken);
+            }
+        }
+
+        // The same override for the service of the owner of a project.
+        private sealed class AfterReadOrganizationService(IDao<IOrganization> dao, IValidator<IOrganization> validator, IThingChangeProcessor thingChangeProcessor,
+            ILogger<OrganizationService> logger, Func<IOrganization, IDataStoreTransaction, CancellationToken, Task<ErrorOr<Success>>> afterRead)
+            : OrganizationService(dao, validator, thingChangeProcessor, logger)
+        {
+            protected override Task<ErrorOr<Success>> OnAfterReadAsync(IOrganization thing, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+            {
+                return afterRead(thing, transaction, cancellationToken);
+            }
         }
     }
 }

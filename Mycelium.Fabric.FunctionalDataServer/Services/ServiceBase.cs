@@ -29,8 +29,10 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
     /// Implements the per-class steps of the generated services: the reads of the objects of its class through its data access object, the
     /// validation, the writes and the hooks, and the <see cref="IThingService"/> members through which the objects of its class are handled. The
     /// generated services describe their class through the members they override: the class kind, the owner requirement, the owner, part and
-    /// reference identifiers, the required parts and the managed values. Every operation is run by the <see cref="IThingChangeProcessor"/>, which
-    /// owns its transaction and everything that crosses classes. This base names no model class or property.
+    /// reference identifiers, the owner step, the required parts and the managed values. Every operation is run by the
+    /// <see cref="IThingChangeProcessor"/>, which owns its transaction and everything that crosses classes, except the owner step: the generated
+    /// overrides of <see cref="ValidateOwnersAsync"/>, and not this base, are the one place where a service reaches the service of another class,
+    /// that of the owner. This base names no model class or property.
     /// </summary>
     /// <typeparam name="TThing">The DTO interface of the model class the service is for.</typeparam>
     public abstract class ServiceBase<TThing> : IBaseService<TThing>, IThingService<TThing> where TThing : class, IThing
@@ -132,11 +134,9 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         {
             return this.ReadAsync(ReadByIdOperation, queryParameter, async transaction =>
             {
-                var thing = await this.Dao.ReadByIdAsync(transaction, id, cancellationToken);
+                var stored = await this.ReadStoredAsync(id, transaction, cancellationToken);
 
-                return thing == null
-                    ? Error.NotFound("thing.notFound", $"The data store holds no {this.ClassKind} {id}")
-                    : ErrorOrFactory.From<IReadOnlyList<IThing>>([thing]);
+                return stored.IsError ? stored.Errors : ErrorOrFactory.From<IReadOnlyList<IThing>>([stored.Value]);
             }, cancellationToken);
         }
 
@@ -476,6 +476,53 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         }
 
         /// <summary>
+        /// Reads an object through the data access object of the class, then runs the after-read hook on it.
+        /// </summary>
+        /// <param name="id">The identifier of the object to read, of the class of this service.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// The object read; a not-found error naming the class kind and <paramref name="id"/> when no object of the class has it; or the errors of
+        /// the hook.
+        /// </returns>
+        async Task<ErrorOr<IThing>> IThingService.ReadThingAsync(Guid id, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            var stored = await this.ReadStoredAsync(id, transaction, cancellationToken);
+
+            if (stored.IsError)
+            {
+                return stored.Errors;
+            }
+
+            var hook = await this.OnAfterReadAsync(stored.Value, transaction, cancellationToken);
+
+            return hook.IsError ? hook.Errors : stored.Value.ToErrorOr<IThing>();
+        }
+
+        /// <summary>
+        /// Validates that a chain of identifiers names the owners of a stored object, from its direct owner outwards.
+        /// </summary>
+        /// <param name="thing">The stored object, of the class of this service.</param>
+        /// <param name="ownerIds">
+        /// The identifiers of the owners, the direct owner of <paramref name="thing"/> last and the owner of each owner before it; an empty chain is
+        /// valid.
+        /// </param>
+        /// <param name="thingServiceProvider">The provider of the service of each owner.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// <see cref="Success"/>; the not-found error <see cref="IContainmentChainValidator.ContainerNotFoundCode"/> of the first object whose owner
+        /// is not the one the chain names; or the errors of the read of an owner.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="thing"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="thing"/> is not of the class of this service.</exception>
+        Task<ErrorOr<Success>> IThingService.ValidateOwnersAsync(IThing thing, ReadOnlyMemory<Guid> ownerIds, IThingServiceProvider thingServiceProvider,
+            IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            return this.ValidateOwnersAsync(this.Cast(thing), ownerIds, thingServiceProvider, transaction, cancellationToken);
+        }
+
+        /// <summary>
         /// Collects the identifiers of the composite owners that an object references; this base implementation adds nothing.
         /// </summary>
         /// <param name="thing">The object.</param>
@@ -529,6 +576,39 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
         /// <param name="actingUserId">The identifier of the acting user.</param>
         protected virtual void AssignManagedValuesOnUpdate(TThing thing, Guid actingUserId)
         {
+        }
+
+        /// <summary>
+        /// Validates that a chain of identifiers names the owners of a stored object, from its direct owner outwards; this base implementation reads
+        /// no owner and accepts only an empty chain, because an object of a class without an owner reference has no owner that a chain could name.
+        /// </summary>
+        /// <param name="thing">The stored object.</param>
+        /// <param name="ownerIds">The identifiers of the owners, the direct owner of <paramref name="thing"/> last.</param>
+        /// <param name="thingServiceProvider">The provider of the service of each owner, which this base implementation does not use.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>
+        /// <see cref="Success"/> for an empty chain; otherwise the error of <see cref="CreateContainerNotFoundError"/> for the direct owner the chain
+        /// names.
+        /// </returns>
+        protected virtual Task<ErrorOr<Success>> ValidateOwnersAsync(TThing thing, ReadOnlyMemory<Guid> ownerIds, IThingServiceProvider thingServiceProvider,
+            IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<ErrorOr<Success>>(ownerIds.IsEmpty ? Result.Success : this.CreateContainerNotFoundError(thing, ownerIds.Span[^1]));
+        }
+
+        /// <summary>
+        /// Creates the error of an object whose owner is not the one a chain names.
+        /// </summary>
+        /// <param name="thing">The object whose owner is checked.</param>
+        /// <param name="ownerId">The identifier the chain names as the owner of <paramref name="thing"/>.</param>
+        /// <returns>
+        /// The not-found error <see cref="IContainmentChainValidator.ContainerNotFoundCode"/>, naming the class kind and the identifier of
+        /// <paramref name="thing"/>, and <paramref name="ownerId"/>.
+        /// </returns>
+        protected Error CreateContainerNotFoundError(TThing thing, Guid ownerId)
+        {
+            return Error.NotFound(IContainmentChainValidator.ContainerNotFoundCode, $"The data store holds no {this.ClassKind} {thing.Id} owned by {ownerId}");
         }
 
         /// <summary>
@@ -638,6 +718,20 @@ namespace Mycelium.Fabric.FunctionalDataServer.Services
             ArgumentNullException.ThrowIfNull(thing);
 
             return thing as TThing ?? throw new ArgumentException($"The {thing.GetType().Name} {thing.Id} is not a {this.ClassKind}.", nameof(thing));
+        }
+
+        /// <summary>
+        /// Reads one object through the data access object of the class.
+        /// </summary>
+        /// <param name="id">The identifier of the object to read.</param>
+        /// <param name="transaction">The open transaction of the operation.</param>
+        /// <param name="cancellationToken">The token canceling the operation.</param>
+        /// <returns>The object read, or a not-found error naming the class kind and <paramref name="id"/> when no object of the class has it.</returns>
+        private async Task<ErrorOr<TThing>> ReadStoredAsync(Guid id, IDataStoreTransaction transaction, CancellationToken cancellationToken)
+        {
+            var thing = await this.Dao.ReadByIdAsync(transaction, id, cancellationToken);
+
+            return thing == null ? Error.NotFound("thing.notFound", $"The data store holds no {this.ClassKind} {id}") : thing.ToErrorOr();
         }
 
         /// <summary>

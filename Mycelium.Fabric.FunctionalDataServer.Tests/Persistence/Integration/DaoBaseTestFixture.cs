@@ -64,7 +64,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task VerifyCreateReadUpdateAndDeleteAsync()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownership = BuildOwnership(seed.Project.Id, seed.User.Id);
+            var ownership = PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id);
             var ownershipDao = this.GetDao<IOwnership>();
 
             var created = await this.WriteAsync(transaction => ownershipDao.CreateAsync(transaction, ownership, CancellationToken.None));
@@ -194,8 +194,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task CreateAsync_WithProjectMember_StoresScalarReferencesLinkRowsAndAnAbsentOptionalReference()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = new[] { BuildOwnership(seed.Project.Id, seed.User.Id), BuildOwnership(seed.Project.Id, seed.User.Id) };
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, [.. ownerships.Select(ownership => ownership.Id)]);
+            var ownerships = new[] { PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id), PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id) };
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, [.. ownerships.Select(ownership => ownership.Id)]);
 
             await this.StoreOwnershipsAsync(ownerships);
             await this.WriteAsync(transaction => this.GetDao<IProjectMember>().CreateAsync(transaction, member, CancellationToken.None));
@@ -223,7 +223,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task ApplyOppositeCollectionsAsync_WithListsTheDataStoreDoesNotHold_ReturnsTheStoredLists()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownership = BuildOwnership(seed.Project.Id, seed.User.Id);
+            var ownership = PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id);
             var (project, policy) = PostgreSqlTestHost.BuildProject(seed.Organization.Id, seed.User.Id);
             var projectDao = this.GetDao<IFunctionalProject>();
 
@@ -273,8 +273,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task UpdateAsync_WithoutRelationChange_LeavesTheRelationalRowsUntouched()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownership = BuildOwnership(seed.Project.Id, seed.User.Id);
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, [ownership.Id]);
+            var ownership = PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id);
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, [ownership.Id]);
 
             await this.StoreOwnershipsAsync(ownership);
             await this.WriteAsync(transaction => this.GetDao<IProjectMember>().CreateAsync(transaction, member, CancellationToken.None));
@@ -302,8 +302,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task UpdateAsync_WithAddedAndRemovedLinks_TouchesOnlyThoseLinkRows()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = Enumerable.Range(0, 3).Select(_ => BuildOwnership(seed.Project.Id, seed.User.Id)).ToArray();
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, [ownerships[0].Id, ownerships[1].Id]);
+            var ownerships = Enumerable.Range(0, 3).Select(_ => PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id)).ToArray();
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, [ownerships[0].Id, ownerships[1].Id]);
 
             await this.StoreOwnershipsAsync(ownerships);
             await this.WriteAsync(transaction => this.GetDao<IProjectMember>().CreateAsync(transaction, member, CancellationToken.None));
@@ -332,7 +332,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task DeleteAsync_WithCompositionParts_DeletesThePartAndThenTheOwnerWithItsRemainingParts()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = new[] { BuildOwnership(seed.Project.Id, seed.User.Id), BuildOwnership(seed.Project.Id, seed.User.Id) };
+            var ownerships = new[] { PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id), PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id) };
 
             await this.StoreOwnershipsAsync(ownerships);
 
@@ -361,8 +361,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task ReadByIdAsync_AfterDeletingAReferencedObject_NoLongerReturnsItsIdentifier()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = new[] { BuildOwnership(seed.Project.Id, seed.User.Id), BuildOwnership(seed.Project.Id, seed.User.Id) };
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, [.. ownerships.Select(ownership => ownership.Id)]);
+            var ownerships = new[] { PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id), PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id) };
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, [.. ownerships.Select(ownership => ownership.Id)]);
 
             await this.StoreOwnershipsAsync(ownerships);
             await this.WriteAsync(transaction => this.GetDao<IProjectMember>().CreateAsync(transaction, member, CancellationToken.None));
@@ -375,7 +375,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task ReadByIdsAsync_WithIdentifiersOfAnotherClassAndWithoutObject_ReturnsTheObjectsOfTheClass()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = new[] { BuildOwnership(seed.Project.Id, seed.User.Id), BuildOwnership(seed.Project.Id, seed.User.Id) };
+            var ownerships = new[] { PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id), PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id) };
 
             await this.StoreOwnershipsAsync(ownerships);
 
@@ -391,7 +391,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task CreateAsync_WithInvitations_StoresAndReadsTheirReferences()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var ownerships = new[] { BuildOwnership(seed.Project.Id, seed.User.Id), BuildOwnership(seed.Project.Id, seed.User.Id) };
+            var ownerships = new[] { PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id), PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id) };
             var organizationInvitation = BuildOrganizationInvitation(seed.Organization.Id, seed.User.Id);
             var projectInvitation = BuildProjectInvitation(seed.Project.Id, seed.User.Id, [.. ownerships.Select(ownership => ownership.Id)]);
 
@@ -428,7 +428,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         public async Task UpdateAsync_WithOwnedObjects_RoundTripsTheirOwnerReferences()
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
-            var projectMember = BuildProjectMember(seed.Project.Id, seed.User.Id, []);
+            var projectMember = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, []);
             var organizationInvitation = BuildOrganizationInvitation(seed.Organization.Id, seed.User.Id);
             var projectInvitation = BuildProjectInvitation(seed.Project.Id, seed.User.Id, []);
 
@@ -512,7 +512,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
             var updater = PostgreSqlTestHost.BuildUser(seed.User.Id);
-            var ownership = BuildOwnership(seed.Project.Id, seed.User.Id);
+            var ownership = PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id);
             var transactionTime = DateTime.MinValue;
 
             ownership.UpdatedBy = updater.Id;
@@ -548,8 +548,8 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
         {
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
             var updater = PostgreSqlTestHost.BuildUser(seed.User.Id);
-            var ownership = BuildOwnership(seed.Project.Id, seed.User.Id);
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, []);
+            var ownership = PostgreSqlTestHost.BuildOwnership(seed.Project.Id, seed.User.Id);
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, []);
             var projectMemberDao = this.GetDao<IProjectMember>();
 
             await this.StoreOwnershipsAsync(ownership);
@@ -622,7 +622,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
                 Assert.That(storedAfterSecondUpdate.Owns, Is.EqualTo(new[] { ownership.Id }));
             }
 
-            var unknown = BuildProjectMember(seed.Project.Id, seed.User.Id, []);
+            var unknown = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, []);
 
             await using var transactionScope = await this.databaseHandler.BeginTransactionAsync(TransactionMode.ReadWrite, CancellationToken.None);
 
@@ -637,7 +637,7 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
             var seed = await PostgreSqlTestHost.SeedProjectAsync(this.serviceProvider);
 
             // The link row naming an ownership the data store does not hold is the last statement of the batch.
-            var member = BuildProjectMember(seed.Project.Id, seed.User.Id, [Guid.NewGuid()]);
+            var member = PostgreSqlTestHost.BuildProjectMember(seed.Project.Id, seed.User.Id, [Guid.NewGuid()]);
 
             await using (var transactionScope = await this.databaseHandler.BeginTransactionAsync(TransactionMode.ReadWrite, CancellationToken.None))
             {
@@ -690,33 +690,6 @@ namespace Mycelium.Fabric.FunctionalDataServer.Tests.Persistence.Integration
                 Assert.That(await ReadColumnAsync<Guid>("SELECT policy FROM fabric.functional_project WHERE id = @id", seed.Project.Id), Is.EqualTo(newPolicy.Id));
                 Assert.That(await PostgreSqlTestHost.CountThingsAsync(oldPolicyId), Is.Zero);
             }
-        }
-
-        private static Ownership BuildOwnership(Guid projectId, Guid userId)
-        {
-            return new Ownership
-            {
-                Id = Guid.NewGuid(),
-                CreatedBy = userId,
-                UpdatedBy = userId,
-                Name = $"ownership-{Guid.NewGuid()}",
-                ShortName = "own",
-                Description = "the ownership",
-                OwningProject = projectId
-            };
-        }
-
-        private static ProjectMember BuildProjectMember(Guid projectId, Guid userId, Guid[] owns)
-        {
-            return new ProjectMember
-            {
-                Id = Guid.NewGuid(),
-                CreatedBy = userId,
-                UpdatedBy = userId,
-                OwningProject = projectId,
-                User = userId,
-                Owns = [.. owns]
-            };
         }
 
         private static OrganizationInvitation BuildOrganizationInvitation(Guid organizationId, Guid userId)
