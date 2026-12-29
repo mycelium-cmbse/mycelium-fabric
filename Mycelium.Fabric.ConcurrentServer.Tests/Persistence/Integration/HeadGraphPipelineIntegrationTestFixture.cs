@@ -165,7 +165,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             this.referrerMembership = Own(this.root, this.referrer);
             this.usageTyping = Typing(this.usage, this.definition);
             this.referrerTyping = Typing(this.referrer, this.definition);
-            this.dependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id] };
+            this.dependency = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, Client = [this.referrer.Id], Supplier = [this.definition.Id]
+            };
+
+            this.root.OwnedRelationship.Add(this.dependency.Id);
 
             var created = await this.CommitAsync(null, Version(this.root), Version(this.definitionMembership), Version(this.definition), Version(this.usageMembership),
                 Version(this.usage), Version(this.usageTyping), Version(this.referrerMembership), Version(this.referrer), Version(this.referrerTyping),
@@ -204,11 +209,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var ownedMembership = Own(this.definition, owned);
             var contradictory = await this.CommitAsync(null, Deletion(this.definition.Id), Version(ownedMembership), Version(owned));
 
-            var referencing = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id] };
+            var referencing = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, Client = [this.referrer.Id], Supplier = [this.definition.Id]
+            };
+
             var selfContradictoryReference = await this.CommitAsync(null, Deletion(this.definition.Id), Version(referencing));
 
             var unknownId = Guid.NewGuid();
-            var dangling = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [unknownId] };
+            var dangling = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, Client = [this.referrer.Id], Supplier = [unknownId]
+            };
+
             var unresolved = await this.CommitAsync(null, Version(dangling));
 
             var head = await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None);
@@ -236,7 +249,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That((await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id), Is.EqualTo([this.referrer.Id]));
+                Assert.That((await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.UPDATED)).Select(version => version.Identity.Id),
+                    Is.EquivalentTo([this.referrer.Id, this.root.Id]));
+
                 Assert.That((await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.DELETED)).Select(version => version.Identity.Id), Is.EqualTo([this.dependency.Id]));
                 Assert.That(await this.ChangeAsync(renameAndDelete.Value.Id, ChangeType.CREATED), Is.Empty);
                 Assert.That((await this.ElementsAsync(renameAndDelete.Value.Id))[this.referrer.Id].DeclaredName, Is.EqualTo("renamed referrer"));
@@ -301,7 +316,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var reordered = await this.CommitAsync(null, Version(this.RootOwning(this.referrerMembership.Id, this.definitionMembership.Id)));
 
             Assert.That(reordered.IsError, Is.False, () => reordered.FirstError.Description);
-            Assert.That((await this.ElementsAsync(reordered.Value.Id))[this.root.Id].OwnedRelationship, Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id]));
+            Assert.That((await this.ElementsAsync(reordered.Value.Id))[this.root.Id].OwnedRelationship,
+                Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id, this.dependency.Id]));
 
             var added = Named<Namespace>("added concurrently");
             var addedMembership = new OwningMembership
@@ -313,7 +329,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             Assert.That(concurrent.Result.IsError, Is.False, () => concurrent.Result.FirstError.Description);
             Assert.That((await this.ElementsAsync(concurrent.Result.Value.Id))[this.root.Id].OwnedRelationship,
-                Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id, addedMembership.Id]));
+                Is.EqualTo([this.referrerMembership.Id, this.definitionMembership.Id, this.dependency.Id, addedMembership.Id]));
 
             var staleReorder = await this.CommitAsync(null, Version(this.RootOwning(this.definitionMembership.Id, this.referrerMembership.Id)));
 
@@ -322,7 +338,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             using (Assert.EnterMultipleScope())
             {
                 Assert.That((await this.ElementsAsync(staleReorder.Value.Id))[this.root.Id].OwnedRelationship,
-                    Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, addedMembership.Id]));
+                    Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, this.dependency.Id, addedMembership.Id]));
 
                 Assert.That(await this.HeadDriftAsync(staleReorder.Value.Id), Is.Zero);
             }
@@ -389,7 +405,9 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(updated.Select(version => version.Identity.Id), Is.EquivalentTo([this.root.Id, this.usageMembership.Id, this.definition.Id]));
-                Assert.That(elements[this.root.Id].OwnedRelationship, Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, this.usageMembership.Id]));
+                Assert.That(elements[this.root.Id].OwnedRelationship,
+                    Is.EqualTo([this.definitionMembership.Id, this.referrerMembership.Id, this.usageMembership.Id, this.dependency.Id]));
+
                 Assert.That(((OwningMembership)elements[this.usageMembership.Id]).OwningRelatedElement, Is.EqualTo(this.root.Id));
                 Assert.That(((OwningMembership)elements[this.usageMembership.Id]).OwnedRelatedElement, Is.EqualTo([this.usage.Id]));
                 Assert.That(elements[this.definition.Id].OwnedRelationship, Is.Empty);
@@ -580,7 +598,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 ], CancellationToken.None);
 
                 var put = await new HeadRepository().PutAsync(transaction, this.mainBranchId, this.projectId,
-                    [new HeadElement(this.dependency.Id, historicVersionId, ClassKind.Dependency, null, false, true, false, [new HeadReference("client", this.referrer.Id, true)])],
+                    [new HeadElement(this.dependency.Id, historicVersionId, ClassKind.Dependency, this.root.Id, false, true, false,
+                        [new HeadReference("client", this.referrer.Id, true)])],
                     CancellationToken.None);
 
                 using (Assert.EnterMultipleScope())
@@ -684,6 +703,80 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task CreateCommitAsync_BreakingTheOwnershipTree_IsRefused()
+        {
+            var first = Named<Namespace>("first");
+            var second = Named<Namespace>("second");
+            var firstMembership = Own(second, first);
+            var secondMembership = Own(first, second);
+            var mutual = await this.CommitAsync(null, Version(first), Version(firstMembership), Version(second), Version(secondMembership));
+
+            var underDescendant = new OwningMembership
+            {
+                Id = this.definitionMembership.Id, ElementId = this.definitionMembership.ElementId, OwningRelatedElement = this.usage.Id,
+                OwnedRelatedElement = [this.definition.Id]
+            };
+
+            var movedUnderDescendant = await this.CommitAsync(null, Version(underDescendant));
+
+            var rootDependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [this.definition.Id] };
+            var unownedRelationship = await this.CommitAsync(null, Version(rootDependency));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(mutual.Errors.Select(error => error.Code), Is.EqualTo([OwnershipError.CycleCode]));
+                Assert.That(mutual.FirstError.Description, Does.Contain(first.Id.ToString()).And.Contain(second.Id.ToString()));
+                Assert.That(movedUnderDescendant.Errors.Select(error => error.Code), Is.EqualTo([OwnershipError.CycleCode]));
+                Assert.That(movedUnderDescendant.FirstError.Description, Does.Contain(this.definition.Id.ToString()).And.Contain(this.usage.Id.ToString()));
+                Assert.That(unownedRelationship.Errors.Select(error => error.Code), Is.EqualTo([OwnershipError.RootCode]));
+                Assert.That((await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None)).Value.Id, Is.EqualTo(this.modelCommit.Id));
+                Assert.That(await this.HeadDriftAsync(this.modelCommit.Id), Is.Zero);
+            }
+
+            var underDefinition = new OwningMembership
+            {
+                Id = this.referrerMembership.Id, ElementId = this.referrerMembership.ElementId, OwningRelatedElement = this.definition.Id,
+                OwnedRelatedElement = [this.referrer.Id]
+            };
+
+            var moved = await this.CommitAsync(null, Version(underDefinition));
+
+            Assert.That(moved.IsError, Is.False, () => moved.FirstError.Description);
+
+            var elements = await this.ElementsAsync(moved.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(elements[this.definition.Id].OwnedRelationship, Does.Contain(this.referrerMembership.Id));
+                Assert.That(elements[this.root.Id].OwnedRelationship, Does.Not.Contain(this.referrerMembership.Id));
+                Assert.That(await this.HeadDriftAsync(moved.Value.Id), Is.Zero);
+            }
+
+            var used = await this.CreateUsedProjectAsync();
+            var usage = new ProjectUsage { Id = Guid.NewGuid(), UsedProject = used.ProjectId, UsedProjectCommit = used.CommitId };
+            var usageCommit = await this.CommitAsync(null, Version(usage));
+
+            Assert.That(usageCommit.IsError, Is.False, () => usageCommit.FirstError.Description);
+
+            var underLibrary = Named<Namespace>("under a used element");
+            var libraryMembership = new OwningMembership
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = used.ElementId, OwnedRelatedElement = [underLibrary.Id]
+            };
+
+            underLibrary.OwningRelationship = libraryMembership.Id;
+
+            var foreign = await this.CommitAsync(null, Version(libraryMembership), Version(underLibrary));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(foreign.Errors.Select(error => error.Code), Is.EqualTo([OwnershipError.ForeignCode]));
+                Assert.That(foreign.FirstError.Description, Does.Contain(libraryMembership.Id.ToString()).And.Contain(used.ElementId.ToString()));
+                Assert.That((await this.versioning.GetHeadCommitAsync(this.projectId, null, CancellationToken.None)).Value.Id, Is.EqualTo(usageCommit.Value.Id));
+            }
+        }
+
+        [Test]
         public async Task ReadAsync_AtTheHead_EqualsTheFold()
         {
             var used = await this.CreateUsedProjectAsync();
@@ -694,8 +787,16 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             Assert.That(apiRecords.IsError, Is.False, () => apiRecords.FirstError.Description);
 
-            var usedDependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [this.referrer.Id], Supplier = [used.ElementId] };
-            var renamed = new Namespace { Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "renamed root", OwnedRelationship = [.. this.root.OwnedRelationship] };
+            var usedDependency = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = this.root.Id, Client = [this.referrer.Id], Supplier = [used.ElementId]
+            };
+
+            var renamed = new Namespace
+            {
+                Id = this.root.Id, ElementId = this.root.ElementId, DeclaredName = "renamed root", OwnedRelationship = [.. this.root.OwnedRelationship, usedDependency.Id]
+            };
+
             var headCommit = await this.CommitAsync(null, Version(usedDependency), Version(renamed));
 
             Assert.That(headCommit.IsError, Is.False, () => headCommit.FirstError.Description);
@@ -1197,7 +1298,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             var deleted = await head.DeleteAsync(transaction, this.mainBranchId, this.definition.Id, CancellationToken.None);
             var put = await head.PutAsync(transaction, this.mainBranchId, this.projectId, [new ReferenceCatalog().Describe(renamedReferrer, Guid.NewGuid())],
                 CancellationToken.None);
-            var unsettled = await head.ReadUnsettledAsync(transaction, this.mainBranchId, [this.referrer.Id], CancellationToken.None);
+            var unsettled = await head.ReadUnsettledAsync(transaction, this.mainBranchId, this.projectId, [this.referrer.Id], CancellationToken.None);
             var cascade = await head.ReadChangesAsync(transaction, this.mainBranchId, CancellationToken.None);
             var state = await this.Get<ICommitGraphRepository>().ReadVersionedDataAsync(transaction, moved.Value.Id, CancellationToken.None);
             var byIds = await this.Get<IDataRepository>().ReadByIdsAsync<IData>(transaction, moved.Value.Id, [this.root.Id], CancellationToken.None);

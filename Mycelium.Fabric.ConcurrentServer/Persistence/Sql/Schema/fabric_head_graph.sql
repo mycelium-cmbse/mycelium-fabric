@@ -129,6 +129,11 @@ BEGIN
         target_id   uuid    NOT NULL,
         is_relationship_end boolean NOT NULL
     ) ON COMMIT DELETE ROWS;
+
+    -- the data whose owner the change set or changed, for fabric.ownership_cycles
+    CREATE TEMP TABLE IF NOT EXISTS head_moved (
+        identity_id uuid PRIMARY KEY
+    ) ON COMMIT DELETE ROWS;
 END;
 $$;
 
@@ -303,8 +308,8 @@ $$;
 
 -- What the change wrote that depends on data the head does not hold: an element whose owner is
 -- missing, a reference whose target is missing. The service restores the missing data (update wins)
--- and calls again.
-CREATE FUNCTION fabric.unsettled(p_branch_id uuid, p_written uuid[])
+-- and calls again. An owner that is data of another project is told apart: it can never be restored.
+CREATE FUNCTION fabric.unsettled(p_branch_id uuid, p_project_id uuid, p_written uuid[])
 RETURNS TABLE (identity_id uuid, missing_id uuid, kind text)
 LANGUAGE plpgsql
 STABLE
@@ -313,7 +318,9 @@ DECLARE
     v_elements text := fabric.head_element_partition(p_branch_id);
 BEGIN
     RETURN QUERY EXECUTE format(
-        'SELECT element.identity_id, element.owner_id, ''owner'' '
+        'SELECT element.identity_id, element.owner_id, '
+        || 'CASE WHEN EXISTS (SELECT 1 FROM sysml2.data_identity AS owner_identity '
+        || 'WHERE owner_identity.id = element.owner_id AND owner_identity.project_id <> $2) THEN ''foreignOwner'' ELSE ''owner'' END '
         || 'FROM fabric.%I AS element '
         || 'WHERE element.identity_id = ANY ($1) AND element.owner_id IS NOT NULL '
         || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS owner WHERE owner.identity_id = element.owner_id) '
@@ -322,7 +329,43 @@ BEGIN
         || 'FROM fabric.%I AS reference '
         || 'WHERE reference.source_id = ANY ($1) '
         || 'AND NOT EXISTS (SELECT 1 FROM fabric.%I AS target WHERE target.identity_id = reference.target_id)',
-        v_elements, v_elements, fabric.head_reference_partition(p_branch_id), v_elements) USING p_written;
+        v_elements, v_elements, fabric.head_reference_partition(p_branch_id), v_elements) USING p_written, p_project_id;
+END;
+$$;
+
+-- The ownership cycles through data whose owner the change set or changed, as that data and its owners
+-- up to itself, following both ownerships (owner_id, and the owningRelationship of a relationship whose
+-- owner_id is its owningRelatedElement). A new cycle holds moved data, so a walk stops at moved data
+-- smaller than its start: only the smallest moved data of a cycle walks all of it.
+CREATE FUNCTION fabric.ownership_cycles(p_branch_id uuid, p_moved_ids uuid[])
+RETURNS TABLE (identity_id uuid, cycle uuid[])
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_owners text;
+BEGIN
+    PERFORM fabric.ensure_head_change();
+
+    DELETE FROM pg_temp.head_moved;
+    INSERT INTO pg_temp.head_moved (identity_id) SELECT DISTINCT moved_id FROM unnest(p_moved_ids) AS moved_id;
+    ANALYZE pg_temp.head_moved;
+
+    v_owners := format('SELECT owned.owner_id FROM fabric.%I AS owned WHERE owned.branch_id = $1 AND owned.identity_id = %%1$s AND owned.owner_id IS NOT NULL '
+                       || 'UNION ALL '
+                       || 'SELECT owning.target_id FROM fabric.%I AS owning WHERE owning.branch_id = $1 AND owning.source_id = %%1$s AND owning.is_owning_relationship',
+                       fabric.head_element_partition(p_branch_id), fabric.head_reference_partition(p_branch_id));
+
+    RETURN QUERY EXECUTE
+        'WITH RECURSIVE walk (start_id, node_id, path) AS ('
+        || 'SELECT moved.identity_id, owner.owner_id, ARRAY[owner.owner_id] FROM pg_temp.head_moved AS moved '
+        || 'CROSS JOIN LATERAL (' || format(v_owners, 'moved.identity_id') || ') AS owner (owner_id) '
+        || 'UNION ALL '
+        || 'SELECT walk.start_id, owner.owner_id, walk.path || owner.owner_id FROM walk '
+        || 'CROSS JOIN LATERAL (' || format(v_owners, 'walk.node_id') || ') AS owner (owner_id) '
+        || 'WHERE walk.node_id <> walk.start_id AND owner.owner_id <> ALL (walk.path) '
+        || 'AND NOT EXISTS (SELECT 1 FROM pg_temp.head_moved AS moved WHERE moved.identity_id = walk.node_id AND moved.identity_id < walk.start_id)'
+        || ') SELECT DISTINCT walk.start_id, walk.path FROM walk WHERE walk.node_id = walk.start_id'
+        USING p_branch_id;
 END;
 $$;
 

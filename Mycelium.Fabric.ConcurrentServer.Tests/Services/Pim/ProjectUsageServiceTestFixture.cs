@@ -249,7 +249,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Pim
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Result.Success);
 
-            headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), branchId, It.IsAny<IReadOnlyCollection<Guid>>(),
+            headRepository.Setup(repository => repository.ReadUnsettledAsync(It.IsAny<IDataStoreTransaction>(), branchId, ProjectId, It.IsAny<IReadOnlyCollection<Guid>>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ErrorOrFactory.From<IReadOnlyList<UnsettledDependency>>(Array.Empty<UnsettledDependency>()));
 

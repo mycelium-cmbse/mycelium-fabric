@@ -208,7 +208,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             }
 
             var client = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
-            var dependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [client.Id], Supplier = [RealId] };
+
+            var dependency = new Dependency
+            {
+                Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = client.Id, Client = [client.Id], Supplier = [RealId]
+            };
+
+            client.OwnedRelationship.Add(dependency.Id);
 
             return await scope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>().CreateCommitAsync(
                 [new DataVersion { Payload = client }, new DataVersion { Payload = dependency }], null, new Commit { OwningProject = project.Value.Id },

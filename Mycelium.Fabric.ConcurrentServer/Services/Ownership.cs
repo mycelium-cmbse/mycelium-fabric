@@ -11,6 +11,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
 
     using SysML2.NET.Core.DTO.Root.Elements;
 
@@ -85,6 +86,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Services
         /// Gets the setter of the owner of an element.
         /// </summary>
         private Action<IElement, Guid> SetOwnerOf { get; }
+
+        /// <summary>
+        /// Gives whether an element sets or changes its owner in either ownership, compared to its previous payload.
+        /// </summary>
+        /// <param name="previous">The previous payload of the element, or <c>null</c> when it is new.</param>
+        /// <param name="element">The element.</param>
+        /// <returns><c>true</c> when the element is new or names another owner than before.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="element"/> is <c>null</c>.</exception>
+        public static bool ChangesOwner(IElement previous, IElement element)
+        {
+            ArgumentNullException.ThrowIfNull(element);
+
+            return previous == null || All.Any(ownership => ownership.GetOwner(previous) != ownership.GetOwner(element));
+        }
 
         /// <summary>
         /// Gives whether an element can be the owned end of the ownership.

@@ -61,10 +61,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
         /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="projectId">The identifier of the project, an owner outside which is <see cref="UnsettledKind.ForeignOwner"/>.</param>
         /// <param name="writtenIds">The identifiers of the written elements.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
         /// <returns>The unsettled dependencies, or the errors that prevented reading them.</returns>
-        Task<ErrorOr<IReadOnlyList<UnsettledDependency>>> ReadUnsettledAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> writtenIds,
+        Task<ErrorOr<IReadOnlyList<UnsettledDependency>>> ReadUnsettledAsync(IDataStoreTransaction transaction, Guid branchId, Guid projectId,
+            IReadOnlyCollection<Guid> writtenIds, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads the cycles of composite ownership in the head graph of a branch that pass through data whose owner a change set or changed.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the change takes part in.</param>
+        /// <param name="branchId">The identifier of the branch.</param>
+        /// <param name="movedIds">The identifiers of the data whose owner the change set or changed.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The <see cref="OwnershipCycle"/>s, one per cycle, or the errors that prevented reading them.</returns>
+        Task<ErrorOr<IReadOnlyList<OwnershipCycle>>> ReadOwnershipCyclesAsync(IDataStoreTransaction transaction, Guid branchId, IReadOnlyCollection<Guid> movedIds,
             CancellationToken cancellationToken);
 
         /// <summary>

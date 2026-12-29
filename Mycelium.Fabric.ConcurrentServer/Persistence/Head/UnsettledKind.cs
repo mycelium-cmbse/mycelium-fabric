@@ -20,6 +20,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Head
         Owner,
 
         /// <summary>
+        /// The composite owner of the element is data of another project.
+        /// </summary>
+        ForeignOwner,
+
+        /// <summary>
         /// A related element of the relationship is missing.
         /// </summary>
         End,
