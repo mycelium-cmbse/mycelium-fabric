@@ -111,13 +111,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         /// Combines graphs that hold no element in common into the graph of all their commits.
         /// </summary>
         /// <param name="graphs">The graphs, in the order their elements take precedence.</param>
-        /// <returns>The graph that already holds the commits of every other one, or else a graph that shares their POCOs.</returns>
+        /// <returns>The covering graph when there is one, or else a graph that shares their POCOs.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="graphs"/> is <c>null</c>.</exception>
         public static LibraryGraph Combine(IReadOnlyCollection<LibraryGraph> graphs)
         {
-            ArgumentNullException.ThrowIfNull(graphs);
-
-            var covering = graphs.FirstOrDefault(graph => graphs.All(other => other.CommitIds.All(graph.CommitIds.Contains))) ?? (graphs.Count == 0 ? Empty : null);
+            var covering = FindCovering(graphs);
 
             if (covering != null)
             {
@@ -132,6 +130,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
             }
 
             return new LibraryGraph([.. graphs.SelectMany(graph => graph.CommitIds).Distinct()], elements, [], Empty);
+        }
+
+        /// <summary>
+        /// Finds the graph that already holds the commits of every other one.
+        /// </summary>
+        /// <param name="graphs">The graphs.</param>
+        /// <returns>The covering graph, <see cref="Empty"/> when there are no graphs, or <c>null</c> when none covers the others.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="graphs"/> is <c>null</c>.</exception>
+        public static LibraryGraph FindCovering(IReadOnlyCollection<LibraryGraph> graphs)
+        {
+            ArgumentNullException.ThrowIfNull(graphs);
+
+            return graphs.Count == 0 ? Empty : graphs.FirstOrDefault(graph => graphs.All(other => other.CommitIds.All(graph.CommitIds.Contains)));
         }
 
         /// <summary>

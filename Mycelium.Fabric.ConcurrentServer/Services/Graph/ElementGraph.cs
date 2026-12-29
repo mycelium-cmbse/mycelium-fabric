@@ -12,8 +12,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Threading;
 
     using ErrorOr;
+
+    using SysML2.NET.Common;
+    using SysML2.NET.Dal;
+    using SysML2.NET.Extensions;
 
     using DtoElement = SysML2.NET.Core.DTO.Root.Elements.IElement;
     using PocoElement = SysML2.NET.Core.POCO.Root.Elements.IElement;
@@ -144,5 +149,46 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         /// <param name="elementId">The identifier of the element.</param>
         /// <returns><c>true</c> when the commit or one of its used commits holds the element.</returns>
         public bool Holds(Guid elementId) => this.Elements.ContainsKey(elementId) || this.Library.Elements.ContainsKey(elementId);
+
+        /// <summary>
+        /// Gives the elements of the complete model as DTOs that carry their derived properties, and any other data as is.
+        /// </summary>
+        /// <typeparam name="TData">The type of the data.</typeparam>
+        /// <param name="data">The data, as read at the commit or at its used commits.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the computation between two elements.</param>
+        /// <returns>The data in the same order, each element of the model replaced by the DTO built from its POCO.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> is cancelled.</exception>
+        public IReadOnlyList<TData> WithDerivedProperties<TData>(IEnumerable<TData> data, CancellationToken cancellationToken) where TData : class, IData
+        {
+            ArgumentNullException.ThrowIfNull(data);
+
+            using var inheritance = InheritanceScope.Begin();
+            List<TData> derived = [];
+
+            foreach (var item in data)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                derived.Add(this.WithDerivedProperties(item));
+            }
+
+            return derived;
+        }
+
+        /// <summary>
+        /// Gives an element of the complete model as a DTO that carries its derived properties, or any other data as is.
+        /// </summary>
+        /// <typeparam name="TData">The type of the data.</typeparam>
+        /// <param name="data">The data, as read at the commit or at one of its used commits.</param>
+        /// <returns>The DTO built from the POCO of <paramref name="data"/>, or <paramref name="data"/> when it is not an element of the model.</returns>
+        /// <remarks>
+        /// No logger is passed to <c>ToDto</c>, which would log each derived property the SDK does not compute yet; such a property is left unmapped.
+        /// </remarks>
+        private TData WithDerivedProperties<TData>(TData data) where TData : class, IData
+        {
+            return data is DtoElement element && (this.Elements.TryGetValue(element.Id, out var poco) || this.Library.Elements.TryGetValue(element.Id, out poco))
+                ? (TData)(IData)poco.Value.ToDto(includeDerivedProperties: true)
+                : data;
+        }
     }
 }

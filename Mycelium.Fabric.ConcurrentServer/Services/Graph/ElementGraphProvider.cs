@@ -48,6 +48,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         public const string CacheName = "ElementGraph";
 
         /// <summary>
+        /// The prefix of the cache key of the combined <see cref="LibraryGraph"/> of a set of standard library commits.
+        /// </summary>
+        private const string CombinedKeyPrefix = "combined:";
+
+        /// <summary>
         /// The prefix of the cache key of the <see cref="ElementGraph"/> of a commit.
         /// </summary>
         private const string CommitKeyPrefix = "commit:";
@@ -139,18 +144,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         /// <returns>The registered graph, or the errors that prevented reading or assembling it.</returns>
         public Task<ErrorOr<LibraryGraph>> WarmUpAsync(IDataStoreTransaction transaction, Guid libraryCommitId, CancellationToken cancellationToken)
         {
-            return this.Registry.GetOrWarmUpAsync(libraryCommitId, async token =>
-            {
-                var library = await this.AssembleLibraryCommitAsync(transaction, libraryCommitId, [], token);
-
-                if (!library.IsError && this.Logger.IsEnabled(LogLevel.Debug))
-                {
-                    this.Logger.LogDebug("Element graph of standard library commit {CommitId} assembled from {ElementCount} elements over {UsedElementCount} elements",
-                        libraryCommitId, library.Value.Size, library.Value.ElementCount - library.Value.Size);
-                }
-
-                return library;
-            }, cancellationToken);
+            return this.GetLibraryCommitAsync(transaction, libraryCommitId, [], cancellationToken);
         }
 
         /// <summary>
@@ -249,7 +243,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
                 libraries.Add(library.Value);
             }
 
-            var warmed = LibraryGraph.Combine(libraries);
+            var warmed = this.CombineLibraries(libraries, cancellationToken);
             List<Guid> usedCommitIds = [.. usages.Select(usage => usage.UsedProjectCommit)];
             List<Guid> unwarmedCommitIds = [.. usedCommitIds.Where(usedCommitId => !warmed.CommitIds.Contains(usedCommitId))];
 
@@ -293,16 +287,53 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         }
 
         /// <summary>
-        /// Assembles the graph of a standard library commit over the registered graphs of the libraries it uses, registering those first when needed.
+        /// Combines the registered graphs of the used standard libraries, in a cached graph when none of them covers the others.
+        /// </summary>
+        /// <param name="libraries">The graphs, in the order their elements take precedence.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The graph of all their commits.</returns>
+        /// <remarks>
+        /// A combined graph assembles no POCO but indexes those of every library, so it is sized by its <see cref="LibraryGraph.ElementCount"/>.
+        /// </remarks>
+        private LibraryGraph CombineLibraries(List<LibraryGraph> libraries, CancellationToken cancellationToken)
+        {
+            var covering = LibraryGraph.FindCovering(libraries);
+
+            if (covering != null)
+            {
+                return covering;
+            }
+
+            var key = $"{CombinedKeyPrefix}{string.Join(',', libraries.SelectMany(library => library.CommitIds).Distinct())}";
+
+            return this.Cache.GetOrSet<LibraryGraph>(key, (context, _) =>
+            {
+                var combined = LibraryGraph.Combine(libraries);
+                Admit(context.Options, false, combined.ElementCount, CacheItemPriority.High);
+
+                return combined;
+            }, token: cancellationToken);
+        }
+
+        /// <summary>
+        /// Gets the registered graph of a standard library commit, registering those of the libraries it uses first when it is not registered yet.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
         /// <param name="libraryCommitId">The identifier of the library commit.</param>
-        /// <param name="pendingCommitIds">The identifiers of the library commits whose assembly is under way.</param>
+        /// <param name="pendingCommitIds">The identifiers of the library commits whose used libraries are being registered.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
-        /// <returns>The graph, or the errors that prevented reading or assembling it.</returns>
-        private async Task<ErrorOr<LibraryGraph>> AssembleLibraryCommitAsync(IDataStoreTransaction transaction, Guid libraryCommitId, HashSet<Guid> pendingCommitIds,
+        /// <returns>The registered graph, or the errors that prevented reading or assembling it.</returns>
+        /// <remarks>
+        /// The used libraries are registered before the warm-up of the commit starts, so that no warm-up waits for another.
+        /// </remarks>
+        private async Task<ErrorOr<LibraryGraph>> GetLibraryCommitAsync(IDataStoreTransaction transaction, Guid libraryCommitId, HashSet<Guid> pendingCommitIds,
             CancellationToken cancellationToken)
         {
+            if (this.Registry.TryGet(libraryCommitId, out var registered))
+            {
+                return registered;
+            }
+
             if (!pendingCommitIds.Add(libraryCommitId))
             {
                 return Error.Unexpected("elementGraph.usageCycle", $"The library commit {libraryCommitId} uses itself through its project usages.");
@@ -319,10 +350,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
 
             foreach (var usedCommitId in usages.Value.Records.Select(usage => usage.UsedProjectCommit).Distinct())
             {
-                ErrorOr<LibraryGraph> used = this.Registry.TryGet(usedCommitId, out var registered)
-                    ? registered
-                    : (await this.AssembleLibraryCommitAsync(transaction, usedCommitId, pendingCommitIds, cancellationToken))
-                    .Then(graph => this.Registry.Register(usedCommitId, graph));
+                var used = await this.GetLibraryCommitAsync(transaction, usedCommitId, pendingCommitIds, cancellationToken);
 
                 if (used.IsError)
                 {
@@ -332,9 +360,37 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
                 usedGraphs.Add(used.Value);
             }
 
+            return await this.Registry.GetOrWarmUpAsync(libraryCommitId, token => this.AssembleLibraryCommitAsync(transaction, libraryCommitId, usedGraphs, token),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads and assembles the graph of a standard library commit over the registered graphs of the libraries it uses.
+        /// </summary>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="libraryCommitId">The identifier of the library commit.</param>
+        /// <param name="usedGraphs">The registered graphs of the libraries it uses, in the order their elements take precedence.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The graph, or the errors that prevented reading or assembling it.</returns>
+        private async Task<ErrorOr<LibraryGraph>> AssembleLibraryCommitAsync(IDataStoreTransaction transaction, Guid libraryCommitId, List<LibraryGraph> usedGraphs,
+            CancellationToken cancellationToken)
+        {
             var elements = await this.ReadElementsAsync(transaction, libraryCommitId, cancellationToken);
 
-            return elements.IsError ? elements.Errors : LibraryGraph.Assemble([libraryCommitId], elements.Value, LibraryGraph.Combine(usedGraphs));
+            if (elements.IsError)
+            {
+                return elements.Errors;
+            }
+
+            var library = LibraryGraph.Assemble([libraryCommitId], elements.Value, LibraryGraph.Combine(usedGraphs));
+
+            if (!library.IsError && this.Logger.IsEnabled(LogLevel.Debug))
+            {
+                this.Logger.LogDebug("Element graph of standard library commit {CommitId} assembled from {ElementCount} elements over {UsedElementCount} elements",
+                    libraryCommitId, library.Value.Size, library.Value.ElementCount - library.Value.Size);
+            }
+
+            return library;
         }
 
         /// <summary>

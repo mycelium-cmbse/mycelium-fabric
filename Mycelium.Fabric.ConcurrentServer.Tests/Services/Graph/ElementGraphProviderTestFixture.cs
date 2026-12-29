@@ -71,6 +71,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
 
         private FusionCache cache;
 
+        private FusionCache libraryCache;
+
         private LibraryGraphRegistry registry;
 
         private Mock<IStandardLibraryCatalog> catalog;
@@ -80,17 +82,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
         [SetUp]
         public void SetUp()
         {
-            this.dataRepository = new Mock<IDataRepository>();
-            this.transaction = new Mock<IDataStoreTransaction>();
+            this.dataRepository = new Mock<IDataRepository>(MockBehavior.Strict);
+            this.transaction = new Mock<IDataStoreTransaction>(MockBehavior.Strict);
             this.logger = new FakeLogger<ElementGraphProvider>();
-            this.memoryCache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 1_000 });
+            this.memoryCache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 1_000, TrackStatistics = true });
 
             var options = new FusionCacheOptions { DefaultEntryOptions = new FusionCacheEntryOptions(TimeSpan.FromMinutes(10)) { Size = 1 } };
             options.TagsDefaultEntryOptions.Size = 1;
             this.cache = new FusionCache(options, this.memoryCache);
 
-            this.registry = new LibraryGraphRegistry();
-            this.catalog = new Mock<IStandardLibraryCatalog>();
+            this.libraryCache = new FusionCache(new FusionCacheOptions());
+            this.registry = new LibraryGraphRegistry(this.libraryCache);
+            this.catalog = new Mock<IStandardLibraryCatalog>(MockBehavior.Strict);
             this.catalog.Setup(catalog => catalog.Projects).Returns([LibraryProject]);
             this.provider = new ElementGraphProvider(this.dataRepository.Object, this.cache, this.registry, this.catalog.Object, this.logger);
         }
@@ -100,7 +103,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
         {
             this.cache.Dispose();
             this.memoryCache.Dispose();
-            this.registry.Dispose();
+            this.libraryCache.Dispose();
         }
 
         [Test]
@@ -329,6 +332,56 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
         }
 
         [Test]
+        public async Task WarmUpAsync_WhileAnotherLibraryIsAssembled_DoesNotWaitForIt()
+        {
+            var elements = new TaskCompletionSource<ErrorOr<PagedResult<IElement>>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            this.SetUpCommit(LibraryCommitId, [], []);
+            this.SetUpCommit(BaseLibraryCommitId, [new Classifier { Id = Guid.NewGuid() }], []);
+
+            this.dataRepository.Setup(repository => repository.ReadAsync<IElement>(It.IsAny<IDataStoreTransaction>(), LibraryCommitId, It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>())).Returns(elements.Task);
+
+            var slow = this.provider.WarmUpAsync(this.transaction.Object, LibraryCommitId, CancellationToken.None);
+            var other = await this.provider.WarmUpAsync(this.transaction.Object, BaseLibraryCommitId, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(other.Value.ElementCount, Is.EqualTo(1));
+                Assert.That(slow.IsCompleted, Is.False);
+            }
+
+            elements.SetResult(new PagedResult<IElement> { Records = [] });
+
+            Assert.That((await slow).IsError, Is.False);
+        }
+
+        [Test]
+        public async Task GetAsync_WithLibrariesThatDoNotCoverEachOther_CountsTheirCombinedGraphOnce()
+        {
+            var real = new Classifier { Id = Guid.NewGuid() };
+            var (mass, typing) = CreateTypedFeature(real.Id);
+            var (length, lengthTyping) = CreateTypedFeature(real.Id);
+            this.SetUpCommit(LibraryCommitId, [real], []);
+            this.SetUpCommit(BaseLibraryCommitId, [.. Enumerable.Range(0, 20).Select(_ => new Classifier { Id = Guid.NewGuid() })], []);
+            this.SetUpCommit(CommitId, [mass, typing], [LibraryCommitId, BaseLibraryCommitId], LibraryProject.Id);
+            this.SetUpCommit(OtherCommitId, [length, lengthTyping], [LibraryCommitId, BaseLibraryCommitId], LibraryProject.Id);
+
+            var graph = await this.provider.GetAsync(this.transaction.Object, ProjectId, CommitId, CancellationToken.None);
+            await this.provider.GetAsync(this.transaction.Object, ProjectId, CommitId, CancellationToken.None);
+            var firstSize = this.memoryCache.GetCurrentStatistics().CurrentEstimatedSize;
+            var otherGraph = await this.provider.GetAsync(this.transaction.Object, ProjectId, OtherCommitId, CancellationToken.None);
+            var secondSize = this.memoryCache.GetCurrentStatistics().CurrentEstimatedSize;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(graph.Value.UsedCommitIds, Is.EqualTo([LibraryCommitId, BaseLibraryCommitId]));
+                Assert.That(firstSize, Is.GreaterThanOrEqualTo(graph.Value.Size + 21));
+                Assert.That(secondSize - firstSize, Is.EqualTo(otherGraph.Value.Size));
+            }
+        }
+
+        [Test]
         public async Task GetAsync_ConcurrentlyForAnUncachedCommit_AssemblesOnce()
         {
             var feature = new Feature { Id = Guid.NewGuid() };
@@ -348,6 +401,35 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Services.Graph
             {
                 Assert.That(graphs.Select(graph => graph.Value).Distinct().ToList(), Has.Count.EqualTo(1));
                 this.VerifyElementsRead(CommitId, Times.Once());
+            }
+        }
+
+        [Test]
+        public async Task GetAsync_WithACancellableRequest_PassesItsTokenToEveryRead()
+        {
+            using var cancellation = new CancellationTokenSource();
+            this.SetUpCommit(LibraryCommitId, [], []);
+            this.SetUpCommit(UsedProjectCommitId, [], []);
+            this.dataRepository.Setup(repository => repository.ReadAsync<ProjectUsage>(It.IsAny<IDataStoreTransaction>(), CommitId, It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new PagedResult<ProjectUsage>
+            {
+                Records =
+                [
+                    new ProjectUsage { UsedProject = LibraryProject.Id, UsedProjectCommit = LibraryCommitId }, new ProjectUsage { UsedProjectCommit = UsedProjectCommitId }
+                ]
+            });
+            this.dataRepository.Setup(repository => repository.ReadAsync<IElement>(It.IsAny<IDataStoreTransaction>(), CommitId, It.IsAny<QueryParameters>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new PagedResult<IElement> { Records = [] });
+
+            await this.provider.GetAsync(this.transaction.Object, ProjectId, CommitId, cancellation.Token);
+            await cancellation.CancelAsync();
+
+            var tokens = this.dataRepository.Invocations.Select(invocation => invocation.Arguments.OfType<CancellationToken>().Single()).ToList();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(tokens, Has.Count.EqualTo(7));
+                Assert.That(tokens.Select(token => token.IsCancellationRequested), Is.All.True);
             }
         }
 

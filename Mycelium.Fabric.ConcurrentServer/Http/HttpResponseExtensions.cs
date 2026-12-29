@@ -71,7 +71,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
             }
 
             /// <summary>
-            /// Writes the OpenAPI <c>Error</c> model through content negotiation, as every error response of the REST/HTTP PSM is.
+            /// Writes the OpenAPI <c>Error</c> model through content negotiation, as every error response of the REST/HTTP PSM is, without acknowledging a preference.
             /// </summary>
             /// <param name="statusCode">The status code of the response.</param>
             /// <param name="description">The description of the error.</param>
@@ -81,6 +81,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Http
                 ArgumentNullException.ThrowIfNull(response);
 
                 response.StatusCode = statusCode;
+                response.Headers.Remove(PreferenceHeaders.PreferenceApplied);
 
                 return response.Negotiate(new Error { Description = description }, response.HttpContext.RequestAborted);
             }

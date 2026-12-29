@@ -18,6 +18,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
     using Mycelium.Fabric.ConcurrentServer.Http;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
 
     using SysML2.NET.PSM.DTO;
@@ -173,6 +174,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="projectId">The project identifier.</param>
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
@@ -182,7 +184,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetChangesByProjectCommit(HttpContext context, Guid projectId, Guid commitId, [FromServices] IProjectDataVersioningService versioningService,
-            ILogger<CommitApi> logger)
+            [FromServices] IElementGraphService elementGraphService, ILogger<CommitApi> logger)
         {
             const string operationId = "getChangesByProjectCommit";
 
@@ -205,7 +207,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                 }
 
                 await PagedAsync<DataVersion, SysML2.NET.PIM.DTO.DataVersion>(context, operationId,
-                    queryParameters => versioningService.GetCommitChangeAsync(projectId, commitId, changeTypes.Value, queryParameters, context.RequestAborted));
+                    async queryParameters => await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                        await versioningService.GetCommitChangeAsync(projectId, commitId, changeTypes.Value, queryParameters, context.RequestAborted), WithDerivedProperties));
             }
             catch (Exception exception)
             {
@@ -221,13 +224,14 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="commitId">The commit identifier.</param>
         /// <param name="changeId">The identifier of the <c>DataVersion</c> that changed.</param>
         /// <param name="versioningService">The <see cref="IProjectDataVersioningService"/>.</param>
+        /// <param name="elementGraphService">The <see cref="IElementGraphService"/> that computes the derived properties a client prefers.</param>
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(Error), StatusCodes.Status500InternalServerError)]
         private static async Task GetChangeByProjectCommitId(HttpContext context, Guid projectId, Guid commitId, Guid changeId,
-            [FromServices] IProjectDataVersioningService versioningService, ILogger<CommitApi> logger)
+            [FromServices] IProjectDataVersioningService versioningService, [FromServices] IElementGraphService elementGraphService, ILogger<CommitApi> logger)
         {
             const string operationId = "getChangeByProjectCommitId";
 
@@ -240,7 +244,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
 
             try
             {
-                var outcome = await versioningService.GetCommitChangeByIdAsync(projectId, commitId, changeId, context.RequestAborted);
+                var outcome = await WithDerivedPropertiesAsync(context, elementGraphService, projectId, commitId,
+                    await versioningService.GetCommitChangeByIdAsync(projectId, commitId, changeId, context.RequestAborted), WithDerivedProperties);
 
                 await WriteAsync<DataVersion, SysML2.NET.PIM.DTO.DataVersion>(context, operationId, outcome, StatusCodes.Status200OK);
             }

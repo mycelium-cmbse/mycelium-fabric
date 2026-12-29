@@ -10,34 +10,42 @@
 namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
 {
     using System;
-    using System.Collections.Concurrent;
     using System.Threading;
     using System.Threading.Tasks;
 
     using ErrorOr;
 
+    using Microsoft.Extensions.DependencyInjection;
+
+    using ZiggyCreatures.Caching.Fusion;
+
     /// <summary>
     /// Holds the <see cref="LibraryGraph"/>s of the standard library commits for the lifetime of the server, since such a commit never changes.
     /// </summary>
-    public sealed class LibraryGraphRegistry : ILibraryGraphRegistry, IDisposable
+    public sealed class LibraryGraphRegistry : ILibraryGraphRegistry
     {
         /// <summary>
-        /// Gets the registered graphs, by library commit.
+        /// The name of the <see cref="IFusionCache"/> of the graphs, which has no size limit so that no graph is evicted.
         /// </summary>
-        private ConcurrentDictionary<Guid, LibraryGraph> Graphs { get; } = new();
+        public const string CacheName = "LibraryGraph";
 
         /// <summary>
-        /// Gets the lock that lets one warm-up run at a time.
+        /// Initializes a new instance of the <see cref="LibraryGraphRegistry"/> class.
         /// </summary>
-        private SemaphoreSlim WarmUpLock { get; } = new(1, 1);
+        /// <param name="cache">The <see cref="IFusionCache"/> of the graphs.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="cache"/> is <c>null</c>.</exception>
+        public LibraryGraphRegistry([FromKeyedServices(CacheName)] IFusionCache cache)
+        {
+            this.Cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        }
 
         /// <summary>
-        /// Releases the lock of the warm-ups.
+        /// Gets the <see cref="IFusionCache"/> of the graphs.
         /// </summary>
-        public void Dispose() => this.WarmUpLock.Dispose();
+        private IFusionCache Cache { get; }
 
         /// <summary>
-        /// Gets the graph of a standard library commit, running a warm-up that registers it when it is not registered yet, one warm-up at a time.
+        /// Gets the graph of a standard library commit, running a warm-up that registers it when it is not registered yet, one warm-up at a time per commit.
         /// </summary>
         /// <param name="commitId">The identifier of the library commit.</param>
         /// <param name="warmUp">The warm-up that assembles the graph, run only when no other warm-up has registered it in the meantime.</param>
@@ -49,28 +57,13 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         {
             ArgumentNullException.ThrowIfNull(warmUp);
 
-            if (this.Graphs.TryGetValue(commitId, out var registered))
+            return await this.Cache.GetOrSetAsync<ErrorOr<LibraryGraph>>(commitId.ToString(), async (context, token) =>
             {
-                return registered;
-            }
+                var graph = await warmUp(token);
+                context.Options.SetDurationInfinite().SetSkipMemoryCacheWrite(graph.IsError);
 
-            await this.WarmUpLock.WaitAsync(cancellationToken);
-
-            try
-            {
-                if (this.Graphs.TryGetValue(commitId, out registered))
-                {
-                    return registered;
-                }
-
-                var warmed = await warmUp(cancellationToken);
-
-                return warmed.Then(graph => this.Register(commitId, graph));
-            }
-            finally
-            {
-                this.WarmUpLock.Release();
-            }
+                return graph;
+            }, token: cancellationToken);
         }
 
         /// <summary>
@@ -79,20 +72,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         /// <param name="commitId">The identifier of the library commit.</param>
         /// <param name="graph">The graph, <c>null</c> when it is not registered.</param>
         /// <returns><c>true</c> when the graph is registered.</returns>
-        public bool TryGet(Guid commitId, out LibraryGraph graph) => this.Graphs.TryGetValue(commitId, out graph);
-
-        /// <summary>
-        /// Registers the graph of a standard library commit, unless one is registered already.
-        /// </summary>
-        /// <param name="commitId">The identifier of the library commit.</param>
-        /// <param name="graph">The graph.</param>
-        /// <returns>The registered graph.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="graph"/> is <c>null</c>.</exception>
-        public LibraryGraph Register(Guid commitId, LibraryGraph graph)
+        public bool TryGet(Guid commitId, out LibraryGraph graph)
         {
-            ArgumentNullException.ThrowIfNull(graph);
+            var registered = this.Cache.TryGet<ErrorOr<LibraryGraph>>(commitId.ToString());
+            graph = registered.HasValue ? registered.Value.Value : null;
 
-            return this.Graphs.GetOrAdd(commitId, graph);
+            return registered.HasValue;
         }
     }
 }

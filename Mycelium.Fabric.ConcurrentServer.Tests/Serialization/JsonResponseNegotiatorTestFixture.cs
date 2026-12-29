@@ -26,9 +26,12 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
 
     using Mycelium.Fabric.ConcurrentServer.Extensions;
     using Mycelium.Fabric.ConcurrentServer.Serialization;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
 
     using SysML2.NET.Core.DTO.Root.Elements;
+    using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.Core.DTO.Systems.Parts;
+    using SysML2.NET.PSM;
     using SysML2.NET.PSM.DTO;
     using SysML2.NET.Serializer.Json;
 
@@ -126,6 +129,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Serialization
             await this.negotiator.Handle<IElement>(null, response, new PartDefinition { Id = Identifier }, CancellationToken.None);
 
             Assert.That(JsonDocument.Parse(Written(response)).RootElement.GetProperty("@type").GetString(), Is.EqualTo("PartDefinition"));
+
+            // Derived properties are written only once the response acknowledges the include-derived preference.
+            var root = new Namespace { Id = Guid.NewGuid() };
+            var membership = new OwningMembership { Id = Guid.NewGuid(), OwningRelatedElement = root.Id, OwnedRelatedElement = [Identifier] };
+            root.OwnedRelationship = [membership.Id];
+            var part = new PartDefinition { Id = Identifier, DeclaredName = "Part", OwningRelationship = membership.Id };
+            var derived = ElementGraph.Assemble(Guid.Empty, [root, membership, part], LibraryGraph.Empty).Value.WithDerivedProperties<IElement>([part], CancellationToken.None)[0];
+            response = Response();
+
+            await this.negotiator.Handle<IElement>(null, response, derived, CancellationToken.None);
+
+            Assert.That(JsonDocument.Parse(Written(response)).RootElement.TryGetProperty("qualifiedName", out _), Is.False);
+
+            response = Response();
+            response.Headers[PreferenceHeaders.PreferenceApplied] = "return=minimal, include-derived";
+
+            await this.negotiator.Handle<IReadOnlyList<IElement>>(null, response, [derived], CancellationToken.None);
+
+            Assert.That(JsonDocument.Parse(Written(response)).RootElement[0].GetProperty("qualifiedName").GetString(), Is.EqualTo("Part"));
 
             response = Response();
 

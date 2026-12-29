@@ -20,6 +20,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
@@ -121,6 +122,22 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
 
             invocation.AssertError(StatusCodes.Status400BadRequest, "getRelationshipsByProjectCommitRelatedElement");
 
+            var typedFeature = new Feature { Id = RelatedElementId, OwnedRelationship = [RelationshipId] };
+            var typing = new FeatureTyping { Id = RelationshipId, OwningRelatedElement = RelatedElementId, TypedFeature = RelatedElementId };
+
+            EndpointHost.ElementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ElementGraph.Assemble(CommitId, [typedFeature, typing], LibraryGraph.Empty));
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
+                $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships", prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload()[0].GetProperty("relatedElement")[0].GetProperty("@id").GetString(), Is.EqualTo(RelatedElementId.ToString()));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+                Assert.That(invocation.Vary, Is.EqualTo("Prefer"));
+            }
+
             // A direction outside {in, out, both} is rejected without reaching the service.
             invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get,
                 $"/projects/{ProjectId}/commits/{CommitId}/elements/{RelatedElementId}/relationships?direction=sideways");
@@ -128,7 +145,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             invocation.AssertError(StatusCodes.Status400BadRequest, "getRelationshipsByProjectCommitRelatedElement");
 
             this.navigationService.Verify(service => service.GetRelationshipsByRelatedElementAsync(ProjectId, CommitId, RelatedElementId, It.IsAny<Direction>(),
-                It.IsAny<bool>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+                It.IsAny<bool>(), It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
         }
     }
 }

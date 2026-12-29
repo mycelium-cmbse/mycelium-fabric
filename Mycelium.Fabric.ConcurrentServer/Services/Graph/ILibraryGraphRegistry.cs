@@ -29,15 +29,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Services.Graph
         bool TryGet(Guid commitId, out LibraryGraph graph);
 
         /// <summary>
-        /// Registers the graph of a standard library commit, unless one is registered already.
-        /// </summary>
-        /// <param name="commitId">The identifier of the library commit.</param>
-        /// <param name="graph">The graph.</param>
-        /// <returns>The registered graph.</returns>
-        LibraryGraph Register(Guid commitId, LibraryGraph graph);
-
-        /// <summary>
-        /// Gets the graph of a standard library commit, running a warm-up that registers it when it is not registered yet, one warm-up at a time.
+        /// Gets the graph of a standard library commit, running a warm-up that registers it when it is not registered yet, one warm-up at a time per commit.
         /// </summary>
         /// <param name="commitId">The identifier of the library commit.</param>
         /// <param name="warmUp">The warm-up that assembles the graph, run only when no other warm-up has registered it in the meantime.</param>

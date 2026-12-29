@@ -23,9 +23,11 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
     using Moq;
 
     using Mycelium.Fabric.ConcurrentServer.Modules;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.Fabric.ConcurrentServer.Tests.TestHelpers;
 
+    using SysML2.NET.Core.DTO.Systems.Parts;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
@@ -76,6 +78,20 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
                 Commit = CommitId,
                 Identity = new DataIdentity { Id = Guid.Parse("66666666-6666-6666-6666-666666666666") }
             };
+        }
+
+        private static DataVersion CreatedRecord()
+        {
+            var version = ChangeRecord();
+            version.Payload = new PartUsage { Id = version.Identity.Id };
+
+            return version;
+        }
+
+        private static void SetUpElementGraph()
+        {
+            EndpointHost.ElementGraphService.Setup(service => service.GetElementGraphAsync(ProjectId, CommitId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ElementGraph.Assemble(CommitId, [new PartUsage { Id = CreatedRecord().Identity.Id, DeclaredName = "engine" }], LibraryGraph.Empty));
         }
 
         [Test]
@@ -226,6 +242,21 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             this.versioningService.Verify(service => service.GetCommitChangeAsync(ProjectId, CommitId, It.Is<IReadOnlyList<ChangeType>>(types => types.Count == 0),
                 It.IsAny<QueryParameters>(), It.IsAny<CancellationToken>()), Times.Once);
 
+            SetUpElementGraph();
+
+            this.versioningService
+                .Setup(service => service.GetCommitChangeAsync(ProjectId, CommitId, It.IsAny<IReadOnlyList<ChangeType>>(), It.IsAny<QueryParameters>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PagedResult<DataVersion> { Records = [CreatedRecord()] });
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes", prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload()[0].GetProperty("payload").GetProperty("name").GetString(), Is.EqualTo("engine"));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+            }
+
             invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes?changeTypes=RENAMED");
 
             invocation.AssertError(StatusCodes.Status400BadRequest, "getChangesByProjectCommit");
@@ -243,6 +274,27 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Modules
             EndpointInvocation.VerifyInformationLogged(this.logger, "getChangeByProjectCommitId");
 
             invocation.AssertPayload(StatusCodes.Status200OK, ChangeId.ToString());
+
+            // A deletion carries no payload to derive.
+            SetUpElementGraph();
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes/{ChangeId}",
+                prefer: "include-derived");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(invocation.Payload().GetProperty("payload").ValueKind, Is.EqualTo(System.Text.Json.JsonValueKind.Null));
+                Assert.That(invocation.PreferenceApplied, Is.EqualTo("include-derived"));
+            }
+
+            this.versioningService
+                .Setup(service => service.GetCommitChangeByIdAsync(ProjectId, CommitId, ChangeId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreatedRecord());
+
+            invocation = await EndpointInvocation.SendAsync(EndpointHost.Client, HttpMethod.Get, $"/projects/{ProjectId}/commits/{CommitId}/changes/{ChangeId}",
+                prefer: "include-derived");
+
+            Assert.That(invocation.Payload().GetProperty("payload").GetProperty("name").GetString(), Is.EqualTo("engine"));
 
             this.versioningService
                 .Setup(service => service.GetCommitChangeByIdAsync(ProjectId, CommitId, ChangeId, It.IsAny<CancellationToken>()))

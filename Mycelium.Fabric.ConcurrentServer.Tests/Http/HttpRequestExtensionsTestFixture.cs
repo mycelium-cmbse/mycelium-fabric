@@ -183,5 +183,29 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Http
                 Assert.That(request.PrefersMinimalReturn(), Is.False, prefer);
             }
         }
+
+        [Test]
+        public void VerifyPrefersDerivedProperties()
+        {
+            Assert.That(() => HttpRequestExtensions.PrefersDerivedProperties(null), Throws.TypeOf<ArgumentNullException>());
+
+            var request = Request();
+
+            Assert.That(request.PrefersDerivedProperties(), Is.False);
+
+            foreach (var prefer in new[] { "include-derived", "Include-Derived", "return=minimal, include-derived", "include-derived=true; foo=bar" })
+            {
+                request.Headers[HttpRequestExtensions.PreferHeader] = prefer;
+
+                Assert.That(request.PrefersDerivedProperties(), Is.True, prefer);
+            }
+
+            foreach (var prefer in new[] { "return=minimal", "include", "include-derived-properties", "foo=include-derived" })
+            {
+                request.Headers[HttpRequestExtensions.PreferHeader] = prefer;
+
+                Assert.That(request.PrefersDerivedProperties(), Is.False, prefer);
+            }
+        }
     }
 }

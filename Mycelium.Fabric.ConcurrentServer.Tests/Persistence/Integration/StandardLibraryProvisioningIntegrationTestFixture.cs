@@ -35,8 +35,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using SysML2.NET.Core.DTO.Core.Features;
     using SysML2.NET.Core.DTO.Kernel.Connectors;
     using SysML2.NET.Core.DTO.Kernel.DataTypes;
-    using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Dependencies;
+    using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Namespaces;
     using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
@@ -296,6 +296,75 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             }
         }
 
+        [Test]
+        public async Task GetElementGraphAsync_TypingAFeatureByAKernelTypeThroughTheSystemsLibrary_DerivesItsPropertiesAtEachCommit()
+        {
+            var systemsLibrary = this.catalog.GetProject(StandardLibraryNames.SystemsLibrary);
+
+            var root = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
+            var packageMembership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = root.Id };
+            var package = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "Vehicle", OwningRelationship = packageMembership.Id };
+            var massMembership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = package.Id };
+            var mass = new Feature { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "mass", OwningRelationship = massMembership.Id };
+            var typing = new FeatureTyping { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = mass.Id, TypedFeature = mass.Id, Type = RealId };
+            root.OwnedRelationship = [packageMembership.Id];
+            packageMembership.OwnedRelatedElement = [package.Id];
+            package.OwnedRelationship = [massMembership.Id];
+            massMembership.OwnedRelatedElement = [mass.Id];
+            mass.OwnedRelationship = [typing.Id];
+            IElement[] elements = [root, packageMembership, package, massMembership, mass, typing];
+
+            var (projectId, commit) = await this.CommitInNewProjectAsync(systemsLibrary.QueryCommitId(Release), [.. elements]);
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            var graph = await this.ElementGraphAsync(projectId, commit.Value.Id);
+            var sameGraph = await this.ElementGraphAsync(projectId, commit.Value.Id);
+            var derived = DeriveMass(graph);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(derived.type, Is.EqualTo([RealId]));
+                Assert.That(derived.qualifiedName, Is.EqualTo("Vehicle::mass"));
+                Assert.That(derived.owner, Is.EqualTo(package.Id));
+                Assert.That(graph.CommitElementCount, Is.EqualTo(elements.Length));
+                Assert.That(graph.WithDerivedProperties<IElement>([new DataType { Id = RealId }], CancellationToken.None)[0].qualifiedName, Is.EqualTo("ScalarValues::Real"));
+                Assert.That(sameGraph, Is.SameAs(graph));
+            }
+
+            await using var scope = this.services.CreateAsyncScope();
+            using var entered = scope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(projectId);
+
+            var commitOnly = await scope.ServiceProvider.GetRequiredService<IElementNavigationService>()
+                .GetElementsAsync(projectId, commit.Value.Id, true, new QueryParameters(), CancellationToken.None);
+            var derivedCommitOnly = graph.WithDerivedProperties(commitOnly.Value.Records, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(derivedCommitOnly.Select(element => element.Id), Is.EquivalentTo(elements.Select(element => element.Id)));
+                Assert.That(derivedCommitOnly.OfType<Feature>().Single().type, Is.EqualTo([RealId]));
+            }
+
+            package.DeclaredName = "Truck";
+
+            var renaming = await scope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>().CreateCommitAsync([new DataVersion { Payload = package }], null,
+                new Commit { OwningProject = projectId }, CancellationToken.None);
+
+            Assert.That(renaming.IsError, Is.False, () => renaming.FirstError.Description);
+
+            var renamedGraph = await this.ElementGraphAsync(projectId, renaming.Value.Id);
+            var earlierGraph = await this.ElementGraphAsync(projectId, commit.Value.Id);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(DeriveMass(renamedGraph).qualifiedName, Is.EqualTo("Truck::mass"));
+                Assert.That(DeriveMass(earlierGraph).qualifiedName, Is.EqualTo("Vehicle::mass"));
+            }
+
+            Feature DeriveMass(ElementGraph elementGraph) =>
+                (Feature)elementGraph.WithDerivedProperties<IElement>([new Feature { Id = mass.Id }], CancellationToken.None)[0];
+        }
+
         private async Task<ErrorOr<Commit>> CommitDependingOnRealAsync(Guid? usedCommitId)
         {
             var client = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
@@ -320,6 +389,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 
             return elements.Value.Records.OfType<IFeature>()
                 .Single(feature => feature.DeclaredName == "start" && Owner(feature)?.DeclaredName == "Action" && Owner(Owner(feature))?.DeclaredName == "Actions").Id;
+        }
+
+        private async Task<ElementGraph> ElementGraphAsync(Guid projectId, Guid commitId)
+        {
+            await using var scope = this.services.CreateAsyncScope();
+            using var entered = scope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(projectId);
+
+            var graph = await scope.ServiceProvider.GetRequiredService<IElementGraphService>().GetElementGraphAsync(projectId, commitId, CancellationToken.None);
+
+            Assert.That(graph.IsError, Is.False, () => graph.FirstError.Description);
+
+            return graph.Value;
         }
 
         private async Task<(Guid ProjectId, ErrorOr<Commit> Commit)> CommitInNewProjectAsync(Guid? usedCommitId, params IData[] payloads)
