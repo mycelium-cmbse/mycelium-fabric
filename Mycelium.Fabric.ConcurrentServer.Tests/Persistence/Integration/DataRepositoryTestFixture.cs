@@ -235,6 +235,33 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Assert.That(previous.Value.Records.Select(relationship => relationship.Id), Is.EqualTo(relationshipIds.Order().Take(3)));
                 Assert.That(none.Value.Records, Is.Empty);
                 Assert.That(unknownCommit.FirstError.Code, Is.EqualTo("commit.notFound"));
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IRelationship>(null, this.commit.Id, null, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
+            }
+
+            var (libraryProject, libraryRoot, _) = await this.context.CreateProjectAsync();
+            var libraryElement = RepositoryTestContext.CreateNamespace("library");
+            var libraryCommit = await this.context.CommitAsync(libraryProject.Id, [libraryRoot.Id], [RepositoryTestContext.Version(libraryElement)]);
+            Guid[] commitIds = [this.commit.Id, libraryCommit.Id];
+            Guid[] modelIds = [this.client.Id, this.supplier.Id, libraryElement.Id];
+
+            var firstModelPage = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, commitIds, modelIds,
+                new QueryParameters { PageSize = 2 }, CancellationToken.None));
+            var lastModelPage = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, commitIds, modelIds,
+                new QueryParameters { PageSize = 2, PageAfter = firstModelPage.Value.Next }, CancellationToken.None));
+            var localOnly = await RepositoryTestContext.ReadAsync(transaction => this.repository.ReadPageByIdsAsync<IElement>(transaction, [this.commit.Id], modelIds,
+                new QueryParameters(), CancellationToken.None));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(firstModelPage.Value.Records.Concat(lastModelPage.Value.Records).Select(element => element.Id), Is.EqualTo(modelIds.Order()));
+                Assert.That(firstModelPage.Value.Records, Has.Count.EqualTo(2));
+                Assert.That(lastModelPage.Value.Next, Is.Null);
+                Assert.That(localOnly.Value.Records.Select(element => element.Id), Is.EquivalentTo([this.client.Id, this.supplier.Id]));
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IElement>(null, null, modelIds, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
+                Assert.That(() => this.repository.ReadPageByIdsAsync<IElement>(null, commitIds, null, new QueryParameters(), CancellationToken.None),
+                    Throws.TypeOf<ArgumentNullException>());
             }
         }
 

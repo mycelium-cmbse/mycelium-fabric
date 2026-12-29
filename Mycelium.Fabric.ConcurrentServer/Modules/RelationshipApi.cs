@@ -40,7 +40,8 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
         /// <param name="logger">The logger of the module.</param>
         /// <returns>A <see cref="Task"/> that completes once the response is written.</returns>
         /// <remarks>
-        /// The <c>direction</c> query parameter takes <c>in</c>, <c>out</c> or <c>both</c>.
+        /// The <c>direction</c> query parameter takes <c>in</c>, <c>out</c> or <c>both</c>; the <c>excludeUsed</c> query parameter, <c>false</c> when absent, leaves
+        /// out the relationships of the project usages.
         /// </remarks>
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -69,9 +70,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Modules
                     return;
                 }
 
+                var excludeUsed = context.Request.ReadExcludeUsed();
+
+                if (excludeUsed.IsError)
+                {
+                    await Failed(context, operationId, excludeUsed.Errors);
+
+                    return;
+                }
+
                 await PagedAsync(context, operationId,
-                    queryParameters => navigationService.GetRelationshipsByRelatedElementAsync(projectId, commitId, relatedElementId, direction.Value, queryParameters,
-                        context.RequestAborted));
+                    queryParameters => navigationService.GetRelationshipsByRelatedElementAsync(projectId, commitId, relatedElementId, direction.Value, excludeUsed.Value,
+                        queryParameters, context.RequestAborted));
             }
             catch (Exception exception)
             {

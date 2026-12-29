@@ -34,6 +34,7 @@
         <PackageReference Include="SysML2.NET.Serializer.Json" />
         <PackageReference Include="SysML2.NET.Serializer.MessagePack" />
         <PackageReference Include="SysML2.NET.Serializer.Xmi" />
+        <PackageReference Include="ZiggyCreatures.FusionCache" />
     </ItemGroup>
 
     <ItemGroup>

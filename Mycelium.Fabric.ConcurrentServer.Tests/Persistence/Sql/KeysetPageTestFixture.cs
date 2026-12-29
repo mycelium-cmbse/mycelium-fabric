@@ -89,6 +89,30 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Sql
         }
 
         [Test]
+        public void VerifySelect()
+        {
+            Guid[] keys = [Rows[2].Id, Rows[0].Id, Rows[1].Id, Rows[0].Id];
+
+            var first = KeysetPage.From(new QueryParameters { PageSize = 2 }).Value.Select(keys);
+            var last = KeysetPage.From(new QueryParameters { PageSize = 2, PageAfter = first.Next }).Value.Select(keys);
+            var back = KeysetPage.From(new QueryParameters { PageSize = 2, PageBefore = last.Previous }).Value.Select(keys);
+            var every = KeysetPage.From(new QueryParameters()).Value.Select(keys);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(() => KeysetPage.From(new QueryParameters()).Value.Select(null), Throws.TypeOf<ArgumentNullException>());
+                Assert.That(first.Records, Is.EqualTo([Rows[0].Id, Rows[1].Id]));
+                Assert.That(first.Previous, Is.Null);
+                Assert.That(last.Records, Is.EqualTo([Rows[2].Id]));
+                Assert.That(last.Next, Is.Null);
+                Assert.That(back.Records, Is.EqualTo([Rows[0].Id, Rows[1].Id]));
+                Assert.That(back.Next, Is.EqualTo(first.Next));
+                Assert.That(every.Records, Is.EqualTo(Rows.Select(row => row.Id)));
+                Assert.That(KeysetPage.From(new QueryParameters { PageSize = 2 }).Value.Select([]).Records, Is.Empty);
+            }
+        }
+
+        [Test]
         public void VerifyToResult()
         {
             var first = KeysetPage.From(new QueryParameters { PageSize = 2 }).Value;

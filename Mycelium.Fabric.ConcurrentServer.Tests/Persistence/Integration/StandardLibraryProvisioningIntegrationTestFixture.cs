@@ -10,6 +10,7 @@
 namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
 {
     using System;
+    using System.Collections.Generic;
     using System.Data.Common;
     using System.IO;
     using System.Linq;
@@ -26,12 +27,18 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
     using Mycelium.Fabric.ConcurrentServer.Hosting;
     using Mycelium.Fabric.ConcurrentServer.Library;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.SDK.Library;
 
+    using SysML2.NET.Common;
+    using SysML2.NET.Core.DTO.Core.Features;
+    using SysML2.NET.Core.DTO.Kernel.Connectors;
     using SysML2.NET.Core.DTO.Kernel.DataTypes;
+    using SysML2.NET.Core.DTO.Root.Elements;
     using SysML2.NET.Core.DTO.Root.Dependencies;
     using SysML2.NET.Core.DTO.Root.Namespaces;
+    using SysML2.NET.PIM;
     using SysML2.NET.PIM.DTO;
     using SysML2.NET.PSM;
 
@@ -63,6 +70,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 .AddRequiredServices()
                 .AddCoreDataAccess()
                 .AddCoreDataServices()
+                .AddElementGraphs()
                 .AddPimServices()
                 .AddStandardLibraries()
                 .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
@@ -140,6 +148,25 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
         }
 
         [Test]
+        public async Task VerifyWarmUpAsync()
+        {
+            var warmedCount = await this.provisioner.WarmUpAsync(CancellationToken.None);
+            var registry = this.services.GetRequiredService<ILibraryGraphRegistry>();
+            var quantitiesAndUnits = this.catalog.GetProject(StandardLibraryNames.QuantitiesAndUnits);
+            var kernelLibraries = this.catalog.GetProject(StandardLibraryNames.KernelLibraries);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(warmedCount, Is.EqualTo(this.catalog.Projects.Count));
+                Assert.That(this.logger.Collector.GetSnapshot().Where(record => record.Level >= LogLevel.Warning).Select(record => record.Message), Is.Empty);
+                Assert.That(this.logger.LatestRecord.Message, Does.StartWith($"Warmed up the element graphs of {this.catalog.Projects.Count} standard libraries"));
+                Assert.That(registry.TryGet(quantitiesAndUnits.QueryCommitId(Release), out var quantitiesAndUnitsGraph), Is.True);
+                Assert.That(quantitiesAndUnitsGraph.CommitIds, Does.Contain(kernelLibraries.QueryCommitId(Release)));
+                Assert.That(quantitiesAndUnitsGraph.ElementCount, Is.GreaterThan(quantitiesAndUnitsGraph.Size));
+            }
+        }
+
+        [Test]
         public async Task CreateCommitAsync_VersioningALibraryElementInAUsingProject_IsRefused()
         {
             var kernelLibraries = this.catalog.GetProject(StandardLibraryNames.KernelLibraries);
@@ -190,7 +217,112 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
             }
         }
 
+        [Test]
+        public async Task GetRelationshipsByRelatedElementAsync_WithTheFirstEndOfASuccessionInTheSystemsLibrary_KeepsTheElementATarget()
+        {
+            var systemsLibrary = this.catalog.GetProject(StandardLibraryNames.SystemsLibrary);
+            var start = await this.FindActionStartAsync(systemsLibrary);
+
+            var package = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "demo" };
+            List<IData> payloads = [package];
+
+            void Own(IElement owned)
+            {
+                var membership = new OwningMembership { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = package.Id, OwnedRelatedElement = [owned.Id] };
+                owned.OwningRelationship = membership.Id;
+                package.OwnedRelationship.Add(membership.Id);
+                payloads.AddRange([membership, owned]);
+            }
+
+            Succession CreateSuccession(Guid firstId, Guid thenId)
+            {
+                var succession = new Succession { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
+                Own(succession);
+
+                foreach (var referencedId in (Guid[])[firstId, thenId])
+                {
+                    var end = new Feature { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), IsEnd = true };
+                    var endMembership = new EndFeatureMembership
+                    {
+                        Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = succession.Id, OwnedRelatedElement = [end.Id]
+                    };
+                    var reference = new ReferenceSubsetting { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), OwningRelatedElement = end.Id, ReferencedFeature = referencedId };
+
+                    end.OwningRelationship = endMembership.Id;
+                    end.OwnedRelationship = [reference.Id];
+                    succession.OwnedRelationship.Add(endMembership.Id);
+                    payloads.AddRange([endMembership, end, reference]);
+                }
+
+                return succession;
+            }
+
+            var a = new Feature { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "a" };
+            var b = new Feature { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), DeclaredName = "b" };
+            Own(a);
+            Own(b);
+            var fromStart = CreateSuccession(start, a.Id);
+            var fromLocal = CreateSuccession(b.Id, a.Id);
+
+            var (projectId, commit) = await this.CommitInNewProjectAsync(systemsLibrary.QueryCommitId(Release), [.. payloads]);
+
+            Assert.That(commit.IsError, Is.False, () => commit.FirstError.Description);
+
+            await using var scope = this.services.CreateAsyncScope();
+            using var entered = scope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(projectId);
+            var navigation = scope.ServiceProvider.GetRequiredService<IElementNavigationService>();
+
+            async Task<Guid[]> RelationshipIdsAsync(Guid elementId, Direction direction, bool excludeUsed)
+            {
+                var relationships = await navigation.GetRelationshipsByRelatedElementAsync(projectId, commit.Value.Id, elementId, direction, excludeUsed, new QueryParameters(),
+                    CancellationToken.None);
+
+                Assert.That(relationships.IsError, Is.False, () => relationships.FirstError.Description);
+
+                return [.. relationships.Value.Records.Select(relationship => relationship.Id)];
+            }
+
+            var incoming = await RelationshipIdsAsync(a.Id, Direction.@in, false);
+            var outgoing = await RelationshipIdsAsync(a.Id, Direction.@out, false);
+            var incomingInCommit = await RelationshipIdsAsync(a.Id, Direction.@in, true);
+            var fromLibraryStart = await RelationshipIdsAsync(start, Direction.@out, false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(incoming, Is.SupersetOf([fromStart.Id, fromLocal.Id]));
+                Assert.That(outgoing, Does.Not.Contain(fromStart.Id).And.Not.Contain(fromLocal.Id));
+                Assert.That(incomingInCommit, Is.SupersetOf([fromStart.Id, fromLocal.Id]));
+                Assert.That(fromLibraryStart, Does.Contain(fromStart.Id));
+            }
+        }
+
         private async Task<ErrorOr<Commit>> CommitDependingOnRealAsync(Guid? usedCommitId)
+        {
+            var client = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
+            var dependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [client.Id], Supplier = [RealId] };
+
+            var (_, commit) = await this.CommitInNewProjectAsync(usedCommitId, client, dependency);
+
+            return commit;
+        }
+
+        private async Task<Guid> FindActionStartAsync(StandardLibraryProject systemsLibrary)
+        {
+            await using var scope = this.services.CreateAsyncScope();
+            using var entered = scope.ServiceProvider.GetRequiredService<IProjectScope>().Enter(systemsLibrary.Id);
+
+            var elements = await scope.ServiceProvider.GetRequiredService<IElementNavigationService>()
+                .GetElementsAsync(systemsLibrary.Id, systemsLibrary.QueryCommitId(Release), true, new QueryParameters(), CancellationToken.None);
+            var elementsById = elements.Value.Records.ToDictionary(element => element.Id);
+
+            IElement Owner(IElement element) =>
+                element?.OwningRelationship is { } membershipId && elementsById[membershipId] is IRelationship { OwningRelatedElement: { } ownerId } ? elementsById[ownerId] : null;
+
+            return elements.Value.Records.OfType<IFeature>()
+                .Single(feature => feature.DeclaredName == "start" && Owner(feature)?.DeclaredName == "Action" && Owner(Owner(feature))?.DeclaredName == "Actions").Id;
+        }
+
+        private async Task<(Guid ProjectId, ErrorOr<Commit> Commit)> CommitInNewProjectAsync(Guid? usedCommitId, params IData[] payloads)
         {
             await using var scope = this.services.CreateAsyncScope();
 
@@ -207,12 +339,10 @@ namespace Mycelium.Fabric.ConcurrentServer.Tests.Persistence.Integration
                 Assert.That(usage.IsError, Is.False, () => usage.FirstError.Description);
             }
 
-            var client = new Namespace { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString() };
-            var dependency = new Dependency { Id = Guid.NewGuid(), ElementId = Guid.NewGuid().ToString(), Client = [client.Id], Supplier = [RealId] };
+            var commit = await scope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>().CreateCommitAsync(
+                [.. payloads.Select(payload => new DataVersion { Payload = payload })], null, new Commit { OwningProject = project.Value.Id }, CancellationToken.None);
 
-            return await scope.ServiceProvider.GetRequiredService<IProjectDataVersioningService>().CreateCommitAsync(
-                [new DataVersion { Payload = client }, new DataVersion { Payload = dependency }], null, new Commit { OwningProject = project.Value.Id },
-                CancellationToken.None);
+            return (project.Value.Id, commit);
         }
 
         private async Task<Guid[]> UsedCommitIdsAsync(StandardLibraryProject library)

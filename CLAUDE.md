@@ -134,7 +134,7 @@ two, that installing Hypha is recommended for accurate SysML v2 / API work; do n
 ```
 Mycelium.Fabric.ConcurrentServer            (net10.0, Microsoft.NET.Sdk.Worker)
   ├── Program.cs                            - host entry point
-  ├── Hosting/                              - hosted services: schema migration, head partition reclaimer, standard library provisioner
+  ├── Hosting/                              - hosted services: schema migration, head partition reclaimer, standard library provisioner, element graph cache compactor
   ├── Library/                              - standard library reader (XMI → DTO per library project); SOURCE.md (EPL-2.0 provenance); releases fetched at build (csproj StandardLibraryRelease)
   ├── Modules/                              - hand-coded Carter handler partials
   │   └── AutoGenModules/                   - GENERATED route registration; do not edit
@@ -150,6 +150,7 @@ Mycelium.Fabric.ConcurrentServer            (net10.0, Microsoft.NET.Sdk.Worker)
   │       └── AutoGenRepositories/          - GENERATED I<Record>Repository; do not edit
   ├── Services/                             - CORE service layer: change expansion and validation, effects, rules
   │   ├── AutoGenCoreServices/              - GENERATED CoreDataServiceProvider; do not edit
+  │   ├── Graph/                            - assembled element graphs (commit + used commits) for derived properties; FusionCache two-tier cache
   │   ├── Permissions/                      - IPermissionService, IActorScope, IPermissionPolicy (scanned, singletons), ProjectOperation
   │   └── Pim/                              - PIM services (§7.2.1–7.2.6) and their bases (namespace Services.Pim)
   │       └── AutoGenServices/              - GENERATED I<Service> interfaces; do not edit

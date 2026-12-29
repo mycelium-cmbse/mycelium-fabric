@@ -25,6 +25,7 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
     using Mycelium.Fabric.ConcurrentServer.Library;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Pim;
     using Mycelium.Fabric.ConcurrentServer.Persistence.Transactions;
+    using Mycelium.Fabric.ConcurrentServer.Services.Graph;
     using Mycelium.Fabric.ConcurrentServer.Services.Permissions;
     using Mycelium.Fabric.ConcurrentServer.Services.Pim;
     using Mycelium.SDK.Library;
@@ -126,10 +127,68 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
         }
 
         /// <summary>
-        /// Provisions the standard library releases once, logging a failure and leaving the host running.
+        /// Assembles the element graphs of every standard library of the latest release shipped, which the server then keeps for its lifetime.
+        /// </summary>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The number of library graphs warmed up.</returns>
+        public async Task<int> WarmUpAsync(CancellationToken cancellationToken)
+        {
+            var release = Directory.Exists(LibraryDirectory)
+                ? Directory.EnumerateDirectories(LibraryDirectory).Select(Path.GetFileName).Order(StringComparer.Ordinal).LastOrDefault()
+                : null;
+
+            if (release == null)
+            {
+                return 0;
+            }
+
+            await using var scope = this.ScopeFactory.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var opened = await services.GetRequiredService<IDatabaseHandler>().BeginTransactionAsync(TransactionMode.ReadOnly, cancellationToken);
+
+            if (opened.IsError)
+            {
+                this.LogWarmUpFailure(release, opened.Errors);
+                return 0;
+            }
+
+            await using var transactionScope = opened.Value;
+            var graphProvider = services.GetRequiredService<IElementGraphProvider>();
+            List<LibraryGraph> graphs = [];
+
+            foreach (var project in this.Catalog.Projects)
+            {
+                var graph = await graphProvider.WarmUpAsync(transactionScope.Transaction, project.QueryCommitId(release), cancellationToken);
+
+                if (graph.IsError)
+                {
+                    this.LogWarmUpFailure(release, graph.Errors);
+                    return graphs.Count;
+                }
+
+                graphs.Add(graph.Value);
+            }
+
+            var completed = await transactionScope.CommitAsync(cancellationToken);
+
+            if (completed.IsError)
+            {
+                this.LogWarmUpFailure(release, completed.Errors);
+            }
+            else if (this.Logger.IsEnabled(LogLevel.Information))
+            {
+                this.Logger.LogInformation("Warmed up the element graphs of {LibraryCount} standard libraries of release {Release} with {ElementCount} elements",
+                    graphs.Count, release, graphs.Sum(graph => graph.Size));
+            }
+
+            return graphs.Count;
+        }
+
+        /// <summary>
+        /// Provisions the standard library releases once, then warms up the graphs of the latest one, logging each failure and leaving the host running.
         /// </summary>
         /// <param name="stoppingToken">The <see cref="CancellationToken"/> that signals the host stops.</param>
-        /// <returns>A <see cref="Task"/> that completes when the provisioning ends.</returns>
+        /// <returns>A <see cref="Task"/> that completes when the warm-up ends.</returns>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             try
@@ -142,6 +201,32 @@ namespace Mycelium.Fabric.ConcurrentServer.Hosting
                 {
                     this.Logger.LogError(exception, "Provisioning the standard libraries failed");
                 }
+            }
+
+            try
+            {
+                await this.WarmUpAsync(stoppingToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                if (this.Logger.IsEnabled(LogLevel.Error))
+                {
+                    this.Logger.LogError(exception, "Warming up the element graphs of the standard libraries failed");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Logs why the graphs of a standard library release could not be warmed up.
+        /// </summary>
+        /// <param name="release">The release.</param>
+        /// <param name="errors">The errors.</param>
+        private void LogWarmUpFailure(string release, List<Error> errors)
+        {
+            if (this.Logger.IsEnabled(LogLevel.Error))
+            {
+                this.Logger.LogError("Warming up the element graphs of standard library release {Release} failed with {ErrorCodes}: {ErrorDescriptions}", release,
+                    string.Join(", ", errors.Select(error => error.Code)), string.Join(" ", errors.Select(error => error.Description)));
             }
         }
 

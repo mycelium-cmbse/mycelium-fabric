@@ -109,6 +109,19 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
             QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData;
 
         /// <summary>
+        /// Reads one page of the payload of a given type with any of the given identifiers, each as it stands at the first of the commits that holds it.
+        /// </summary>
+        /// <typeparam name="TData">The type of payload that is read.</typeparam>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitIds">The identifiers of the commits the payload is read at, in the order their versions take precedence.</param>
+        /// <param name="dataIds">The identifiers of the payload that is read.</param>
+        /// <param name="queryParameters">The paging parameters applied to the result.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The outcome of the operation, or the errors that prevented it.</returns>
+        Task<ErrorOr<PagedResult<TData>>> ReadPageByIdsAsync<TData>(IDataStoreTransaction transaction, IReadOnlyList<Guid> commitIds, IReadOnlyCollection<Guid> dataIds,
+            QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData;
+
+        /// <summary>
         /// Reads one page of the external relationships that an element is an end of at a commit.
         /// </summary>
         /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>

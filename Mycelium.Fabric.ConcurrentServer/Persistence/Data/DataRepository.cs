@@ -274,6 +274,56 @@ namespace Mycelium.Fabric.ConcurrentServer.Persistence.Data
         }
 
         /// <summary>
+        /// Reads one page of the data of a given type with any of the given identifiers, each as it stands at the first of the commits that holds it, ordered
+        /// by identifier.
+        /// </summary>
+        /// <typeparam name="TData">The type of data that is read.</typeparam>
+        /// <param name="transaction">The <see cref="IDataStoreTransaction"/> the operation takes part in.</param>
+        /// <param name="commitIds">The identifiers of the commits the data is read at, in the order their versions take precedence.</param>
+        /// <param name="dataIds">The identifiers of the data, each held by one of the commits.</param>
+        /// <param name="queryParameters">The paging parameters applied to the result.</param>
+        /// <param name="cancellationToken">The <see cref="CancellationToken"/> that cancels the operation.</param>
+        /// <returns>The page of data, or the errors the store raised.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="commitIds"/>, <paramref name="dataIds"/> or <paramref name="queryParameters"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="transaction"/> is not an <see cref="ISqlTransaction"/>.</exception>
+        /// <remarks>
+        /// The page is selected among the identifiers, then only its data is read, one commit after the other, so its cursors keep their meaning.
+        /// </remarks>
+        public async Task<ErrorOr<PagedResult<TData>>> ReadPageByIdsAsync<TData>(IDataStoreTransaction transaction, IReadOnlyList<Guid> commitIds,
+            IReadOnlyCollection<Guid> dataIds, QueryParameters queryParameters, CancellationToken cancellationToken) where TData : class, IData
+        {
+            ArgumentNullException.ThrowIfNull(commitIds);
+            ArgumentNullException.ThrowIfNull(dataIds);
+
+            var page = KeysetPage.From(queryParameters);
+
+            if (page.IsError)
+            {
+                return page.Errors;
+            }
+
+            var keys = page.Value.Select(dataIds);
+            Dictionary<Guid, TData> found = [];
+
+            foreach (var commitId in commitIds.TakeWhile(_ => found.Count < keys.Records.Count))
+            {
+                var read = await this.ReadByIdsAsync<TData>(transaction, commitId, [.. keys.Records.Where(key => !found.ContainsKey(key))], cancellationToken);
+
+                if (read.IsError)
+                {
+                    return read.Errors;
+                }
+
+                foreach (var data in read.Value)
+                {
+                    found.TryAdd(data.Id, data);
+                }
+            }
+
+            return new PagedResult<TData> { Records = [.. keys.Records.Where(found.ContainsKey).Select(key => found[key])], Next = keys.Next, Previous = keys.Previous };
+        }
+
+        /// <summary>
         /// Reads one page of the elements that no relationship owns and, for a relationship, that no related element owns, at a commit.
         /// </summary>
         /// <remarks>
