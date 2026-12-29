@@ -9,6 +9,9 @@ let hostOrigin = "*";
 let nextId = 1;
 const pending = new Map();
 
+// What the host offers beyond MCP Apps, known once it has initialized the view: its experimental features by name.
+let hostExperimental = {};
+
 /**
  * Sends a JSON-RPC message to the host, in the parent frame, at its origin once known.
  * @param {object} message The JSON-RPC request, response or notification.
@@ -109,10 +112,20 @@ function sendSize() {
 function initializeView(name) {
     const params = { protocolVersion: "2026-01-26", appInfo: { name, version: "0.1.0" }, appCapabilities: {} };
     return request("ui/initialize", params).then(result => {
+        hostExperimental = result?.hostCapabilities?.experimental ?? {};
         applyTheme(result?.hostContext);
         notify("ui/notifications/initialized", {});
         return result?.hostContext;
     });
+}
+
+/**
+ * Tells whether the host offers an experimental feature, such as mycelium/reveal-element in Bloom.
+ * @param {string} feature The name of the feature, which is also the method of its request.
+ * @returns {boolean} true when the host has said, at its initialization, that it offers the feature.
+ */
+function hostOffers(feature) {
+    return Object.hasOwn(hostExperimental, feature);
 }
 
 /**
@@ -148,4 +161,4 @@ function followDisplayMode(onMode, onError) {
 }
 
 // In the tests, Node loads the scripts as modules: the functions become global, as a classic script makes them in the page.
-if (typeof module !== "undefined") Object.assign(globalThis, { send, notify, request, listenToHost, applyTheme, sendSize, initializeView, followDisplayMode });
+if (typeof module !== "undefined") Object.assign(globalThis, { send, notify, request, listenToHost, applyTheme, sendSize, initializeView, hostOffers, followDisplayMode });

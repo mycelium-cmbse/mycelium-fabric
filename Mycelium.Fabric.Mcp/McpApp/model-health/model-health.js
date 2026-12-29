@@ -8,6 +8,9 @@ const $ = id => document.getElementById(id);
 // The number of checks or issues asked for in one call: the most that check_requirements and validate_model give.
 const PAGE_SIZE = 20;
 
+// The experimental request of a host such as Bloom that selects an element in its model browser and on its diagrams.
+const REVEAL_ELEMENT = "mycelium/reveal-element";
+
 // The statuses of check_requirements for which the requirement could not be checked.
 const NOT_CHECKED = new Set(["NotVerifiable", "NotEvaluated"]);
 
@@ -45,6 +48,7 @@ const state = {
     ignored: new Set(),
     open: new Set(),
     details: new Map(),
+    parts: new Map(),
     run: 0
 };
 
@@ -53,7 +57,13 @@ const state = {
  * call at the top level cannot be awaited.
  */
 function start() {
-    initializeView("model-health").catch(error => showError("The host did not start the view: " + error.message));
+    initializeView("model-health")
+        .then(() => {
+            if (hostOffers(REVEAL_ELEMENT)) {
+                $("foot_note").textContent = "Reveal selects the element in the model browser and on the diagrams. The view only reads the model: Fix with Hypha and Run trade-off write to the assistant.";
+            }
+        })
+        .catch(error => showError("The host did not start the view: " + error.message));
 }
 
 /**
@@ -499,8 +509,32 @@ function requirementItem(check) {
         lines: [[shortName(check.satisfiedBy), check.explanation, gapText(check)].filter(Boolean).join(" · ")],
         warnings: check.warnings ?? [],
         actions,
-        drawDetail: panel => drawRequirementDetail(check, panel)
+        drawDetail: panel => drawRequirementDetail(check, panel),
+        target: () => requirementTarget(check)
     });
+}
+
+/**
+ * Finds the element that Reveal selects in the host for a requirement: the part that satisfies it, whose identifier is read
+ * with find_elements_by_name from its qualified name, else the requirement itself.
+ * @param {object} check The check of the requirement.
+ * @returns {Promise<{id: string, name: string}>} The identifier and the name of the element.
+ */
+async function requirementTarget(check) {
+    const requirement = { id: check.id, name: check.name ?? check.reqId ?? check.id };
+    if (!check.satisfiedBy) return requirement;
+    if (state.parts.has(check.satisfiedBy)) return state.parts.get(check.satisfiedBy);
+
+    try {
+        const found = await callTool("find_elements_by_name", { text: shortName(check.satisfiedBy), limit: PAGE_SIZE });
+        const part = found?.elements?.find(element => element.qualifiedName === check.satisfiedBy);
+        if (!part) return requirement;
+        const target = { id: part.id, name: part.name };
+        state.parts.set(check.satisfiedBy, target);
+        return target;
+    } catch {
+        return requirement;
+    }
 }
 
 /**
@@ -526,15 +560,17 @@ function ruleItem(rule, kind) {
             { icon: "wand", label: "Fix with Hypha", run: (element, note) => sendToAssistant(ruleMessage(rule), element, note) },
             { icon: null, label: "Ignore rule here", run: () => ignoreRule(rule.name) }
         ],
-        drawDetail: panel => drawRuleDetail(rule, panel)
+        drawDetail: panel => drawRuleDetail(rule, panel),
+        // The element of a rule that finds one issue only; a rule that finds more lists them in the view.
+        target: rule.issueCount === 1 && issues.length === 1 ? async () => ({ id: issues[0].elementId, name: elementName(issues[0].element) }) : null
     });
 }
 
 /**
  * Creates an item, as in the mock-up: a head with an icon, an identifier and a title, lines of detail, the button Reveal then
  * the other actions, a note for what an action has done, and the details hidden until Reveal.
- * @param {object} item The item: key, kind, icon of its kind, id, title, tooltip, lines, warnings, actions (icon, label, run)
- * and drawDetail, which draws its details in a panel.
+ * @param {object} item The item: key, kind, icon of its kind, id, title, tooltip, lines, warnings, actions (icon, label, run),
+ * drawDetail, which draws its details in a panel, and target, which finds the element that Reveal selects in the host, or null.
  * @returns {HTMLElement} The item.
  */
 function createItem(item) {
@@ -552,7 +588,8 @@ function createItem(item) {
     panel.hidden = true;
     const note = el("div", "mh-note");
     note.hidden = true;
-    const reveal = button("target", "Reveal", target => toggleDetail(item, panel, target));
+    const showHere = target => toggleDetail(item, panel, target);
+    const reveal = button("target", "Reveal", target => item.target && hostOffers(REVEAL_ELEMENT) ? revealInHost(item, note, () => showHere(target)) : showHere(target));
     reveal.setAttribute("aria-expanded", "false");
     const actions = el("div", "acts");
     actions.append(reveal, ...item.actions.map(action => button(action.icon, action.label, target => action.run(target, note))));
@@ -560,6 +597,28 @@ function createItem(item) {
 
     if (state.open.has(item.key)) showDetail(item, panel, reveal);
     return element;
+}
+
+/**
+ * Asks the host to select the element of an item in its model browser and on its diagrams; shows the details in the view
+ * instead when the host cannot find the element or refuses.
+ * @param {object} item The item.
+ * @param {HTMLElement} note Where to tell the user what the host has selected.
+ * @param {function(): void} showHere Shows the details of the item in the view.
+ * @returns {Promise<void>} Resolved once the host has answered.
+ */
+async function revealInHost(item, note, showHere) {
+    note.hidden = false;
+    note.textContent = "Looking for the element…";
+    try {
+        const element = await item.target();
+        const result = await request(REVEAL_ELEMENT, { elementId: element.id });
+        if (!result?.revealed) throw new Error("not found");
+        note.textContent = "Selected " + element.name + " in the model browser.";
+    } catch {
+        note.textContent = "The host could not select the element: its details are below.";
+        showHere();
+    }
 }
 
 /**
